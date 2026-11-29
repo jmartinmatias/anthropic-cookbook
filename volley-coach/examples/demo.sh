@@ -15,8 +15,7 @@ C="--config demo-config.toml"
 python -m coach $C doctor
 python -m coach $C ingest examples/transcripts
 python -m coach $C index
-python -m coach $C tag
-python -m coach $C drills
+python -m coach $C extract --batch 4
 python -m coach $C find-drills --players 10 --have net,cones,targets
 python -m coach $C plan --minutes 60 --players 10 --have net,cones,targets --level beginner --age u14 --focus receive,serve
 python -m coach $C ask "My passers swing their arms. What do I do?"

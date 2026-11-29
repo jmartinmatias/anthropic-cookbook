@@ -97,6 +97,17 @@ Pilot targets:
 - zero invalid citations
 - an experienced coach rates the answers "I'd say that"
 
+## Fastest: tags and drills in one pass
+
+```bash
+python -m coach extract --videos 50 --batch 4
+```
+
+Does what `tag` and `drills` do in one model call per 4 passages, writing the same files.
+It prints seconds per passage and the projected hours for everything left, so the 50-video
+trial tells you how long all videos will take. Passages the model answers badly are retried
+alone; any still unreadable are left for the next run.
+
 ## 6. Tag passages with the taxonomy (the knowledge map's next step)
 
 ```bash

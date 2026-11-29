@@ -92,6 +92,10 @@ def main() -> None:
     sc = sub.add_parser("tag-score", help="score the hand-checked CSV against the 90%% gate")
     sc.add_argument("csv", type=Path, nargs="?", default=Path("data/tag_check.csv"))
 
+    ex = sub.add_parser("extract", help="tags and drills in one pass, several passages per call (fastest)")
+    ex.add_argument("--videos", type=int, help="only the first N videos")
+    ex.add_argument("--batch", type=int, default=4, help="passages per model call")
+
     dr = sub.add_parser("drills", help="extract the drill library from the passages")
     dr.add_argument("--videos", type=int, help="only the first N videos")
     fd = sub.add_parser("find-drills", help="drills that fit your team")
