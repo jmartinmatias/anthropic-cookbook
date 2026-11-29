@@ -28,12 +28,34 @@ def _context(cfg: dict):
 
 
 def _print_answer(out: dict) -> None:
+    if "check" not in out:  # routed to a plan or drill search: links are in the text
+        print(out["answer"])
+        return
     print(out["answer"], "\n\nSources:")
     for s in out["sources"]:
         if s["n"] in out["check"]["cited"]:
             print(f"  [{s['n']}] {s['title']} {s['time']}  {s['link'] or ''}")
     if out["check"]["invalid"]:
         print(f"  WARNING: cites sources that do not exist: {out['check']['invalid']}")
+
+
+def _responder(cfg: dict, data_dir: Path):
+    """Answer one chat message: plans and drill searches are routed, the rest is searched."""
+    from .answer import ask
+    from .llm import chat
+    from .router import route
+    from .tagger import load_taxonomy
+    persona, meta = _context(cfg)
+    terms = load_taxonomy(Path(cfg["paths"]["taxonomy"]))
+    cache = {}
+
+    def respond(question: str, history: list[dict]) -> dict:
+        def answer_fn(q):
+            if "index" not in cache:
+                cache["index"] = _load_index(cfg)
+            return ask(q, cache["index"], cfg, persona, meta, history)
+        return route(question, cfg, data_dir, terms, meta, lambda m: chat(m, cfg), answer_fn)
+    return respond
 
 
 def main() -> None:
@@ -132,14 +154,10 @@ def main() -> None:
             print(f"{c.video_id} {fmt_time(c.start)}  {c.text[:160]}")
 
     elif args.cmd == "ask":
-        from .answer import ask
-        persona, meta = _context(cfg)
-        _print_answer(ask(args.question, _load_index(cfg), cfg, persona, meta))
+        _print_answer(_responder(cfg, data_dir)(args.question, []))
 
     elif args.cmd == "chat":
-        from .answer import ask
-        persona, meta = _context(cfg)
-        index, history = _load_index(cfg), []
+        respond, history = _responder(cfg, data_dir), []
         while True:
             try:
                 q = input("\nyou> ").strip()
@@ -147,93 +165,10 @@ def main() -> None:
                 break
             if not q:
                 continue
-            out = ask(q, index, cfg, persona, meta, history[-6:])
+            out = respond(q, history[-6:])
             _print_answer(out)
             history += [{"role": "user", "content": q},
                         {"role": "assistant", "content": out["answer"]}]
-
-    elif args.cmd == "drills":
-        from .chunk import chunk_segments
-        from .drills import extract_drills
-        from .ingest import load_segments
-        from .llm import chat
-        from .tagger import load_taxonomy
-        c = cfg["chunk"]
-        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
-                                c["min_seconds"], c["max_seconds"])
-        stats = extract_drills(chunks, load_taxonomy(Path(cfg["paths"]["taxonomy"])),
-                               data_dir / "drills.jsonl", lambda m: chat(m, cfg), args.videos)
-        print(json.dumps(stats, indent=2), "\n->", data_dir / "drills.jsonl")
-
-    elif args.cmd == "plan":
-        import datetime
-        import sys
-        from .drills import find_drills, load_drills
-        from .ingest import load_video_meta, video_link
-        from .plan import Team, build_plan, check_plan, render
-        pre = lambda v, p: None if not v else (v if v.startswith(p) else p + v.lower())  # noqa: E731
-        have = None if args.have is None else {pre(x.strip(), "equipment.") for x in args.have.split(",") if x.strip()}
-        team = Team(args.minutes, args.players, have, pre(args.level, "level."), pre(args.age, "age."),
-                    [f.strip() for f in (args.focus or "").split(",") if f.strip()])
-        fitting = find_drills(load_drills(data_dir / "drills.jsonl"), team.players, team.have,
-                              team.level, team.age)
-        blocks = build_plan(fitting, team)
-        text = render(blocks, team, load_video_meta(Path(cfg["paths"]["video_meta"])), video_link)
-        out = data_dir / "plans" / f"plan-{datetime.datetime.now():%Y%m%d-%H%M}.md"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(text, f"\nsaved -> {out}")
-        problems = check_plan(blocks, team)
-        if problems:
-            print("PLAN DOES NOT FIT:", *problems, sep="\n  ")
-            sys.exit(1)
-
-    elif args.cmd == "find-drills":
-        from .answer import fmt_time
-        from .drills import find_drills, load_drills
-        from .ingest import load_video_meta, video_link
-        pre = lambda v, p: None if not v else (v if v.startswith(p) else p + v.lower())  # noqa: E731
-        have = None if args.have is None else {pre(x.strip(), "equipment.") for x in args.have.split(",") if x.strip()}
-        found = find_drills(load_drills(data_dir / "drills.jsonl"), args.players, have,
-                            pre(args.level, "level."), pre(args.age, "age."), args.skill)
-        meta = load_video_meta(Path(cfg["paths"]["video_meta"]))
-        print(f"{len(found)} drills fit")
-        for d in found[:args.limit]:
-            m = meta.get(d["video_id"], {})
-            players = "?" if d["players_min"] is None else f"{d['players_min']}" + (f"-{d['players_max']}" if d["players_max"] else "+")
-            print(f"\n{d['name']}  ({players} players, {d['minutes'] or '?'} min)")
-            if d["summary"]:
-                print(f"  {d['summary']}")
-            if d["cues"]:
-                print(f"  cues: {'; '.join(d['cues'])}")
-            if d["unknown"]:
-                print(f"  check: the video does not say {', '.join(d['unknown'])}")
-            print(f"  watch: {m.get('title') or d['video_id']} {fmt_time(d['start'])}  {video_link(m.get('url'), d['start']) or ''}")
-            if len(d["moments"]) > 1:
-                print(f"  also shown at {len(d['moments']) - 1} more moments: "
-                      + ", ".join(f"{v} {fmt_time(t)}" for v, t in d["moments"][1:4]))
-
-    elif args.cmd in {"tag", "tag-sample"}:
-        from .chunk import chunk_segments
-        from .ingest import load_segments
-        from .tagger import load_taxonomy, tag_chunks, write_sample
-        c = cfg["chunk"]
-        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
-                                c["min_seconds"], c["max_seconds"])
-        terms = load_taxonomy(Path(cfg["paths"]["taxonomy"]))
-        tags_path = data_dir / "tags.jsonl"
-        if args.cmd == "tag":
-            from .llm import chat
-            stats = tag_chunks(chunks, terms, tags_path, lambda m: chat(m, cfg), args.videos)
-            print(json.dumps(stats, indent=2), "\n->", tags_path)
-        else:
-            out = data_dir / "tag_check.csv"
-            n = write_sample(tags_path, chunks, terms, out, args.n)
-            print(f"{n} passages -> {out}. Mark all_correct with y or n; list wrong or missing ids.")
-
-    elif args.cmd == "tag-score":
-        from .tagger import score_sample
-        print(json.dumps(score_sample(args.csv), indent=2))
 
     elif args.cmd == "eval":
         from .answer import ask

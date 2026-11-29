@@ -68,6 +68,11 @@ python -m coach chat
 
 The coach's personality is `persona.md`. Edit it freely.
 
+In `ask` and `chat` you can also just say what you need, in English or Spanish:
+"Plan a 90 minute practice for 10 under-14 beginners, focus on passing" builds a plan,
+"passing drills for 8 kids" searches the drill library, and anything else is answered
+from the videos. If a plan request has no minutes or player count, the coach asks for it.
+
 ## 5. Measure it (do this before changing anything)
 
 Write questions in `eval/questions.jsonl` (format in `eval/questions.example.jsonl`):
