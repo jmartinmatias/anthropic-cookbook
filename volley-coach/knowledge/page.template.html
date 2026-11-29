@@ -41,8 +41,8 @@ p { margin: 0 0 6px; max-width: 72ch }
 .small { font-size: 12px }
 .muted { color: var(--muted) }
 .mono { font-family: var(--mono); font-size: 11.5px }
-#first { display: grid; gap: 12px; grid-template-columns: 1.15fr 1fr; align-items: start }
-#first .visuals { grid-column: 1 / -1; display: grid; gap: 12px; grid-template-columns: 1fr 1.25fr 1fr; align-items: start }
+#first { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); align-items: start }
+#first .col { display: grid; gap: 12px; min-width: 0 }
 .action { font-size: 14px; margin: 0 0 6px }
 .action strong { font-weight: 700 }
 dl.nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0 }
@@ -61,6 +61,7 @@ svg { display: block; width: 100%; height: auto }
 svg text { font-family: var(--sans) }
 .t-fg { fill: var(--fg) } .t-mu { fill: var(--muted) } .mk { fill: var(--mark) } .ln { stroke: var(--mark); fill: none }
 .nd { fill: var(--solid); stroke: var(--line) }
+.lbl { fill: var(--solid) }
 .tax-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) }
 .skill-grid { display: grid; gap: 10px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)) }
 ul.terms { margin: 0; padding-left: 16px }
@@ -79,7 +80,7 @@ ol.rules, ul.gates { margin: 0; padding-left: 18px; display: grid; gap: 4px }
 pre { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre; background: var(--chip); border-radius: 10px; padding: 10px }
 footer .wrap { padding-block: 0 28px; color: var(--muted); font-size: 12px }
 textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-size: 11px; color: var(--fg); background: var(--solid); border: 1px solid var(--line); border-radius: 8px }
-@media (max-width: 1000px) { #first, #first .visuals, .two { grid-template-columns: 1fr } dl.nums { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+@media (max-width: 1000px) { #first, .two { grid-template-columns: 1fr } dl.nums { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 @media (max-width: 700px) {
   nav { margin-left: 0 } nav a, button.copy { min-height: 44px; min-width: 44px }
   ul.stand li { grid-template-columns: 1fr; gap: 0 } dl.nums { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -87,11 +88,12 @@ textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-si
   table, tbody, tr, td { display: block } tr { padding: 6px 0; border-bottom: 1px solid var(--line) }
   td { border: 0; padding: 1px 0 } td::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
 }
+@media (max-width: 700px) { .wide { overflow-x: auto } #v-onto svg { min-width: 640px } #v-pipe svg { min-width: 560px } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
 @media print {
   :root { --ground: #fff; --panel: #fff; --solid: #fff; --chip: #f3f4f6; --fg: #000; --muted: #444; --mark: #333; --line: #ccc; --shadow: none; color-scheme: light }
   header.bar { backdrop-filter: none } nav, button.copy, .status { display: none }
-  .panel { break-inside: avoid } #first .visuals { grid-template-columns: 1fr 1fr 1fr }
+  .panel { break-inside: avoid } #first { grid-template-columns: 1fr }
 }
 </style>
 
@@ -106,32 +108,34 @@ textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-si
 <main>
   <div class="wrap">
     <section id="first" aria-label="Overview">
-      <div class="panel">
+      <div class="col">
+        <div class="panel">
         <p class="action"><strong>Do next:</strong> have an experienced coach mark wrong or missing terms in the taxonomy below (about 30 minutes). Then tag 50 videos and hand-check 200 tags.</p>
         <p class="small"><strong>Changed, 29 Nov 2026:</strong> taxonomy, ontology and GraphRAG design added. The pilot code (commit 15e8b40) still uses flat search, and no graph has been built.</p>
         <p class="small muted">Data: this is a design, dated 29 Nov 2026. No AOVC video has been processed yet, so every count below describes the model, not the videos.</p>
         <dl class="nums" id="nums"></dl>
-      </div>
-      <div class="panel">
+        </div>
+        <div class="panel">
         <h2>Stands out</h2>
         <ul class="stand">
           <li><span class="why">Waits on you</span><span>Coach review of the taxonomy. It was written from general volleyball knowledge, not from the AOVC videos.</span></li>
           <li><span class="why">Waits on you</span><span>Permission from the AOVC video owner before anyone outside your team uses the coach.</span></li>
           <li><span class="why">Waits on you</span><span>Average video length. 10 minutes is assumed; it sets extraction time, estimated at 3 to 7 days on the MacBook Pro.</span></li>
         </ul>
-      </div>
-      <div class="visuals">
+        </div>
         <figure class="panel" style="margin:0">
           <div class="vhead"><h2>Taxonomy terms per facet</h2><button class="copy" type="button" data-svg="v-tax">Copy SVG</button></div>
           <div id="v-tax"></div><div class="status" role="status"></div>
         </figure>
+      </div>
+      <div class="col">
         <figure class="panel" style="margin:0">
           <div class="vhead"><h2>Ontology: classes and relations</h2><button class="copy" type="button" data-svg="v-onto">Copy SVG</button></div>
-          <div id="v-onto"></div><div class="status" role="status"></div>
+          <div id="v-onto" class="wide" tabindex="0" role="region" aria-label="Ontology diagram, scrolls sideways on small screens"></div><div class="status" role="status"></div>
         </figure>
         <figure class="panel" style="margin:0">
           <div class="vhead"><h2>GraphRAG pipeline</h2><button class="copy" type="button" data-svg="v-pipe">Copy SVG</button></div>
-          <div id="v-pipe"></div><div class="status" role="status"></div>
+          <div id="v-pipe" class="wide" tabindex="0" role="region" aria-label="Pipeline diagram, scrolls sideways on small screens"></div><div class="status" role="status"></div>
         </figure>
       </div>
     </section>
@@ -180,7 +184,7 @@ el("nums").innerHTML = [["Taxonomy terms", totalTerms], ["Facets", T.facets.leng
 /* Visual 1: horizontal bars, one neutral series, values printed at the bar end. */
 (function () {
   const rows = [...facetCounts].sort((a, b) => b.n - a.n), max = Math.max(...rows.map(r => r.n));
-  const W = 340, lx = 130, bw = W - lx - 34, rh = 21, H = rows.length * rh + 4;
+  const W = 440, lx = 140, bw = W - lx - 34, rh = 19, H = rows.length * rh + 4;
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Number of taxonomy terms in each facet"><title>Taxonomy terms per facet</title>`;
   rows.forEach((r, i) => {
     const y = i * rh + 4, w = Math.max(2, r.n / max * bw);
@@ -191,40 +195,72 @@ el("nums").innerHTML = [["Taxonomy terms", totalTerms], ["Facets", T.facets.leng
   el("v-tax").innerHTML = s + "</svg>";
 })();
 
-/* Visual 2: Drill at the centre (it has the most relations), the other classes on a circle. */
+/* Visual 2: three bands, left to right: where facts come from, volleyball knowledge, the user's team.
+   Every relation is a named arrow; long arrows bend around boxes instead of crossing them. */
 (function () {
-  const ring = ["Person", "Video", "Segment", "Concept", "Position", "Skill", "Error", "Cue", "Technique",
-    "Team", "PracticePlan", "PlanBlock", "Audience", "Equipment"];
-  const W = 440, H = 300, cx = 220, cy = 146, rx = 178, ry = 118, pos = { Drill: [cx, cy] };
-  ring.forEach((c, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / ring.length; pos[c] = [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]; });
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ontology diagram: ${O.classes.length} classes joined by ${O.relations.length} relations, with Drill at the centre"><title>Ontology: classes and relations</title>`;
+  const X = [60, 220, 380, 540, 710], Y = [58, 152, 246];
+  const pos = { Video: [X[0], Y[0]], Segment: [X[0], Y[1]], Person: [X[0], Y[2]],
+    Concept: [X[1], Y[0]], Technique: [X[1], Y[1]], Drill: [X[1], Y[2]],
+    Position: [X[2], Y[0]], Error: [X[2], Y[1]], Equipment: [X[2], 210], Audience: [X[2], 290],
+    Skill: [X[3], Y[0]], Cue: [X[3], Y[1]],
+    Team: [X[4], Y[1]], PracticePlan: [X[4], Y[2]], PlanBlock: [X[4], 316] };
+  const W = 770, H = 352, half = c => (c.length * 6.6 + 18) / 2;
+  const box = (c) => { const [x, y] = pos[c]; return { x, y, hw: half(c) + 2, hh: 13 }; };
+  // Point where the segment from a box centre towards (tx, ty) leaves the box.
+  const exit = (c, tx, ty) => { const b = box(c), dx = tx - b.x, dy = ty - b.y;
+    const k = Math.min(dx ? b.hw / Math.abs(dx) : 1e9, dy ? b.hh / Math.abs(dy) : 1e9); return [b.x + dx * k, b.y + dy * k]; };
+  const card = Object.fromEntries(O.relations.map(r => [r.id, r.card]));
+  const bends = { cueFor: [380, 100], weakIn: [465, 215] };  // quadratic control points
+  const labelAt = { branchOf: 0.72, cueFor: 0.32, weakIn: 0.5 };
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ontology diagram: ${O.classes.length} classes in three groups joined by ${O.relations.length} named relations"><title>Ontology: classes and relations</title>`;
+  s += `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0.5 L8,4 L0,7.5 z"/></marker></defs>`;
+  [["Sources", X[0]], ["Volleyball knowledge", X[2]], ["Your team", X[4]]]
+    .forEach(([t, x]) => { s += `<text class="t-mu" x="${x}" y="20" text-anchor="middle" font-size="11.5" font-weight="600">${t}</text>`; });
+  const labels = [];
   for (const r of O.relations) {
-    const [x1, y1] = pos[r.from], [x2, y2] = pos[r.to];
-    if (r.from === r.to) { s += `<path class="ln" stroke-width="1" d="M${x1 + 22},${y1 - 8} c26,-30 40,6 8,18"/>`; continue; }
-    s += `<line class="ln" stroke-width="1" stroke-opacity=".55" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+    let d, lx, ly;
+    if (r.from === r.to) {  // progressesTo: a loop under the box
+      const [x, y] = pos[r.from]; d = `M${x - 14},${y + 13} C${x - 40},${y + 52} ${x + 40},${y + 52} ${x + 14},${y + 14}`; lx = x; ly = y + 52;
+    } else if (bends[r.id]) {
+      const [cx, cy] = bends[r.id], [a1, b1] = exit(r.from, cx, cy), [a2, b2] = exit(r.to, cx, cy), t = labelAt[r.id];
+      d = `M${a1},${b1} Q${cx},${cy} ${a2},${b2}`;
+      lx = (1 - t) ** 2 * a1 + 2 * t * (1 - t) * cx + t * t * a2; ly = (1 - t) ** 2 * b1 + 2 * t * (1 - t) * cy + t * t * b2;
+    } else {
+      const [x2, y2] = pos[r.to], [x1, y1] = pos[r.from], [a1, b1] = exit(r.from, x2, y2), [a2, b2] = exit(r.to, x1, y1), t = labelAt[r.id] || 0.5;
+      d = `M${a1},${b1} L${a2},${b2}`; lx = a1 + (a2 - a1) * t; ly = b1 + (b2 - b1) * t;
+    }
+    s += `<g><title>${r.from} ${r.id} ${r.to} (${card[r.id]})</title><path class="ln" stroke-width="1.2" d="${d}" marker-end="url(#ah)"/></g>`;
+    labels.push([r.id, lx, ly]);
   }
   for (const [c, [x, y]] of Object.entries(pos)) {
-    const w = c.length * 6.3 + 14;
-    s += `<rect class="nd" x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="10"/>`;
-    s += `<text class="t-fg" x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="${c === "Drill" ? 700 : 500}">${c}</text>`;
+    const hw = half(c), about = O.classes.find(k => k.id === c).about;
+    s += `<g><title>${c}: ${esc(about)}</title><rect class="nd" x="${x - hw}" y="${y - 12}" width="${hw * 2}" height="24" rx="12"/>`;
+    s += `<text class="t-fg" x="${x}" y="${y + 4.5}" text-anchor="middle" font-size="12" font-weight="${c === "Drill" ? 700 : 550}">${c}</text></g>`;
   }
-  s += `<text class="t-mu" x="4" y="${H - 4}" font-size="10">Lines are relations; the Ontology section names each one.</text>`;
+  for (const [id, x, y] of labels) {  // drawn last so they sit on top of the lines
+    const w = id.length * 5.6 + 8;
+    s += `<rect class="lbl" x="${x - w / 2}" y="${y - 7.5}" width="${w}" height="15" rx="4"/>`;
+    s += `<text class="t-mu" x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-family="ui-monospace, Menlo, monospace">${id}</text>`;
+  }
+  s += `<text class="t-mu" x="4" y="${H - 4}" font-size="10.5">Arrows read as sentences: Cue fixes Error. Hover a box or an arrow for details.</text>`;
   el("v-onto").innerHTML = s + "</svg>";
 })();
 
-/* Visual 3: the pipeline in order, with machine and time estimate per stage. */
+/* Visual 3: the pipeline in order, three stages per row, with machine and time estimate per stage. */
 (function () {
-  const W = 340, rh = 44, H = G.stages.length * rh + 18;
+  const W = 680, cw = 212, ch = 46, gx = 22, gy = 16, H = 2 * ch + gy + 22;
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="GraphRAG pipeline in ${G.stages.length} stages with the machine and time estimate for each"><title>GraphRAG pipeline</title>`;
+  s += `<defs><marker id="ah2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="mk" d="M0,0.5 L8,4 L0,7.5 z"/></marker></defs>`;
   G.stages.forEach((st, i) => {
-    const y = i * rh + 2;
-    s += `<rect class="nd" x="2" y="${y}" width="${W - 4}" height="34" rx="9"/>`;
-    s += `<text class="t-fg" x="12" y="${y + 14}" font-size="11.5" font-weight="650">${i + 1}. ${esc(st.name)}</text>`;
-    s += `<text class="t-mu" x="12" y="${y + 28}" font-size="10.5">${esc(st.machine)}</text>`;
-    s += `<text class="t-fg" x="${W - 12}" y="${y + 21}" text-anchor="end" font-size="11">${esc(st.estimate)}</text>`;
-    if (i < G.stages.length - 1) s += `<path class="ln" stroke-width="1.2" d="M24,${y + 35} v8"/>`;
+    const col = i % 3, row = Math.floor(i / 3), x = 2 + col * (cw + gx), y = 2 + row * (ch + gy);
+    s += `<g><title>${esc(st.what)}</title><rect class="nd" x="${x}" y="${y}" width="${cw}" height="${ch}" rx="10"/>`;
+    s += `<text class="t-fg" x="${x + 10}" y="${y + 18}" font-size="12" font-weight="650">${i + 1}. ${esc(st.name)}</text>`;
+    s += `<text class="t-mu" x="${x + 10}" y="${y + 35}" font-size="10.5">${esc(st.machine)}</text>`;
+    s += `<text class="t-fg" x="${x + cw - 10}" y="${y + 35}" text-anchor="end" font-size="11">${esc(st.estimate)}</text></g>`;
+    if (col < 2 && i < G.stages.length - 1) s += `<path class="ln" stroke-width="1.2" marker-end="url(#ah2)" d="M${x + cw + 3},${y + ch / 2} h${gx - 6}"/>`;
+    if (col === 2 && i < G.stages.length - 1) s += `<path class="ln" stroke-width="1.2" fill="none" marker-end="url(#ah2)" d="M${x + cw / 2},${y + ch + 2} V${y + ch + gy / 2} H${2 + cw / 2} V${y + ch + gy - 2}"/>`;
   });
-  s += `<text class="t-mu" x="4" y="${H - 3}" font-size="10">Estimates; measure on 50 videos first.</text>`;
+  s += `<text class="t-mu" x="4" y="${H - 4}" font-size="10.5">Estimates for about 30,000 passages; measure on 50 videos first. Hover a stage for what it does.</text>`;
   el("v-pipe").innerHTML = s + "</svg>";
 })();
 
