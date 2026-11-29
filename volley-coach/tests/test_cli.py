@@ -25,6 +25,13 @@ def reply(body):
         return json.dumps({"drills": [DRILL]})
     if "Read a volleyball coach's request" in system:
         return '{"level": "level.beginner", "age": null, "focus": ["receive"], "have": ["equipment.net"]}'
+    if "You study a volleyball coach" in system:
+        ids = re.findall(r"^PASSAGE (\S+)$", user, re.M)
+        return json.dumps({"principles": [{"text": "Feet before arms", "evidence": ids[:2]}],
+                           "phrases": [{"text": "feet first, arms quiet", "evidence": ids[:1] + ["invented@0"]}],
+                           "style": [{"text": "no evidence", "evidence": []}]})
+    if "Merge notes about one volleyball coach" in system:
+        return user
     if "Reply with the word ok" in user:
         return "ok"
     return "Keep the platform still and let the ball rebound [1]."
@@ -76,4 +83,8 @@ def test_every_command(tmp_path):
     assert "Your rating" in run("ask", "Plan a 60 minute practice for 10 players")
     assert "drills fit" in run("ask", "passing drills for 8 kids")
     assert '"questions": 3' in run("eval", "eval/questions.example.jsonl")
+    assert "persona.draft.md" in run("persona", "--sample", "6", "--batch", "3")
+    draft = (tmp_path / "data" / "persona.draft.md").read_text()
+    assert "- Feet before arms. Seen in:" in draft and "feet first, arms quiet (1 passage)" in draft
+    assert "Nothing with enough evidence" in draft  # the style item had no evidence
     srv.shutdown()

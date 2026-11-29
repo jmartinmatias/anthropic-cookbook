@@ -155,6 +155,19 @@ Each plan ends with these commands for its drills. Ratings stay on your Mac
 (`data/ratings.jsonl`); the next plans put well-rated drills first, drills averaging 2 or
 less last, and show your rating and last note next to each drill.
 
+## 10. Draft the coach's persona from the videos
+
+```bash
+python -m coach persona --sample 120
+```
+
+Reads 120 passages spread across the videos and drafts the coach's principles, the phrases
+and cues they repeat, and how they teach. Every line cites the passages it came from;
+lines the model cannot back with a real passage are dropped. The draft goes to
+`data/persona.draft.md`: review it with someone who knows the coach, then copy what is right
+into `persona.md`. If the coach is a real person, get their consent before the coach speaks
+as them.
+
 ## Before going public ("user: anyone")
 
 - **Rights:** you need permission from the owner of the AOVC videos to build a public product on

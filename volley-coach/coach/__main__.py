@@ -106,6 +106,10 @@ def main() -> None:
     fd.add_argument("--skill", help="taxonomy id or branch, e.g. receive or serve.float")
     fd.add_argument("--limit", type=int, default=15)
 
+    pe = sub.add_parser("persona", help="draft the coach's persona from the videos, with evidence")
+    pe.add_argument("--sample", type=int, default=120, help="passages to read, spread across videos")
+    pe.add_argument("--batch", type=int, default=10)
+
     rt = sub.add_parser("rate", help="rate a drill after practice; plans favour what worked")
     rt.add_argument("drill", help="drill name as shown in the plan")
     rt.add_argument("score", type=int, choices=range(1, 6))
@@ -192,6 +196,20 @@ def main() -> None:
         stats = extract(chunks, load_taxonomy(Path(cfg["paths"]["taxonomy"])), data_dir,
                         lambda m: chat(m, cfg), args.videos, max(1, args.batch))
         print(json.dumps(stats, indent=2))
+
+    elif args.cmd == "persona":
+        from .chunk import chunk_segments
+        from .ingest import load_segments, load_video_meta
+        from .llm import chat
+        from .persona import build_persona, render
+        c = cfg["chunk"]
+        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
+                                c["min_seconds"], c["max_seconds"])
+        profile, picked = build_persona(chunks, lambda m: chat(m, cfg), args.sample, max(1, args.batch))
+        out = data_dir / "persona.draft.md"
+        out.write_text(render(profile, picked, load_video_meta(Path(cfg["paths"]["video_meta"]))), encoding="utf-8")
+        print(f"{sum(len(v) for v in profile.values())} items from {len(picked)} passages -> {out}\n"
+              "Review it, then copy what is right into persona.md.")
 
     elif args.cmd == "rate":
         import sys
