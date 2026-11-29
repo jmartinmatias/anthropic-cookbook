@@ -67,6 +67,16 @@ def main() -> None:
     sc = sub.add_parser("tag-score", help="score the hand-checked CSV against the 90%% gate")
     sc.add_argument("csv", type=Path, nargs="?", default=Path("data/tag_check.csv"))
 
+    dr = sub.add_parser("drills", help="extract the drill library from the passages")
+    dr.add_argument("--videos", type=int, help="only the first N videos")
+    fd = sub.add_parser("find-drills", help="drills that fit your team")
+    fd.add_argument("--players", type=int)
+    fd.add_argument("--have", help="equipment you have, e.g. net,cones,targets (balls assumed)")
+    fd.add_argument("--level", help="beginner, intermediate, advanced or elite")
+    fd.add_argument("--age", help="u10, u12, u14, u16, u18, adult or masters")
+    fd.add_argument("--skill", help="taxonomy id or branch, e.g. receive or serve.float")
+    fd.add_argument("--limit", type=int, default=15)
+
     e = sub.add_parser("eval", help="score a question set")
     e.add_argument("questions", type=Path)
     e.add_argument("--answers", action="store_true", help="also generate and check answers")
@@ -125,6 +135,44 @@ def main() -> None:
             _print_answer(out)
             history += [{"role": "user", "content": q},
                         {"role": "assistant", "content": out["answer"]}]
+
+    elif args.cmd == "drills":
+        from .chunk import chunk_segments
+        from .drills import extract_drills
+        from .ingest import load_segments
+        from .llm import chat
+        from .tagger import load_taxonomy
+        c = cfg["chunk"]
+        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
+                                c["min_seconds"], c["max_seconds"])
+        stats = extract_drills(chunks, load_taxonomy(Path(cfg["paths"]["taxonomy"])),
+                               data_dir / "drills.jsonl", lambda m: chat(m, cfg), args.videos)
+        print(json.dumps(stats, indent=2), "\n->", data_dir / "drills.jsonl")
+
+    elif args.cmd == "find-drills":
+        from .answer import fmt_time
+        from .drills import find_drills, load_drills
+        from .ingest import load_video_meta, video_link
+        pre = lambda v, p: None if not v else (v if v.startswith(p) else p + v.lower())  # noqa: E731
+        have = None if args.have is None else {pre(x.strip(), "equipment.") for x in args.have.split(",") if x.strip()}
+        found = find_drills(load_drills(data_dir / "drills.jsonl"), args.players, have,
+                            pre(args.level, "level."), pre(args.age, "age."), args.skill)
+        meta = load_video_meta(Path(cfg["paths"]["video_meta"]))
+        print(f"{len(found)} drills fit")
+        for d in found[:args.limit]:
+            m = meta.get(d["video_id"], {})
+            players = "?" if d["players_min"] is None else f"{d['players_min']}" + (f"-{d['players_max']}" if d["players_max"] else "+")
+            print(f"\n{d['name']}  ({players} players, {d['minutes'] or '?'} min)")
+            if d["summary"]:
+                print(f"  {d['summary']}")
+            if d["cues"]:
+                print(f"  cues: {'; '.join(d['cues'])}")
+            if d["unknown"]:
+                print(f"  check: the video does not say {', '.join(d['unknown'])}")
+            print(f"  watch: {m.get('title') or d['video_id']} {fmt_time(d['start'])}  {video_link(m.get('url'), d['start']) or ''}")
+            if len(d["moments"]) > 1:
+                print(f"  also shown at {len(d['moments']) - 1} more moments: "
+                      + ", ".join(f"{v} {fmt_time(t)}" for v, t in d["moments"][1:4]))
 
     elif args.cmd in {"tag", "tag-sample"}:
         from .chunk import chunk_segments

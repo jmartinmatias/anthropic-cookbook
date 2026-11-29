@@ -98,6 +98,18 @@ Tags only use ids from `knowledge/taxonomy.json`; anything else the model invent
 dropped and counted. If the gate fails, fix the taxonomy or the prompt in `coach/tagger.py`
 before tagging all videos.
 
+## 7. Drill library: find drills that fit your team
+
+```bash
+python -m coach drills --videos 50   # MacBook Pro model extracts drills; resumable
+python -m coach find-drills --players 10 --have net,cones,targets --level beginner --age u14 --skill receive
+```
+
+Each drill keeps the video moment that shows it. Ids outside the taxonomy are dropped,
+numbers the video does not state stay empty (shown as "check"), and the same drill found in
+several places is listed once with all its moments. This library is what practice plans
+will be built from.
+
 ## Before going public ("user: anyone")
 
 - **Rights:** you need permission from the owner of the AOVC videos to build a public product on
