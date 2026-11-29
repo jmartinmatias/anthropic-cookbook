@@ -9,8 +9,8 @@
     "note": "Average video length is an assumption until measured. Times are estimates for the M1 Max and an open 8B to 14B model at 4-bit; measure on 50 videos first."
   },
   "stages": [
-    {"id": "extract", "name": "Extract", "machine": "MacBook Pro", "estimate": "3 to 7 days",
-     "what": "The local model reads each passage and writes entities and relations as JSON. Only ontology classes and taxonomy ids are accepted; anything else is rejected and retried once."},
+    {"id": "extract", "name": "Extract", "machine": "MacBook Pro", "estimate": "1 to 7 days, measure",
+     "what": "The local model reads 4 passages per call and writes tags and drills as JSON (python -m coach extract). Ids outside the taxonomy are dropped; a batch whose reply cannot be read is retried one passage at a time."},
     {"id": "resolve", "name": "Resolve", "machine": "Mac mini", "estimate": "hours",
      "what": "Merge duplicates and synonyms onto one taxonomy id (pancake, pancake dig). A person reviews the 200 largest merges."},
     {"id": "store", "name": "Store", "machine": "Mac mini", "estimate": "minutes",

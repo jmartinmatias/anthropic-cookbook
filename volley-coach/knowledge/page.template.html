@@ -45,6 +45,7 @@ p { margin: 0 0 6px; max-width: 72ch }
 #first .col { display: grid; gap: 12px; min-width: 0 }
 .action { font-size: 14px; margin: 0 0 6px }
 .action strong { font-weight: 700 }
+.action .mono { white-space: nowrap }
 dl.nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0 }
 dl.nums div { background: var(--chip); border-radius: 10px; padding: 6px 8px }
 dl.nums dt { color: var(--muted); font-size: 11.5px }
@@ -110,8 +111,8 @@ textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-si
     <section id="first" aria-label="Overview">
       <div class="col">
         <div class="panel">
-        <p class="action"><strong>Do next:</strong> have an experienced coach mark wrong or missing terms in the taxonomy below (about 30 minutes). Then run <span class="mono">python -m coach tag --videos 50</span>, check the 200 passages from <span class="mono">tag-sample</span>, and score them with <span class="mono">tag-score</span> against the 90% gate.</p>
-        <p class="small"><strong>Changed, 29 Nov 2026:</strong> taxonomy, ontology and GraphRAG design added. The pilot code (commit 15e8b40) still uses flat search, and no graph has been built. Tagging commands added the same day.</p>
+        <p class="action"><strong>Do next:</strong> on the Mac mini run <span class="mono">python -m coach doctor</span>, then <span class="mono">./examples/demo.sh</span>. Then load 50 AOVC transcripts, run <span class="mono">extract --videos 50</span> and hand-check 200 tags with <span class="mono">tag-sample</span> and <span class="mono">tag-score</span> (gate 90%).</p>
+        <p class="small"><strong>Changed, 29 Nov 2026:</strong> the pilot can now tag passages, build a drill library, generate practice plans, learn from drill ratings, route chat requests to plans, and draft the coach's persona from the videos (commit 5324ce9). None of it has run on your Macs or a real model yet; no graph store is built.</p>
         <p class="small muted">Data: this is a design, dated 29 Nov 2026. No AOVC video has been processed yet, so every count below describes the model, not the videos.</p>
         <dl class="nums" id="nums"></dl>
         </div>
@@ -120,7 +121,7 @@ textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-si
         <ul class="stand">
           <li><span class="why">Waits on you</span><span>Coach review of the taxonomy. It was written from general volleyball knowledge, not from the AOVC videos.</span></li>
           <li><span class="why">Waits on you</span><span>Permission from the AOVC video owner before anyone outside your team uses the coach.</span></li>
-          <li><span class="why">Waits on you</span><span>Average video length. 10 minutes is assumed; it sets extraction time, estimated at 3 to 7 days on the MacBook Pro.</span></li>
+          <li><span class="why">Waits on you</span><span>A first run on your Macs. <span class="mono">extract</span> prints seconds per passage and projected hours, replacing the 10-minute-video assumption and the extraction estimate with real numbers.</span></li>
         </ul>
         </div>
         <figure class="panel" style="margin:0">
@@ -267,7 +268,7 @@ el("nums").innerHTML = [["Taxonomy terms", totalTerms], ["Facets", T.facets.leng
 /* Taxonomy detail */
 const termList = (terms) => `<ul class="terms">${terms.map(t =>
   `<li>${esc(t.name)}<span class="id">${esc(t.id)}</span>${t.aka ? ` <span class="muted small">(also: ${t.aka.map(esc).join(", ")})</span>` : ""}${t.children ? termList(t.children) : ""}</li>`).join("")}</ul>`;
-el("tax-status").textContent = `${T.status} ${T.facets.length} facets, ${totalTerms} terms. Ids are what the tagger writes.`;
+el("tax-status").textContent = `${T.status} ${T.facets.length} facets, ${totalTerms} terms. Ids are what extract and tag write.`;
 const skill = T.facets.find(f => f.id === "skill");
 el("skill-facet").innerHTML = `<h3>${esc(skill.name)}</h3><div class="tags">Tags ${esc(skill.tags)}. ${countTerms(skill.terms)} terms.</div>
   <div class="skill-grid">${skill.terms.map(b => `<div><strong>${esc(b.name)}</strong><span class="branch-id mono muted">${esc(b.id)}</span>${termList(b.children || [])}</div>`).join("")}</div>`;
