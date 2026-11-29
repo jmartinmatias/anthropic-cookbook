@@ -77,6 +77,14 @@ def main() -> None:
     fd.add_argument("--skill", help="taxonomy id or branch, e.g. receive or serve.float")
     fd.add_argument("--limit", type=int, default=15)
 
+    pl = sub.add_parser("plan", help="build a practice plan from the drill library")
+    pl.add_argument("--minutes", type=int, required=True)
+    pl.add_argument("--players", type=int, required=True)
+    pl.add_argument("--have", help="equipment you have, e.g. net,cones,targets (balls assumed)")
+    pl.add_argument("--level")
+    pl.add_argument("--age")
+    pl.add_argument("--focus", help="one or two skills, e.g. receive,serve")
+
     e = sub.add_parser("eval", help="score a question set")
     e.add_argument("questions", type=Path)
     e.add_argument("--answers", action="store_true", help="also generate and check answers")
@@ -148,6 +156,29 @@ def main() -> None:
         stats = extract_drills(chunks, load_taxonomy(Path(cfg["paths"]["taxonomy"])),
                                data_dir / "drills.jsonl", lambda m: chat(m, cfg), args.videos)
         print(json.dumps(stats, indent=2), "\n->", data_dir / "drills.jsonl")
+
+    elif args.cmd == "plan":
+        import datetime
+        import sys
+        from .drills import find_drills, load_drills
+        from .ingest import load_video_meta, video_link
+        from .plan import Team, build_plan, check_plan, render
+        pre = lambda v, p: None if not v else (v if v.startswith(p) else p + v.lower())  # noqa: E731
+        have = None if args.have is None else {pre(x.strip(), "equipment.") for x in args.have.split(",") if x.strip()}
+        team = Team(args.minutes, args.players, have, pre(args.level, "level."), pre(args.age, "age."),
+                    [f.strip() for f in (args.focus or "").split(",") if f.strip()])
+        fitting = find_drills(load_drills(data_dir / "drills.jsonl"), team.players, team.have,
+                              team.level, team.age)
+        blocks = build_plan(fitting, team)
+        text = render(blocks, team, load_video_meta(Path(cfg["paths"]["video_meta"])), video_link)
+        out = data_dir / "plans" / f"plan-{datetime.datetime.now():%Y%m%d-%H%M}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(text, f"\nsaved -> {out}")
+        problems = check_plan(blocks, team)
+        if problems:
+            print("PLAN DOES NOT FIT:", *problems, sep="\n  ")
+            sys.exit(1)
 
     elif args.cmd == "find-drills":
         from .answer import fmt_time

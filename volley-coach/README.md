@@ -110,6 +110,18 @@ numbers the video does not state stay empty (shown as "check"), and the same dri
 several places is listed once with all its moments. This library is what practice plans
 will be built from.
 
+## 8. Practice plans
+
+```bash
+python -m coach plan --minutes 90 --players 10 --have net,cones,targets --level beginner --age u14 --focus receive,serve
+```
+
+Builds warm-up, focus blocks, a game-like block and a cool-down from the drill library only,
+fills the court time exactly, and links each drill to its video moment. Where the library has
+no suitable drill, the block says so and is marked "general advice, not from the videos".
+The plan is checked against the team (time, players, equipment, level, age) and the command
+fails if it does not fit. Plans are saved in `data/plans/`.
+
 ## Before going public ("user: anyone")
 
 - **Rights:** you need permission from the owner of the AOVC videos to build a public product on
