@@ -1,0 +1,49 @@
+{
+  "name": "Volley Coach GraphRAG design",
+  "version": "0.1",
+  "date": "2026-11-29",
+  "assumptions": {
+    "videos": 3000,
+    "minutes_per_video": 10,
+    "passages": 30000,
+    "note": "Average video length is an assumption until measured. Times are estimates for the M1 Max and an open 8B to 14B model at 4-bit; measure on 50 videos first."
+  },
+  "stages": [
+    {"id": "extract", "name": "Extract", "machine": "MacBook Pro", "estimate": "3 to 7 days",
+     "what": "The local model reads each passage and writes entities and relations as JSON. Only ontology classes and taxonomy ids are accepted; anything else is rejected and retried once."},
+    {"id": "resolve", "name": "Resolve", "machine": "Mac mini", "estimate": "hours",
+     "what": "Merge duplicates and synonyms onto one taxonomy id (pancake, pancake dig). A person reviews the 200 largest merges."},
+    {"id": "store", "name": "Store", "machine": "Mac mini", "estimate": "minutes",
+     "what": "One SQLite file: nodes and edges. Every edge keeps the segment that supports it and a confidence score."},
+    {"id": "summarise", "name": "Summarise", "machine": "MacBook Pro", "estimate": "about 1 day",
+     "what": "Group the graph by taxonomy branch and by graph clustering. Write one cited summary per group, such as everything the videos say about serve receive."},
+    {"id": "route", "name": "Route", "machine": "Mac mini", "estimate": "under 1 s per question",
+     "what": "Classify each question: technique, fix an error, build a plan, concept, or broad topic."},
+    {"id": "answer", "name": "Answer", "machine": "Both", "estimate": "10 to 30 s per answer",
+     "what": "Combine graph results with the current keyword and semantic search by rank fusion. Answer with timestamp citations and run the citation check."}
+  ],
+  "routes": [
+    {"type": "Technique", "example": "How do I teach a jump float?",
+     "path": "Technique, explained in Segment; Drill that trains Technique",
+     "gain": "Small. Flat search already finds the passage; the graph adds the drills for it."},
+    {"type": "Fix an error", "example": "My passers swing their arms.",
+     "path": "Error occurs in Technique; Cue fixes Error; supporting Segment",
+     "gain": "Large. Finds the cue even when the video uses different words for the mistake."},
+    {"type": "Build a plan", "example": "90 minutes, 10 players under 14, weak serve receive, no box.",
+     "path": "Team constraints; Drill suits Audience, requires Equipment, fits player count; progressesTo path",
+     "gain": "Large. Flat search cannot apply player count, equipment or level limits."},
+    {"type": "Concept", "example": "What does the setter do in rotation 1 of a 5-1?",
+     "path": "Concept uses Position; Position plays Skill; supporting Segment",
+     "gain": "Medium. Joins passages from different videos about one system."},
+    {"type": "Broad topic", "example": "How does the coach think about serving?",
+     "path": "Summary of the serve group, with its citations",
+     "gain": "Large. Flat search returns a few passages, not the whole picture."}
+  ],
+  "gates": [
+    "Taxonomy tags correct on at least 90% of 200 hand-checked passages.",
+    "100% of graph edges carry a supporting segment.",
+    "100% of generated plans pass the fit rule: time, audience, equipment, players.",
+    "The graph route beats flat search on error and plan questions in the test set. If it does not, keep flat search."
+  ],
+  "schema": "CREATE TABLE nodes (id TEXT PRIMARY KEY, class TEXT NOT NULL, name TEXT NOT NULL, taxonomy_id TEXT, props TEXT);\nCREATE TABLE edges (src TEXT NOT NULL REFERENCES nodes(id), rel TEXT NOT NULL, dst TEXT NOT NULL REFERENCES nodes(id), segment_id TEXT NOT NULL, confidence REAL NOT NULL);\nCREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT, summary TEXT, segment_ids TEXT);\nCREATE INDEX edges_src ON edges(src, rel);\nCREATE INDEX edges_dst ON edges(dst, rel);"
+}

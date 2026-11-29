@@ -1,0 +1,291 @@
+<title>Volley Coach Knowledge Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: glass panels on one plain ground; the overview fits the first desktop screen, detail follows. */
+:root {
+  --ground: #eceef1; --panel: rgba(255,255,255,.68); --solid: #f9f9fa; --line: rgba(20,24,31,.13);
+  --fg: #15181d; --muted: #535a66; --mark: #3a414d; --chip: rgba(20,24,31,.05); --accent: #0a5bd0;
+  --shadow: 0 1px 2px rgba(20,24,31,.06), 0 8px 24px rgba(20,24,31,.06);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #0e1013; --panel: rgba(255,255,255,.055); --solid: #1b1d20; --line: rgba(255,255,255,.12);
+  --fg: #eceef2; --muted: #a5acb7; --mark: #c9ced6; --chip: rgba(255,255,255,.07); --accent: #75adff;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --ground: #0e1013; --panel: rgba(255,255,255,.055); --solid: #1b1d20; --line: rgba(255,255,255,.12);
+  --fg: #eceef2; --muted: #a5acb7; --mark: #c9ced6; --chip: rgba(255,255,255,.07); --accent: #75adff;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3); color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--ground); color: var(--fg); font: 13px/1.45 var(--sans); margin: 0 }
+a { color: var(--accent) }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.wrap { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px)) }
+header.bar { position: relative; z-index: 5; background: var(--panel);
+  backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px); border-bottom: 1px solid var(--line) }
+header.bar .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-block: 6px }
+h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -.01em }
+.meta { color: var(--muted) }
+nav { margin-left: auto; display: flex; gap: 4px }
+nav a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: var(--fg) }
+nav a:hover { background: var(--chip) }
+main .wrap { display: grid; gap: 12px; padding-block: 12px 24px }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+  padding: 12px 14px; min-width: 0 }
+h2 { font-size: 13px; font-weight: 650; margin: 0 0 6px }
+h3 { font-size: 13px; font-weight: 650; margin: 0 0 4px }
+.sec-title { font-size: 17px; letter-spacing: -.01em; margin: 10px 0 0 }
+p { margin: 0 0 6px; max-width: 72ch }
+.small { font-size: 12px }
+.muted { color: var(--muted) }
+.mono { font-family: var(--mono); font-size: 11.5px }
+#first { display: grid; gap: 12px; grid-template-columns: 1.15fr 1fr; align-items: start }
+#first .visuals { grid-column: 1 / -1; display: grid; gap: 12px; grid-template-columns: 1fr 1.25fr 1fr; align-items: start }
+.action { font-size: 14px; margin: 0 0 6px }
+.action strong { font-weight: 700 }
+dl.nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0 }
+dl.nums div { background: var(--chip); border-radius: 10px; padding: 6px 8px }
+dl.nums dt { color: var(--muted); font-size: 11.5px }
+dl.nums dd { margin: 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums }
+ul.stand { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
+ul.stand li { display: grid; grid-template-columns: 92px 1fr; gap: 8px }
+ul.stand .why { color: var(--muted); font-weight: 600 }
+.vhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px }
+button.copy { font: inherit; font-size: 12px; color: var(--fg); background: var(--chip); border: 1px solid var(--line);
+  border-radius: 8px; min-height: 30px; padding: 0 10px; cursor: pointer }
+button.copy:hover { background: var(--line) }
+.status { font-size: 12px; color: var(--muted); min-height: 1em }
+svg { display: block; width: 100%; height: auto }
+svg text { font-family: var(--sans) }
+.t-fg { fill: var(--fg) } .t-mu { fill: var(--muted) } .mk { fill: var(--mark) } .ln { stroke: var(--mark); fill: none }
+.nd { fill: var(--solid); stroke: var(--line) }
+.tax-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) }
+.skill-grid { display: grid; gap: 10px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)) }
+ul.terms { margin: 0; padding-left: 16px }
+ul.terms li { margin: 1px 0 }
+ul.terms .id, .prop { display: inline-block; white-space: nowrap }
+ul.terms .id { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-left: 4px }
+.tags { color: var(--muted); font-size: 12px; margin-bottom: 4px }
+.branch-id { margin-left: 6px; font-size: 11px }
+.scroll { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px }
+th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line) }
+th { font-weight: 650; color: var(--muted); font-size: 12px }
+td.nowrap { white-space: nowrap }
+.two { display: grid; gap: 12px; grid-template-columns: 1fr 1fr }
+ol.rules, ul.gates { margin: 0; padding-left: 18px; display: grid; gap: 4px }
+pre { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre; background: var(--chip); border-radius: 10px; padding: 10px }
+footer .wrap { padding-block: 0 28px; color: var(--muted); font-size: 12px }
+textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-size: 11px; color: var(--fg); background: var(--solid); border: 1px solid var(--line); border-radius: 8px }
+@media (max-width: 1000px) { #first, #first .visuals, .two { grid-template-columns: 1fr } dl.nums { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+@media (max-width: 700px) {
+  nav { margin-left: 0 } nav a, button.copy { min-height: 44px; min-width: 44px }
+  ul.stand li { grid-template-columns: 1fr; gap: 0 } dl.nums { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table, tbody, tr, td { display: block } tr { padding: 6px 0; border-bottom: 1px solid var(--line) }
+  td { border: 0; padding: 1px 0 } td::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600 }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+@media print {
+  :root { --ground: #fff; --panel: #fff; --solid: #fff; --chip: #f3f4f6; --fg: #000; --muted: #444; --mark: #333; --line: #ccc; --shadow: none; color-scheme: light }
+  header.bar { backdrop-filter: none } nav, button.copy, .status { display: none }
+  .panel { break-inside: avoid } #first .visuals { grid-template-columns: 1fr 1fr 1fr }
+}
+</style>
+
+<header class="bar">
+  <div class="wrap">
+    <h1>Volley Coach knowledge map</h1>
+    <span class="meta" id="meta"></span>
+    <nav aria-label="Sections"><a href="#taxonomy">Taxonomy</a><a href="#ontology">Ontology</a><a href="#graphrag">GraphRAG</a></nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section id="first" aria-label="Overview">
+      <div class="panel">
+        <p class="action"><strong>Do next:</strong> have an experienced coach mark wrong or missing terms in the taxonomy below (about 30 minutes). Then tag 50 videos and hand-check 200 tags.</p>
+        <p class="small"><strong>Changed, 29 Nov 2026:</strong> taxonomy, ontology and GraphRAG design added. The pilot code (commit 15e8b40) still uses flat search, and no graph has been built.</p>
+        <p class="small muted">Data: this is a design, dated 29 Nov 2026. No AOVC video has been processed yet, so every count below describes the model, not the videos.</p>
+        <dl class="nums" id="nums"></dl>
+      </div>
+      <div class="panel">
+        <h2>Stands out</h2>
+        <ul class="stand">
+          <li><span class="why">Waits on you</span><span>Coach review of the taxonomy. It was written from general volleyball knowledge, not from the AOVC videos.</span></li>
+          <li><span class="why">Waits on you</span><span>Permission from the AOVC video owner before anyone outside your team uses the coach.</span></li>
+          <li><span class="why">Waits on you</span><span>Average video length. 10 minutes is assumed; it sets extraction time, estimated at 3 to 7 days on the MacBook Pro.</span></li>
+        </ul>
+      </div>
+      <div class="visuals">
+        <figure class="panel" style="margin:0">
+          <div class="vhead"><h2>Taxonomy terms per facet</h2><button class="copy" type="button" data-svg="v-tax">Copy SVG</button></div>
+          <div id="v-tax"></div><div class="status" role="status"></div>
+        </figure>
+        <figure class="panel" style="margin:0">
+          <div class="vhead"><h2>Ontology: classes and relations</h2><button class="copy" type="button" data-svg="v-onto">Copy SVG</button></div>
+          <div id="v-onto"></div><div class="status" role="status"></div>
+        </figure>
+        <figure class="panel" style="margin:0">
+          <div class="vhead"><h2>GraphRAG pipeline</h2><button class="copy" type="button" data-svg="v-pipe">Copy SVG</button></div>
+          <div id="v-pipe"></div><div class="status" role="status"></div>
+        </figure>
+      </div>
+    </section>
+
+    <h2 class="sec-title" id="taxonomy">Taxonomy</h2>
+    <p class="muted" id="tax-status"></p>
+    <section class="panel" aria-label="Skill and technique facet" id="skill-facet"></section>
+    <div class="tax-grid" id="tax-grid"></div>
+
+    <h2 class="sec-title" id="ontology">Ontology</h2>
+    <p class="muted">Every fact in the graph is one of these relations, and every relation points back to the video moment that supports it.</p>
+    <div class="two">
+      <section class="panel"><h3>Classes</h3><div class="scroll" tabindex="0" role="region" aria-label="Classes table"><table id="t-classes"></table></div></section>
+      <section class="panel"><h3>Relations</h3><div class="scroll" tabindex="0" role="region" aria-label="Relations table"><table id="t-rel"></table></div></section>
+    </div>
+    <section class="panel"><h3>Rules the graph must keep</h3><ol class="rules" id="rules"></ol></section>
+
+    <h2 class="sec-title" id="graphrag">GraphRAG</h2>
+    <p class="muted" id="assume"></p>
+    <section class="panel"><h3>Pipeline stages</h3><div class="scroll" tabindex="0" role="region" aria-label="Pipeline stages table"><table id="t-stages"></table></div></section>
+    <section class="panel"><h3>Where the graph helps, by question type</h3><div class="scroll" tabindex="0" role="region" aria-label="Question routes table"><table id="t-routes"></table></div></section>
+    <div class="two">
+      <section class="panel"><h3>Gates before the graph replaces flat search</h3><ul class="gates" id="gates"></ul></section>
+      <section class="panel"><h3>Store schema (SQLite, on the Mac mini)</h3><div class="scroll" tabindex="0" role="region" aria-label="Store schema"><pre id="schema"></pre></div></section>
+    </div>
+  </div>
+</main>
+<footer><div class="wrap">Source: volley-coach/knowledge/taxonomy.json, ontology.json and graphrag.json, version 0.1, 29 Nov 2026. Rebuild this page with <span class="mono">python knowledge/build_page.py</span>.</div></footer>
+
+<script>
+const DATA = /*__DATA__*/null;
+const T = DATA.taxonomy, O = DATA.ontology, G = DATA.graphrag;
+const el = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const countTerms = (terms) => terms.reduce((n, t) => n + 1 + (t.children ? countTerms(t.children) : 0), 0);
+const facetCounts = T.facets.map(f => ({ name: f.name, n: countTerms(f.terms) }));
+const totalTerms = facetCounts.reduce((a, f) => a + f.n, 0);
+const SOURCES = { "v-tax": "taxonomy.json", "v-onto": "ontology.json", "v-pipe": "graphrag.json" };
+const TITLES = { "v-tax": "Taxonomy terms per facet", "v-onto": "Ontology: classes and relations", "v-pipe": "GraphRAG pipeline" };
+
+el("meta").textContent = `Draft v${T.version}, ${T.date}. No videos processed yet.`;
+el("nums").innerHTML = [["Taxonomy terms", totalTerms], ["Facets", T.facets.length], ["Classes", O.classes.length],
+  ["Relations", O.relations.length], ["Pipeline stages", G.stages.length]]
+  .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+
+/* Visual 1: horizontal bars, one neutral series, values printed at the bar end. */
+(function () {
+  const rows = [...facetCounts].sort((a, b) => b.n - a.n), max = Math.max(...rows.map(r => r.n));
+  const W = 340, lx = 130, bw = W - lx - 34, rh = 21, H = rows.length * rh + 4;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Number of taxonomy terms in each facet"><title>Taxonomy terms per facet</title>`;
+  rows.forEach((r, i) => {
+    const y = i * rh + 4, w = Math.max(2, r.n / max * bw);
+    s += `<text class="t-fg" x="${lx - 8}" y="${y + 11}" text-anchor="end" font-size="11">${esc(r.name)}</text>`;
+    s += `<path class="mk" d="M${lx},${y + 3} h${w - 4} a4,4 0 0 1 4,4 v2 a4,4 0 0 1 -4,4 h-${w - 4} z"/>`;
+    s += `<text class="t-fg" x="${lx + w + 5}" y="${y + 11}" font-size="11" font-weight="600">${r.n}</text>`;
+  });
+  el("v-tax").innerHTML = s + "</svg>";
+})();
+
+/* Visual 2: Drill at the centre (it has the most relations), the other classes on a circle. */
+(function () {
+  const ring = ["Person", "Video", "Segment", "Concept", "Position", "Skill", "Error", "Cue", "Technique",
+    "Team", "PracticePlan", "PlanBlock", "Audience", "Equipment"];
+  const W = 440, H = 300, cx = 220, cy = 146, rx = 178, ry = 118, pos = { Drill: [cx, cy] };
+  ring.forEach((c, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / ring.length; pos[c] = [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]; });
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ontology diagram: ${O.classes.length} classes joined by ${O.relations.length} relations, with Drill at the centre"><title>Ontology: classes and relations</title>`;
+  for (const r of O.relations) {
+    const [x1, y1] = pos[r.from], [x2, y2] = pos[r.to];
+    if (r.from === r.to) { s += `<path class="ln" stroke-width="1" d="M${x1 + 22},${y1 - 8} c26,-30 40,6 8,18"/>`; continue; }
+    s += `<line class="ln" stroke-width="1" stroke-opacity=".55" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  }
+  for (const [c, [x, y]] of Object.entries(pos)) {
+    const w = c.length * 6.3 + 14;
+    s += `<rect class="nd" x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="10"/>`;
+    s += `<text class="t-fg" x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="${c === "Drill" ? 700 : 500}">${c}</text>`;
+  }
+  s += `<text class="t-mu" x="4" y="${H - 4}" font-size="10">Lines are relations; the Ontology section names each one.</text>`;
+  el("v-onto").innerHTML = s + "</svg>";
+})();
+
+/* Visual 3: the pipeline in order, with machine and time estimate per stage. */
+(function () {
+  const W = 340, rh = 44, H = G.stages.length * rh + 18;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="GraphRAG pipeline in ${G.stages.length} stages with the machine and time estimate for each"><title>GraphRAG pipeline</title>`;
+  G.stages.forEach((st, i) => {
+    const y = i * rh + 2;
+    s += `<rect class="nd" x="2" y="${y}" width="${W - 4}" height="34" rx="9"/>`;
+    s += `<text class="t-fg" x="12" y="${y + 14}" font-size="11.5" font-weight="650">${i + 1}. ${esc(st.name)}</text>`;
+    s += `<text class="t-mu" x="12" y="${y + 28}" font-size="10.5">${esc(st.machine)}</text>`;
+    s += `<text class="t-fg" x="${W - 12}" y="${y + 21}" text-anchor="end" font-size="11">${esc(st.estimate)}</text>`;
+    if (i < G.stages.length - 1) s += `<path class="ln" stroke-width="1.2" d="M24,${y + 35} v8"/>`;
+  });
+  s += `<text class="t-mu" x="4" y="${H - 3}" font-size="10">Estimates; measure on 50 videos first.</text>`;
+  el("v-pipe").innerHTML = s + "</svg>";
+})();
+
+/* Taxonomy detail */
+const termList = (terms) => `<ul class="terms">${terms.map(t =>
+  `<li>${esc(t.name)}<span class="id">${esc(t.id)}</span>${t.aka ? ` <span class="muted small">(also: ${t.aka.map(esc).join(", ")})</span>` : ""}${t.children ? termList(t.children) : ""}</li>`).join("")}</ul>`;
+el("tax-status").textContent = `${T.status} ${T.facets.length} facets, ${totalTerms} terms. Ids are what the tagger writes.`;
+const skill = T.facets.find(f => f.id === "skill");
+el("skill-facet").innerHTML = `<h3>${esc(skill.name)}</h3><div class="tags">Tags ${esc(skill.tags)}. ${countTerms(skill.terms)} terms.</div>
+  <div class="skill-grid">${skill.terms.map(b => `<div><strong>${esc(b.name)}</strong><span class="branch-id mono muted">${esc(b.id)}</span>${termList(b.children || [])}</div>`).join("")}</div>`;
+el("tax-grid").innerHTML = T.facets.filter(f => f.id !== "skill").map(f =>
+  `<section class="panel" aria-label="${esc(f.name)} facet"><h3>${esc(f.name)}</h3><div class="tags">Tags ${esc(f.tags)}. ${countTerms(f.terms)} terms.</div>${termList(f.terms)}</section>`).join("");
+
+/* Ontology detail */
+const table = (id, head, rows) => { el(id).innerHTML = `<thead><tr>${head.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td data-label="${head[i]}"${i === 0 ? ' class="nowrap"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody>`; };
+const groupName = { source: "Source", volleyball: "Volleyball", user: "User" };
+table("t-classes", ["Class", "Group", "What it is", "Properties"], O.classes.map(c =>
+  [`<strong>${c.id}</strong>`, groupName[c.group], esc(c.about), c.props.map(x => `<span class="mono prop">${esc(x)}</span>`).join(", ")]));
+table("t-rel", ["Relation", "From", "To", "How many"], O.relations.map(r =>
+  [`<span class="mono">${r.id}</span>`, r.from, r.to, esc(r.card)]));
+el("rules").innerHTML = O.rules.map(r => `<li>${esc(r)}</li>`).join("");
+
+/* GraphRAG detail */
+const A = G.assumptions;
+el("assume").textContent = `Sized for ${A.videos.toLocaleString("en-US")} videos at about ${A.minutes_per_video} minutes each, about ${A.passages.toLocaleString("en-US")} one-minute passages. ${A.note}`;
+table("t-stages", ["Stage", "What happens", "Machine", "Time"], G.stages.map((s, i) =>
+  [`${i + 1}. ${esc(s.name)}`, esc(s.what), esc(s.machine), esc(s.estimate)]));
+table("t-routes", ["Question type", "Example", "Graph path", "Gain over flat search"], G.routes.map(r =>
+  [`<strong>${esc(r.type)}</strong>`, esc(r.example), esc(r.path), esc(r.gain)]));
+el("gates").innerHTML = G.gates.map(g => `<li>${esc(g)}</li>`).join("");
+el("schema").textContent = G.schema;
+
+/* Take-away: copy a visual as a self-contained SVG with its title, data date and source. */
+function standaloneSvg(holderId) {
+  const svg = el(holderId).querySelector("svg"), clone = svg.cloneNode(true);
+  const src = [svg, ...svg.querySelectorAll("*")], dst = [clone, ...clone.querySelectorAll("*")];
+  src.forEach((node, i) => {
+    const cs = getComputedStyle(node), d = dst[i];
+    for (const p of ["fill", "stroke", "stroke-width", "stroke-opacity", "font-size", "font-weight", "font-family"]) {
+      const v = cs.getPropertyValue(p); if (v) d.style.setProperty(p, v); }
+    d.removeAttribute("class");
+  });
+  const [x, y, w, h] = svg.getAttribute("viewBox").split(" ").map(Number), top = 36;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("viewBox", `${x} ${y - top} ${w} ${h + top + 14}`);
+  clone.setAttribute("width", w * 2); clone.setAttribute("height", (h + top + 14) * 2);
+  const fg = getComputedStyle(document.body).color, bg = getComputedStyle(document.documentElement).getPropertyValue("--solid").trim();
+  const ns = "http://www.w3.org/2000/svg", add = (tag, attrs, text) => { const n = document.createElementNS(ns, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]); if (text) n.textContent = text; return n; };
+  clone.insertBefore(add("rect", { x, y: y - top, width: w, height: h + top + 14, fill: bg }), clone.firstChild);
+  clone.appendChild(add("text", { x: x + 4, y: y - top + 14, fill: fg, "font-size": 13, "font-weight": 650, "font-family": "sans-serif" }, TITLES[holderId]));
+  clone.appendChild(add("text", { x: x + 4, y: y - top + 29, fill: fg, "font-size": 10, "font-family": "sans-serif" },
+    `Draft design v${T.version}, data of ${T.date}. Source: volley-coach/knowledge/${SOURCES[holderId]}`));
+  return new XMLSerializer().serializeToString(clone);
+}
+document.querySelectorAll("button.copy").forEach(b => b.addEventListener("click", () => {
+  const status = b.closest("figure").querySelector(".status"), text = standaloneSvg(b.dataset.svg);
+  const fallback = () => { let t = b.closest("figure").querySelector("textarea");
+    if (!t) { t = document.createElement("textarea"); t.className = "fallback"; t.setAttribute("aria-label", "SVG text"); b.closest("figure").appendChild(t); }
+    t.value = text; t.select(); status.textContent = "Copy was blocked here. The SVG text is selected below: copy it with your keyboard."; };
+  try { navigator.clipboard.writeText(text).then(() => { status.textContent = "Copied. Paste it into a file ending in .svg."; }, fallback); }
+  catch (e) { fallback(); }
+}));
+</script>

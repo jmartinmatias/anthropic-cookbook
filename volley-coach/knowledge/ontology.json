@@ -1,0 +1,53 @@
+{
+  "name": "Volley Coach ontology",
+  "version": "0.1",
+  "date": "2026-11-29",
+  "status": "Draft. Classes and relations the graph extraction must use.",
+  "classes": [
+    {"id": "Video", "group": "source", "about": "One AOVC video", "props": ["title", "url", "published", "minutes"]},
+    {"id": "Segment", "group": "source", "about": "A passage of about one minute, with timestamps", "props": ["start", "end", "text", "speaker"]},
+    {"id": "Person", "group": "source", "about": "Whoever speaks in a segment", "props": ["name", "role"]},
+    {"id": "Skill", "group": "volleyball", "about": "A skill branch of the taxonomy", "props": ["taxonomy_id"]},
+    {"id": "Technique", "group": "volleyball", "about": "A leaf of a skill branch", "props": ["taxonomy_id"]},
+    {"id": "Drill", "group": "volleyball", "about": "An exercise a coach can run", "props": ["name", "players_min", "players_max", "minutes", "intensity", "jumps_per_player", "format"]},
+    {"id": "Cue", "group": "volleyball", "about": "A short instruction that changes technique", "props": ["text"]},
+    {"id": "Error", "group": "volleyball", "about": "A common mistake", "props": ["name", "error_type"]},
+    {"id": "Concept", "group": "volleyball", "about": "A system or tactic", "props": ["taxonomy_id"]},
+    {"id": "Position", "group": "volleyball", "about": "A playing position", "props": ["taxonomy_id"]},
+    {"id": "Equipment", "group": "volleyball", "about": "What a drill needs", "props": ["taxonomy_id"]},
+    {"id": "Audience", "group": "volleyball", "about": "A level and age group pair", "props": ["level", "age"]},
+    {"id": "Team", "group": "user", "about": "The user's team", "props": ["level", "age", "players", "court_minutes", "equipment"]},
+    {"id": "PracticePlan", "group": "user", "about": "A generated session", "props": ["date", "minutes", "goal"]},
+    {"id": "PlanBlock", "group": "user", "about": "One part of a session", "props": ["order", "minutes"]}
+  ],
+  "relations": [
+    {"id": "partOf", "from": "Segment", "to": "Video", "card": "exactly 1"},
+    {"id": "spokenBy", "from": "Segment", "to": "Person", "card": "0 or 1"},
+    {"id": "demonstrates", "from": "Segment", "to": "Drill", "card": "any"},
+    {"id": "explains", "from": "Segment", "to": "Technique", "card": "any"},
+    {"id": "mentions", "from": "Segment", "to": "Concept", "card": "any"},
+    {"id": "branchOf", "from": "Technique", "to": "Skill", "card": "exactly 1"},
+    {"id": "trains", "from": "Drill", "to": "Technique", "card": "1 or more"},
+    {"id": "requires", "from": "Drill", "to": "Equipment", "card": "any"},
+    {"id": "suits", "from": "Drill", "to": "Audience", "card": "1 or more"},
+    {"id": "progressesTo", "from": "Drill", "to": "Drill", "card": "any, no cycles"},
+    {"id": "occursIn", "from": "Error", "to": "Technique", "card": "1 or more"},
+    {"id": "fixes", "from": "Cue", "to": "Error", "card": "any"},
+    {"id": "cueFor", "from": "Cue", "to": "Technique", "card": "1 or more"},
+    {"id": "uses", "from": "Concept", "to": "Position", "card": "any"},
+    {"id": "playsSkill", "from": "Position", "to": "Skill", "card": "any"},
+    {"id": "weakIn", "from": "Team", "to": "Technique", "card": "any"},
+    {"id": "planFor", "from": "PracticePlan", "to": "Team", "card": "exactly 1"},
+    {"id": "hasBlock", "from": "PracticePlan", "to": "PlanBlock", "card": "1 or more"},
+    {"id": "runs", "from": "PlanBlock", "to": "Drill", "card": "exactly 1"}
+  ],
+  "rules": [
+    "Every fact about a Drill, Cue, Error or Concept carries the Segment that supports it (supportedBy). A fact with no segment may only be used as labelled general advice.",
+    "Every Technique, Concept, Position and Equipment maps to exactly one taxonomy term.",
+    "A Drill has players_min no greater than players_max.",
+    "progressesTo never forms a cycle: easier drills lead to harder ones.",
+    "A PracticePlan fits the Team: total minutes within court time, every drill suits the team's audience, every required item is in the team's equipment.",
+    "For teams under 14, the plan's total jumps per player stay under a limit the coach sets.",
+    "A Segment credited to a Person passed the speaker check; uncertain speakers stay unset."
+  ]
+}

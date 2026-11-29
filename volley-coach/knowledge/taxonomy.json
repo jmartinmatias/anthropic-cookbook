@@ -1,0 +1,156 @@
+{
+  "name": "Volley Coach taxonomy",
+  "version": "0.1",
+  "date": "2026-11-29",
+  "status": "Draft written from general volleyball knowledge. Not yet reviewed by a coach or checked against the AOVC videos.",
+  "facets": [
+    {
+      "id": "skill", "name": "Skill and technique", "tags": "what a passage teaches",
+      "terms": [
+        {"id": "serve", "name": "Serve", "children": [
+          {"id": "serve.underhand", "name": "Underhand serve"},
+          {"id": "serve.float", "name": "Standing float serve"},
+          {"id": "serve.topspin", "name": "Standing topspin serve"},
+          {"id": "serve.jump-float", "name": "Jump float serve"},
+          {"id": "serve.jump-spin", "name": "Jump topspin serve"},
+          {"id": "serve.toss", "name": "Toss and contact point"},
+          {"id": "serve.targeting", "name": "Serve targeting by zone"}]},
+        {"id": "receive", "name": "Serve receive and passing", "aka": ["pass", "bump"], "children": [
+          {"id": "receive.platform", "name": "Platform and angle"},
+          {"id": "receive.footwork", "name": "Footwork to the ball"},
+          {"id": "receive.shoulder-tilt", "name": "Shoulder tilt to target"},
+          {"id": "receive.overhead", "name": "Overhead receive"},
+          {"id": "receive.seams", "name": "Seam responsibility"}]},
+        {"id": "set", "name": "Setting", "children": [
+          {"id": "set.hands", "name": "Hand shape and contact"},
+          {"id": "set.footwork", "name": "Footwork to the target"},
+          {"id": "set.front", "name": "Front set"},
+          {"id": "set.back", "name": "Back set"},
+          {"id": "set.jump", "name": "Jump set"},
+          {"id": "set.bump", "name": "Bump set"},
+          {"id": "set.out-of-system", "name": "Out-of-system set"}]},
+        {"id": "attack", "name": "Attack", "aka": ["hit", "spike"], "children": [
+          {"id": "attack.approach", "name": "Approach (3 and 4 step)"},
+          {"id": "attack.arm-swing", "name": "Arm swing"},
+          {"id": "attack.high-ball", "name": "High ball"},
+          {"id": "attack.quick", "name": "Quick attack (1 ball)"},
+          {"id": "attack.slide", "name": "Slide"},
+          {"id": "attack.back-row", "name": "Back-row attack (pipe)"},
+          {"id": "attack.shots", "name": "Tips and roll shots"},
+          {"id": "attack.tool", "name": "Using the block (tool)"}]},
+        {"id": "block", "name": "Blocking", "children": [
+          {"id": "block.stance-read", "name": "Stance and read"},
+          {"id": "block.footwork", "name": "Footwork (shuffle, crossover)"},
+          {"id": "block.hands", "name": "Hand penetration"},
+          {"id": "block.close", "name": "Closing the block"},
+          {"id": "block.swing", "name": "Swing block"}]},
+        {"id": "defence", "name": "Defence and digging", "aka": ["dig"], "children": [
+          {"id": "defence.base-read", "name": "Base position and read"},
+          {"id": "defence.dig", "name": "Platform dig"},
+          {"id": "defence.overhead", "name": "Overhead dig"},
+          {"id": "defence.pancake", "name": "Pancake"},
+          {"id": "defence.dive", "name": "Sprawl and dive"},
+          {"id": "defence.free-ball", "name": "Free ball"}]},
+        {"id": "transition", "name": "Transition", "children": [
+          {"id": "transition.off-net", "name": "Off-net transition"},
+          {"id": "transition.cover", "name": "Attack coverage"},
+          {"id": "transition.free-to-attack", "name": "Free ball to attack"}]},
+        {"id": "communication", "name": "Communication", "children": [
+          {"id": "communication.calls", "name": "Ball calls"},
+          {"id": "communication.seams", "name": "Seam talk"},
+          {"id": "communication.leadership", "name": "On-court leadership"}]}
+      ]
+    },
+    {
+      "id": "tactics", "name": "Systems and tactics", "tags": "team concepts a passage explains",
+      "terms": [
+        {"id": "tactics.offence", "name": "Offence systems", "children": [
+          {"id": "tactics.4-2", "name": "4-2"}, {"id": "tactics.6-2", "name": "6-2"}, {"id": "tactics.5-1", "name": "5-1"}]},
+        {"id": "tactics.receive", "name": "Receive formations", "children": [
+          {"id": "tactics.receive-5", "name": "5-player receive"}, {"id": "tactics.receive-4", "name": "4-player receive"},
+          {"id": "tactics.receive-3", "name": "3-player receive"}]},
+        {"id": "tactics.rotation", "name": "Rotations and overlap rules"},
+        {"id": "tactics.defence", "name": "Defensive systems", "children": [
+          {"id": "tactics.perimeter", "name": "Perimeter defence"}, {"id": "tactics.rotational", "name": "Rotational defence"},
+          {"id": "tactics.middle-up", "name": "Middle-up defence"}]},
+        {"id": "tactics.serve-strategy", "name": "Serve strategy"},
+        {"id": "tactics.out-of-system", "name": "Out-of-system play"},
+        {"id": "tactics.scouting", "name": "Scouting an opponent"}
+      ]
+    },
+    {
+      "id": "position", "name": "Position", "tags": "who the passage is for",
+      "terms": [
+        {"id": "position.setter", "name": "Setter"}, {"id": "position.outside", "name": "Outside hitter"},
+        {"id": "position.opposite", "name": "Opposite"}, {"id": "position.middle", "name": "Middle blocker"},
+        {"id": "position.libero", "name": "Libero"}, {"id": "position.ds", "name": "Defensive specialist"}
+      ]
+    },
+    {
+      "id": "level", "name": "Level", "tags": "who a drill suits",
+      "terms": [
+        {"id": "level.beginner", "name": "Beginner"}, {"id": "level.intermediate", "name": "Intermediate"},
+        {"id": "level.advanced", "name": "Advanced"}, {"id": "level.elite", "name": "Elite"}
+      ]
+    },
+    {
+      "id": "age", "name": "Age group", "tags": "who a drill suits",
+      "terms": [
+        {"id": "age.u10", "name": "Under 10"}, {"id": "age.u12", "name": "Under 12"}, {"id": "age.u14", "name": "Under 14"},
+        {"id": "age.u16", "name": "Under 16"}, {"id": "age.u18", "name": "Under 18"}, {"id": "age.adult", "name": "Adult"},
+        {"id": "age.masters", "name": "Masters"}
+      ]
+    },
+    {
+      "id": "format", "name": "Drill format", "tags": "how a drill is organised",
+      "terms": [
+        {"id": "format.solo", "name": "Solo or wall"}, {"id": "format.partner", "name": "Partner"},
+        {"id": "format.small-group", "name": "Small group (3 to 4)"}, {"id": "format.wash", "name": "Wash drill"},
+        {"id": "format.game-like", "name": "6 v 6 game-like"}, {"id": "format.stations", "name": "Station circuit"},
+        {"id": "format.warm-up", "name": "Warm-up"}, {"id": "format.cool-down", "name": "Cool-down"}
+      ]
+    },
+    {
+      "id": "physical", "name": "Physical preparation", "tags": "body and load",
+      "terms": [
+        {"id": "physical.jump", "name": "Jump training"}, {"id": "physical.agility", "name": "Agility and footwork"},
+        {"id": "physical.strength", "name": "Strength"}, {"id": "physical.shoulder", "name": "Shoulder care"},
+        {"id": "physical.knee-ankle", "name": "Knee and ankle injury prevention"},
+        {"id": "physical.load", "name": "Jump load management"}
+      ]
+    },
+    {
+      "id": "mental", "name": "Mental and team", "tags": "mindset and culture",
+      "terms": [
+        {"id": "mental.focus", "name": "Focus routines"}, {"id": "mental.confidence", "name": "Confidence after errors"},
+        {"id": "mental.culture", "name": "Team culture"}, {"id": "mental.game-day", "name": "Game-day routine"}
+      ]
+    },
+    {
+      "id": "method", "name": "Coaching method", "tags": "how the coach teaches",
+      "terms": [
+        {"id": "method.cueing", "name": "Cueing"}, {"id": "method.feedback", "name": "Feedback"},
+        {"id": "method.blocked-random", "name": "Blocked and random practice"},
+        {"id": "method.game-based", "name": "Game-based learning"}, {"id": "method.video", "name": "Video feedback"},
+        {"id": "method.progression", "name": "Progressions"}
+      ]
+    },
+    {
+      "id": "error", "name": "Error type", "tags": "what kind of mistake a cue fixes",
+      "terms": [
+        {"id": "error.timing", "name": "Timing"}, {"id": "error.footwork", "name": "Footwork"},
+        {"id": "error.body", "name": "Body position"}, {"id": "error.contact", "name": "Contact"},
+        {"id": "error.decision", "name": "Decision"}
+      ]
+    },
+    {
+      "id": "equipment", "name": "Equipment", "tags": "what a drill needs",
+      "terms": [
+        {"id": "equipment.balls", "name": "Balls"}, {"id": "equipment.net", "name": "Net and antennas"},
+        {"id": "equipment.cones", "name": "Cones"}, {"id": "equipment.targets", "name": "Targets or hoops"},
+        {"id": "equipment.box", "name": "Box or platform"}, {"id": "equipment.bands", "name": "Resistance bands"},
+        {"id": "equipment.cart", "name": "Ball cart"}
+      ]
+    }
+  ]
+}
