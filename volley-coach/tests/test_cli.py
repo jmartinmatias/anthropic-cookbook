@@ -79,7 +79,9 @@ def test_every_command(tmp_path):
     assert "4.0 from 1 session" in run("rate", "butterfly passing", "4", "--note", "great reps")
     assert "Your rating: 4.0 from 1 session. Last note: great reps" in \
         run("plan", "--minutes", "60", "--players", "10", "--have", "net", "--focus", "receive")
-    assert "Sources:" in run("ask", "Why do my passers swing their arms?")
+    assert "Sources:" in run("ask", "What does the libero do in serve receive?")
+    err = run("ask", "My passers keep swinging their arms")
+    assert "Sources:" in err and "Drills that work on this:" in err and "Butterfly passing" in err
     assert "Your rating" in run("ask", "Plan a 60 minute practice for 10 players")
     assert "drills fit" in run("ask", "passing drills for 8 kids")
     assert '"questions": 3' in run("eval", "eval/questions.example.jsonl")

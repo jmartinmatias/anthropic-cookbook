@@ -18,7 +18,8 @@ def test_intent_english_and_spanish():
     assert intent("practice plan please") == "plan"
     assert intent("Any passing drills for 6 kids?") == "drills"
     assert intent("ejercicios de saque") == "drills"
-    assert intent("Why do my passers shank float serves?") == "question"
+    assert intent("Why do my passers shank float serves?") == "error"
+    assert intent("What does the libero do in serve receive?") == "question"
 
 
 def test_numbers():
@@ -41,7 +42,7 @@ def test_route(tmp_path):
     chat = lambda m: DETAILS
     asked = []
     answer = lambda q: asked.append(q) or {"answer": "searched", "sources": [], "check": {}}
-    r = route("Why do passers shank?", {}, tmp_path, TERMS, {}, chat, answer)
+    r = route("What is a 5-1 rotation?", {}, tmp_path, TERMS, {}, chat, answer)
     assert r["kind"] == "question" and asked
     r = route("Plan a practice for 10 players", {}, tmp_path, TERMS, {}, chat, answer)
     assert r["answer"] == "To build the plan I need how many minutes of court time."
@@ -52,3 +53,30 @@ def test_route(tmp_path):
     assert r["kind"] == "drills" and "Butterfly passing" in r["answer"]
     r = route("passing drills for 4 kids", {}, tmp_path, TERMS, {}, chat, answer)
     assert r["answer"].startswith("No drill")
+
+
+def test_error_intent_and_drills(tmp_path):
+    from coach.router import drills_for_error
+    assert intent("My passers keep swinging their arms") == "error"
+    assert intent("Mis jugadoras siempre fallan el saque") == "error"
+    assert intent("What is a 5-1 rotation?") == "question"
+    swing = {**DRILL, "name": "Quiet arms", "errors": ["swinging the arms at the ball"], "cues": ["arms quiet"]}
+    toss = {**DRILL, "name": "Toss ladder", "errors": ["toss too high"], "cues": ["low toss"]}
+    rows = [{**d, "video_id": "v", "start": 0, "chunk_id": "v@0", "id": "v@0#0"} for d in (swing, toss)]
+    got = drills_for_error("my passers keep swinging their arms", rows)
+    assert [d["name"] for d in got][0] == "Quiet arms"
+    assert drills_for_error("anything", [{**rows[0], "errors": [], "cues": []}]) == []
+    (tmp_path / "drills.jsonl").write_text(json.dumps({"chunk_id": "v@0", "video_id": "v", "start": 0,
+                                                       "drills": [swing, toss]}) + "\n")
+    answer = lambda q: {"answer": "Keep the platform still [1].", "sources": [], "check": {}}
+    r = route("My passers keep swinging their arms", {}, tmp_path, TERMS, {}, lambda m: DETAILS, answer)
+    assert r["kind"] == "error" and r["answer"].startswith("Keep the platform still [1].")
+    assert "Drills that work on this:" in r["answer"] and "Quiet arms. Cues: arms quiet." in r["answer"]
+
+
+def test_error_matching_handles_word_endings():
+    from coach.router import drills_for_error
+    d = {**DRILL, "name": "Platform hold", "errors": ["swing the arm"], "cues": ["pass with a still platform"],
+         "video_id": "v", "start": 0, "chunk_id": "v@0", "id": "v@0#0"}
+    for q in ("passers swinging arms", "my passes go everywhere", "she swings"):
+        assert drills_for_error(q, [d]), q

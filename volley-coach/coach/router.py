@@ -17,6 +17,9 @@ MIN_RE = re.compile(r"(\d{2,3})\s*(?:-|\s)?(?:min|mins|minute|minutes|minuto|min
 HOUR_RE = re.compile(r"(\d(?:[.,]\d)?)\s*(?:h|hr|hrs|hours?|horas?)\b", re.I)
 PLAYERS_RE = re.compile(r"(\d{1,2})\s*(?:players|kids|girls|boys|athletes|jugadores|jugadoras|niños|niñas|chicos|chicas)\b", re.I)
 JSON_RE = re.compile(r"\{.*\}", re.S)
+ERROR_RE = re.compile(r"\b(fix|fixing|correct|stop|keeps?|always|never|can'?t|cannot|won'?t|struggl\w*|problem|"
+                      r"mistakes?|wrong|shank\w*|swing\w*|late|early|into the net|corregir|corrijo|arreglar|"
+                      r"siempre|nunca|no pueden?|errores|fallan?)\b", re.I)
 
 
 def intent(text: str) -> str:
@@ -24,7 +27,27 @@ def intent(text: str) -> str:
         return "plan"
     if DRILL_RE.search(text):
         return "drills"
+    if ERROR_RE.search(text):
+        return "error"
     return "question"
+
+
+def drills_for_error(text: str, drills: list[dict], k: int = 3) -> list[dict]:
+    """Drills whose listed errors and cues match the problem described (keyword ranking)."""
+    from .drills import merge_same_name
+    from .index import BM25, tokenize
+    usable = [d for d in drills if d["errors"] or d["cues"]]
+    if not usable:
+        return []
+    def stem(w: str) -> str:
+        for suffix in ("ings", "ing", "ers", "er", "es", "ed", "s"):
+            if w.endswith(suffix) and len(w) - len(suffix) >= 3 and not (suffix == "s" and w.endswith("ss")):
+                return w[: -len(suffix)]
+        return w
+    words = lambda t: [stem(w) for w in tokenize(t)]  # noqa: E731
+    bm = BM25([words(" ".join(d["errors"] * 2 + d["cues"] + [d["name"], d["summary"]])) for d in usable])
+    hits = [{**usable[i], "unknown": []} for i, score in bm.top(" ".join(words(text)), 20) if score > 0]
+    return merge_same_name(hits)[:k]
 
 
 def numbers(text: str) -> dict:
@@ -63,6 +86,23 @@ def route(text: str, cfg: dict, data_dir: Path, terms: dict[str, dict], meta: di
     kind = intent(text)
     if kind == "question":
         return {"kind": kind, **answer_fn(text)}
+    if kind == "error":
+        out = {"kind": kind, **answer_fn(text)}
+        if (data_dir / "drills.jsonl").exists():
+            from .answer import fmt_time
+            from .drills import load_drills
+            from .ingest import video_link
+            found = drills_for_error(text, load_drills(data_dir / "drills.jsonl"))
+            if found:
+                lines = ["", "Drills that work on this:"]
+                for d in found:
+                    m = meta.get(d["video_id"], {})
+                    cues = f" Cues: {'; '.join(d['cues'])}." if d["cues"] else ""
+                    link = video_link(m.get("url"), d["start"]) or ""
+                    lines.append(f"- {d['name']}.{cues} Watch: {m.get('title') or d['video_id']} "
+                                 f"at {fmt_time(d['start'])} {link}".rstrip())
+                out["answer"] = out["answer"].rstrip() + "\n" + "\n".join(lines)
+        return out
     drills_path = data_dir / "drills.jsonl"
     if not drills_path.exists():
         return {"kind": kind, "answer": "The drill library is empty. Run: python -m coach drills", "sources": []}
