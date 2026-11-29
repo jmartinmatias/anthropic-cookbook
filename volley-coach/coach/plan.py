@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .answer import fmt_time
+from .ratings import POOR
 
 DEFAULT_MINUTES = 12   # used when a video does not state a drill's length; flagged in the plan
 MIN_BLOCK = 6
@@ -41,7 +42,11 @@ def _trains(d: dict, skill: str) -> bool:
 
 
 def _rank(d: dict) -> tuple:
-    return (len(d["unknown"]), -len(d.get("moments", [1])), d["name"])
+    """Poorly rated drills last; then fewest unknowns, best rating (unrated counts as 3),
+    most video moments."""
+    r = d.get("rating")
+    avg = r["avg"] if r else 3.0
+    return (avg <= POOR, len(d["unknown"]), -avg, -len(d.get("moments", [1])), d["name"])
 
 
 def build_plan(fitting: list[dict], team: Team) -> list[Block]:
@@ -97,7 +102,8 @@ def build_plan(fitting: list[dict], team: Team) -> list[Block]:
             found = True
         if not found:
             general(f"Focus: {skill}", per_skill,
-                    f"No drill for {skill} in the library fits this team; repeat the best-rated drill from last session")
+                    f"No drill for {skill} in the library fits this team. Relax the player or equipment limits, "
+                    "or add a drill for it with a coach")
         elif budget >= 1:
             blocks[-1].minutes += budget
             blocks[-1].notes.append(f"extended by {budget} min to fill the block")
@@ -163,8 +169,16 @@ def render(blocks: list[Block], team: Team, meta: dict[str, dict], link) -> str:
                          f"{link(m.get('url'), d['start']) or ''}".rstrip())
             if d["unknown"]:
                 lines.append(f"- Check: the video does not say {', '.join(d['unknown'])}")
+            if d.get("rating"):
+                r = d["rating"]
+                lines.append(f"- Your rating: {r['avg']} from {r['count']} session{'s' if r['count'] > 1 else ''}"
+                             + (f". Last note: {r['last_note']}" if r["last_note"] else ""))
         lines += [f"- Note: {n}" for n in b.notes]
         lines.append("")
     if team.age in {"age.u10", "age.u12", "age.u14"}:
         lines.append("Jump load: keep total jumps per player under the limit you set for this age group.")
+    rated = [b.drill["name"] for b in blocks if b.drill]
+    if rated:
+        lines += ["", "After practice, rate each drill from 1 to 5 so the next plan learns from it:"]
+        lines += [f'python -m coach rate "{n}" 4 --note "what worked or not"' for n in rated]
     return "\n".join(lines).rstrip() + "\n"

@@ -78,7 +78,9 @@ def route(text: str, cfg: dict, data_dir: Path, terms: dict[str, dict], meta: di
                     "sources": [], "details": details}
         from .plan import Team, build_plan, check_plan, render
         team = Team(details["minutes"], details["players"], have, details["level"], details["age"], details["focus"])
-        blocks = build_plan(find_drills(load_drills(drills_path), team.players, team.have, team.level, team.age), team)
+        from .ratings import apply_ratings, load_ratings
+        fitting = find_drills(load_drills(drills_path), team.players, team.have, team.level, team.age)
+        blocks = build_plan(apply_ratings(fitting, load_ratings(data_dir / "ratings.jsonl")), team)
         text_out = render(blocks, team, meta, video_link)
         problems = check_plan(blocks, team)
         if problems:

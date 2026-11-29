@@ -145,6 +145,16 @@ no suitable drill, the block says so and is marked "general advice, not from the
 The plan is checked against the team (time, players, equipment, level, age) and the command
 fails if it does not fit. Plans are saved in `data/plans/`.
 
+## 9. Rate drills after practice
+
+```bash
+python -m coach rate "Butterfly passing" 4 --note "good reps, too long for U12"
+```
+
+Each plan ends with these commands for its drills. Ratings stay on your Mac
+(`data/ratings.jsonl`); the next plans put well-rated drills first, drills averaging 2 or
+less last, and show your rating and last note next to each drill.
+
 ## Before going public ("user: anyone")
 
 - **Rights:** you need permission from the owner of the AOVC videos to build a public product on
