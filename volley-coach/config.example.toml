@@ -1,0 +1,29 @@
+# Copy to config.toml and edit. Anything left out uses the defaults in coach/config.py.
+
+[paths]
+data_dir = "data"
+index_dir = "data/index"
+persona = "persona.md"
+video_meta = "data/videos.csv"   # optional: video_id,title,url,published
+
+[llm]
+# mlx_lm.server on the MacBook Pro. Use its local hostname or IP address.
+base_url = "http://macbook-pro.local:8080/v1"
+model = "mlx-community/Qwen3-14B-4bit"
+temperature = 0.3
+max_tokens = 900
+
+[search]
+top_k = 6
+use_embeddings = true
+embed_model = "intfloat/multilingual-e5-base"
+query_prefix = "query: "
+passage_prefix = "passage: "
+
+[chunk]
+target_seconds = 60
+min_seconds = 20
+max_seconds = 90
+
+[transcribe]
+model = "mlx-community/whisper-large-v3-turbo"

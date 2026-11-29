@@ -1,0 +1,8 @@
+# Mac mini (code, data, search)
+numpy
+sentence-transformers   # semantic search; skip with `index --no-embed`
+mlx-whisper             # only if you need to transcribe videos (needs: brew install ffmpeg)
+pytest
+
+# MacBook Pro (model server, later training): install separately there
+#   pip install mlx-lm

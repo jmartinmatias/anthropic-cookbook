@@ -1,0 +1,103 @@
+# Volley Coach: pilot
+
+A virtual volleyball coach that answers from your video library and links every answer
+to the exact moment in the video.
+
+```
+Mac mini (code, data, search)                 MacBook Pro M1 Max (model)
+videos ─► transcribe ─► ingest ─► index        mlx_lm.server  (open 14B model, 4-bit)
+                         question ─► search ─► prompt ──────────►  answer
+                         answer + video links ◄──────────────────┘
+```
+
+## 1. MacBook Pro: start the model server
+
+```bash
+python3 -m venv ~/mlx && source ~/mlx/bin/activate
+pip install mlx-lm
+mlx_lm.server --model mlx-community/Qwen3-14B-4bit --host 0.0.0.0 --port 8080
+```
+
+Any MLX chat model works; check its license before a public launch. Find the Pro's
+address with `scutil --get LocalHostName` (then use `<name>.local`) and keep it awake with
+`caffeinate -dims` in another terminal.
+
+## 2. Mac mini: set up the code
+
+Needs Python 3.11 or newer (`brew install python@3.12`).
+
+```bash
+cd volley-coach
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp config.example.toml config.toml   # set [llm] base_url to the Pro's address
+pytest -q                            # 11 tests, should all pass
+```
+
+## 3. Load the videos
+
+```bash
+# a) Transcripts you already have (.vtt, .srt, Whisper .json or .txt), one file per video,
+#    named <video_id>.<ext>:
+python -m coach ingest path/to/transcripts
+
+# b) Or transcribe the videos themselves (brew install ffmpeg first). Resumable:
+python -m coach transcribe path/to/videos --out data/transcripts
+python -m coach ingest data/transcripts
+
+python -m coach index            # add --no-embed for keyword-only search
+```
+
+Optional `data/videos.csv` with columns `video_id,title,url,published` adds titles and
+clickable timestamp links to the answers.
+
+## 4. Use it
+
+```bash
+python -m coach search "passers swing their arms"   # check what it finds
+python -m coach ask "How do I fix a passer who swings her arms?"
+python -m coach chat
+```
+
+The coach's personality is `persona.md`. Edit it freely.
+
+## 5. Measure it (do this before changing anything)
+
+Write questions in `eval/questions.jsonl` (format in `eval/questions.example.jsonl`):
+- At least 70% should be **real** questions from players and coaches (`"source": "real"`).
+- Mark each one `covered` (the videos answer it, with where) or `novel` (they don't).
+
+```bash
+# Hold out the newest 10% of videos so the test can't be passed by finding a repeat:
+python -m coach index --exclude eval/holdout_videos.txt
+python -m coach eval eval/questions.jsonl --answers
+```
+
+It reports:
+- `hit@6`: for covered questions, how often search finds the right video moment.
+- `answers_with_invalid_citations`: how many answers cite a source that doesn't exist.
+- `uncited_sentence_share`: the share of answer sentences that cite no source.
+
+Rebuild the full index afterwards with `python -m coach index`.
+
+Pilot targets:
+- `hit@6` ≥ 0.9
+- zero invalid citations
+- an experienced coach rates the answers "I'd say that"
+
+## Before going public ("user: anyone")
+
+- **Rights:** you need permission from the owner of the AOVC videos to build a public product on
+  them.
+- **Safety:** the persona already sends injury and pain questions to professionals. For
+  youth players, add review by a qualified coach before launch.
+- **Hosting:** a MacBook serves a handful of people at once. For public traffic, plan
+  hosting after the pilot.
+
+## Next steps in the pilot
+
+1. Week 1: real question set, held-out split. If any videos are interviews, check that
+   each quote is credited to the right speaker.
+2. Week 2: tag each passage (skill, level, players, equipment) to build a drill library.
+3. Week 3: practice-plan generator built from the drill library.
+4. Week 4: fine-tune the search embeddings on volleyball terms, on the MacBook Pro.

@@ -1,0 +1,140 @@
+"""Command line: python -m coach <command> ...  (run from the volley-coach folder)."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .config import load_config
+
+
+def _embedder(cfg: dict, enabled: bool = True):
+    s = cfg["search"]
+    if not (enabled and s["use_embeddings"]):
+        return None
+    from .index import Embedder
+    return Embedder(s["embed_model"], s["query_prefix"], s["passage_prefix"])
+
+
+def _load_index(cfg: dict):
+    from .index import Index
+    return Index.load(Path(cfg["paths"]["index_dir"]), _embedder(cfg))
+
+
+def _context(cfg: dict):
+    from .ingest import load_video_meta
+    persona = Path(cfg["paths"]["persona"]).read_text(encoding="utf-8")
+    return persona, load_video_meta(Path(cfg["paths"]["video_meta"]))
+
+
+def _print_answer(out: dict) -> None:
+    print(out["answer"], "\n\nSources:")
+    for s in out["sources"]:
+        if s["n"] in out["check"]["cited"]:
+            print(f"  [{s['n']}] {s['title']} {s['time']}  {s['link'] or ''}")
+    if out["check"]["invalid"]:
+        print(f"  WARNING: cites sources that do not exist: {out['check']['invalid']}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="coach")
+    p.add_argument("--config", default="config.toml")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    t = sub.add_parser("transcribe", help="transcribe videos with mlx-whisper")
+    t.add_argument("videos", type=Path)
+    t.add_argument("--out", type=Path, default=Path("data/transcripts"))
+
+    i = sub.add_parser("ingest", help="read transcripts into segments")
+    i.add_argument("transcripts", type=Path)
+
+    x = sub.add_parser("index", help="chunk segments and build the search index")
+    x.add_argument("--exclude", type=Path, help="file of video_ids to leave out (held-out test)")
+    x.add_argument("--no-embed", action="store_true", help="keyword search only")
+
+    s = sub.add_parser("search", help="show the passages a question retrieves")
+    s.add_argument("question")
+
+    a = sub.add_parser("ask", help="ask the coach one question")
+    a.add_argument("question")
+
+    sub.add_parser("chat", help="talk to the coach")
+
+    e = sub.add_parser("eval", help="score a question set")
+    e.add_argument("questions", type=Path)
+    e.add_argument("--answers", action="store_true", help="also generate and check answers")
+    e.add_argument("--out", type=Path, default=Path("data/eval_results.jsonl"))
+
+    args = p.parse_args()
+    cfg = load_config(args.config)
+    data_dir = Path(cfg["paths"]["data_dir"])
+    segments_path = data_dir / "segments.jsonl"
+
+    if args.cmd == "transcribe":
+        from .ingest import transcribe_dir
+        n = transcribe_dir(args.videos, args.out, cfg["transcribe"]["model"])
+        print(f"{n} new transcripts in {args.out}")
+
+    elif args.cmd == "ingest":
+        from .ingest import ingest_dir
+        n = ingest_dir(args.transcripts, segments_path)
+        print(f"{n} segments -> {segments_path}")
+
+    elif args.cmd == "index":
+        from .chunk import chunk_segments
+        from .index import Index
+        from .ingest import load_segments
+        c = cfg["chunk"]
+        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
+                                c["min_seconds"], c["max_seconds"])
+        exclude = set(args.exclude.read_text().split()) if args.exclude else None
+        index = Index.build(chunks, _embedder(cfg, not args.no_embed), exclude)
+        index.save(Path(cfg["paths"]["index_dir"]))
+        print(f"indexed {len(index.chunks)} passages"
+              + (f" ({len(exclude)} videos held out)" if exclude else ""))
+
+    elif args.cmd == "search":
+        from .answer import fmt_time
+        for c in _load_index(cfg).search(args.question, k=cfg["search"]["top_k"]):
+            print(f"{c.video_id} {fmt_time(c.start)}  {c.text[:160]}")
+
+    elif args.cmd == "ask":
+        from .answer import ask
+        persona, meta = _context(cfg)
+        _print_answer(ask(args.question, _load_index(cfg), cfg, persona, meta))
+
+    elif args.cmd == "chat":
+        from .answer import ask
+        persona, meta = _context(cfg)
+        index, history = _load_index(cfg), []
+        while True:
+            try:
+                q = input("\nyou> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if not q:
+                continue
+            out = ask(q, index, cfg, persona, meta, history[-6:])
+            _print_answer(out)
+            history += [{"role": "user", "content": q},
+                        {"role": "assistant", "content": out["answer"]}]
+
+    elif args.cmd == "eval":
+        from .answer import ask
+        from .evaluate import load_questions, run
+        index = _load_index(cfg)
+        answer_fn = None
+        if args.answers:
+            persona, meta = _context(cfg)
+            answer_fn = lambda q: ask(q, index, cfg, persona, meta)  # noqa: E731
+        results, summary = run(load_questions(args.questions), index,
+                               cfg["search"]["top_k"], answer_fn)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("w", encoding="utf-8") as f:
+            for r in results:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()
