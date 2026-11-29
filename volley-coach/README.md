@@ -34,6 +34,13 @@ cp config.example.toml config.toml   # set [llm] base_url to the Pro's address
 pytest -q                            # 11 tests, should all pass
 ```
 
+## Check the setup, then try the demo
+
+```bash
+python -m coach doctor      # checks Python, files, data and the model server; says how to fix each problem
+./examples/demo.sh          # runs the whole flow on 3 sample transcripts (not AOVC), in demo-data/
+```
+
 ## 3. Load the videos
 
 ```bash

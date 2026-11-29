@@ -41,6 +41,9 @@ def main() -> None:
     p.add_argument("--config", default="config.toml")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    dc = sub.add_parser("doctor", help="check the setup and say how to fix problems")
+    dc.add_argument("--no-model", action="store_true", help="skip the model server check")
+
     t = sub.add_parser("transcribe", help="transcribe videos with mlx-whisper")
     t.add_argument("videos", type=Path)
     t.add_argument("--out", type=Path, default=Path("data/transcripts"))
@@ -95,7 +98,12 @@ def main() -> None:
     data_dir = Path(cfg["paths"]["data_dir"])
     segments_path = data_dir / "segments.jsonl"
 
-    if args.cmd == "transcribe":
+    if args.cmd == "doctor":
+        import sys
+        from .doctor import report, run_checks
+        sys.exit(report(run_checks(cfg, Path(args.config), model=not args.no_model)))
+
+    elif args.cmd == "transcribe":
         from .ingest import transcribe_dir
         n = transcribe_dir(args.videos, args.out, cfg["transcribe"]["model"])
         print(f"{n} new transcripts in {args.out}")
