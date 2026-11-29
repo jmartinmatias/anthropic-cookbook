@@ -22,17 +22,17 @@ GATE = 0.9
 
 
 def load_taxonomy(path: Path) -> dict[str, dict]:
-    """Return {term id: {"name", "facet"}} for every term, branches included."""
+    """Return {term id: {"name", "facet", "parent"}} for every term, branches included."""
     data = json.loads(path.read_text(encoding="utf-8"))
     terms: dict[str, dict] = {}
 
-    def walk(items, facet):
+    def walk(items, facet, parent):
         for t in items:
-            terms[t["id"]] = {"name": t["name"], "facet": facet}
-            walk(t.get("children", []), facet)
+            terms[t["id"]] = {"name": t["name"], "facet": facet, "parent": parent}
+            walk(t.get("children", []), facet, t["id"])
 
     for f in data["facets"]:
-        walk(f["terms"], f["name"])
+        walk(f["terms"], f["name"], None)
     return terms
 
 

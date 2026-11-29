@@ -27,6 +27,9 @@ def intent(text: str) -> str:
         return "plan"
     if DRILL_RE.search(text):
         return "drills"
+    from .summaries import BROAD_RE
+    if BROAD_RE.search(text):
+        return "broad"
     if ERROR_RE.search(text):
         return "error"
     return "question"
@@ -86,6 +89,21 @@ def route(text: str, cfg: dict, data_dir: Path, terms: dict[str, dict], meta: di
     kind = intent(text)
     if kind == "question":
         return {"kind": kind, **answer_fn(text)}
+    if kind == "broad":
+        path = data_dir / "summaries.json"
+        if path.exists():
+            from .ingest import load_segments, video_link
+            from .chunk import chunk_segments
+            from .summaries import pick_topic, render_summary
+            summaries = json.loads(path.read_text(encoding="utf-8"))
+            topic = pick_topic(text, summaries, terms)
+            if topic:
+                c = cfg["chunk"]
+                chunks = chunk_segments(load_segments(data_dir / "segments.jsonl"), c["target_seconds"],
+                                        c["min_seconds"], c["max_seconds"])
+                return {"kind": kind, "topic": topic, "sources": [],
+                        "answer": render_summary(summaries[topic], {ch.id: ch for ch in chunks}, meta, video_link)}
+        return {"kind": "question", **answer_fn(text)}
     if kind == "error":
         out = {"kind": kind, **answer_fn(text)}
         if (data_dir / "drills.jsonl").exists():

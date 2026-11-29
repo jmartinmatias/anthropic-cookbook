@@ -30,6 +30,9 @@ def reply(body):
         return json.dumps({"principles": [{"text": "Feet before arms", "evidence": ids[:2]}],
                            "phrases": [{"text": "feet first, arms quiet", "evidence": ids[:1] + ["invented@0"]}],
                            "style": [{"text": "no evidence", "evidence": []}]})
+    if system.startswith("Summarise what this coach teaches"):
+        ids = re.findall(r"^PASSAGE (\S+)$", user, re.M)
+        return f"Feet first, then the platform [{ids[0]}]. Invented [x@0]."
     if "Merge notes about one volleyball coach" in system:
         return user
     if "Reply with the word ok" in user:
@@ -86,6 +89,10 @@ def test_every_command(tmp_path):
     assert "drills fit" in run("ask", "passing drills for 8 kids")
     assert '"questions": 3' in run("eval", "eval/questions.example.jsonl")
     assert "persona.draft.md" in run("persona", "--sample", "6", "--batch", "3")
+    assert "topics summarised" in run("summarise")
+    broad = run("ask", "What is the coach's philosophy on serve receive and passing?")
+    assert "What the videos say about serve receive and passing" in broad and "Invented" in broad
+    assert "[x@0]" not in broad and "[1] Sample:" in broad
     draft = (tmp_path / "data" / "persona.draft.md").read_text()
     assert "- Feet before arms. Seen in:" in draft and "feet first, arms quiet (1 passage)" in draft
     assert "Nothing with enough evidence" in draft  # the style item had no evidence

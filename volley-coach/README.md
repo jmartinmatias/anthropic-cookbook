@@ -158,6 +158,18 @@ Each plan ends with these commands for its drills. Ratings stay on your Mac
 (`data/ratings.jsonl`); the next plans put well-rated drills first, drills averaging 2 or
 less last, and show your rating and last note next to each drill.
 
+## Topic summaries for broad questions
+
+```bash
+python -m coach summarise
+```
+
+After `extract`, writes one cited summary per skill and tactics topic (serve, setting, 5-1
+and so on) from the passages tagged with it, spread across videos. Citations the model
+invents are removed, and a topic with no valid citation is skipped. Broad questions in
+`ask` and `chat` ("What is the coach's philosophy on serving?", "¿Cuál es su enfoque en
+defensa?") then get the matching summary with numbered video sources.
+
 ## 10. Draft the coach's persona from the videos
 
 ```bash

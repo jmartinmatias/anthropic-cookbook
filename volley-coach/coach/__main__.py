@@ -106,6 +106,9 @@ def main() -> None:
     fd.add_argument("--skill", help="taxonomy id or branch, e.g. receive or serve.float")
     fd.add_argument("--limit", type=int, default=15)
 
+    sm = sub.add_parser("summarise", help="one cited summary per skill and tactics topic, for broad questions")
+    sm.add_argument("--per-topic", type=int, default=30, help="passages read per topic")
+
     pe = sub.add_parser("persona", help="draft the coach's persona from the videos, with evidence")
     pe.add_argument("--sample", type=int, default=120, help="passages to read, spread across videos")
     pe.add_argument("--batch", type=int, default=10)
@@ -196,6 +199,21 @@ def main() -> None:
         stats = extract(chunks, load_taxonomy(Path(cfg["paths"]["taxonomy"])), data_dir,
                         lambda m: chat(m, cfg), args.videos, max(1, args.batch))
         print(json.dumps(stats, indent=2))
+
+    elif args.cmd == "summarise":
+        from .chunk import chunk_segments
+        from .ingest import load_segments
+        from .llm import chat
+        from .summaries import build_summaries
+        from .tagger import load_taxonomy
+        c = cfg["chunk"]
+        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
+                                c["min_seconds"], c["max_seconds"])
+        summaries = build_summaries(chunks, data_dir / "tags.jsonl", load_taxonomy(Path(cfg["paths"]["taxonomy"])),
+                                    lambda m: chat(m, cfg), args.per_topic)
+        out = data_dir / "summaries.json"
+        out.write_text(json.dumps(summaries, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"{len(summaries)} topics summarised -> {out}: {', '.join(s['name'] for s in summaries.values())}")
 
     elif args.cmd == "persona":
         from .chunk import chunk_segments
