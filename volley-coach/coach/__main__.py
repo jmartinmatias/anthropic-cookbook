@@ -60,6 +60,13 @@ def main() -> None:
 
     sub.add_parser("chat", help="talk to the coach")
 
+    tg = sub.add_parser("tag", help="tag passages with taxonomy ids using the model")
+    tg.add_argument("--videos", type=int, help="only the first N videos, e.g. 50 for the trial")
+    ts = sub.add_parser("tag-sample", help="write a CSV of tagged passages to check by hand")
+    ts.add_argument("--n", type=int, default=200)
+    sc = sub.add_parser("tag-score", help="score the hand-checked CSV against the 90%% gate")
+    sc.add_argument("csv", type=Path, nargs="?", default=Path("data/tag_check.csv"))
+
     e = sub.add_parser("eval", help="score a question set")
     e.add_argument("questions", type=Path)
     e.add_argument("--answers", action="store_true", help="also generate and check answers")
@@ -118,6 +125,28 @@ def main() -> None:
             _print_answer(out)
             history += [{"role": "user", "content": q},
                         {"role": "assistant", "content": out["answer"]}]
+
+    elif args.cmd in {"tag", "tag-sample"}:
+        from .chunk import chunk_segments
+        from .ingest import load_segments
+        from .tagger import load_taxonomy, tag_chunks, write_sample
+        c = cfg["chunk"]
+        chunks = chunk_segments(load_segments(segments_path), c["target_seconds"],
+                                c["min_seconds"], c["max_seconds"])
+        terms = load_taxonomy(Path(cfg["paths"]["taxonomy"]))
+        tags_path = data_dir / "tags.jsonl"
+        if args.cmd == "tag":
+            from .llm import chat
+            stats = tag_chunks(chunks, terms, tags_path, lambda m: chat(m, cfg), args.videos)
+            print(json.dumps(stats, indent=2), "\n->", tags_path)
+        else:
+            out = data_dir / "tag_check.csv"
+            n = write_sample(tags_path, chunks, terms, out, args.n)
+            print(f"{n} passages -> {out}. Mark all_correct with y or n; list wrong or missing ids.")
+
+    elif args.cmd == "tag-score":
+        from .tagger import score_sample
+        print(json.dumps(score_sample(args.csv), indent=2))
 
     elif args.cmd == "eval":
         from .answer import ask

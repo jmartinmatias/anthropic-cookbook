@@ -116,8 +116,8 @@ textarea.fallback { width: 100%; height: 90px; font-family: var(--mono); font-si
     <section id="first" aria-label="Overview">
       <div class="col">
         <div class="panel">
-        <p class="action"><strong>Do next:</strong> have an experienced coach mark wrong or missing terms in the taxonomy below (about 30 minutes). Then tag 50 videos and hand-check 200 tags.</p>
-        <p class="small"><strong>Changed, 29 Nov 2026:</strong> taxonomy, ontology and GraphRAG design added. The pilot code (commit 15e8b40) still uses flat search, and no graph has been built.</p>
+        <p class="action"><strong>Do next:</strong> have an experienced coach mark wrong or missing terms in the taxonomy below (about 30 minutes). Then run <span class="mono">python -m coach tag --videos 50</span>, check the 200 passages from <span class="mono">tag-sample</span>, and score them with <span class="mono">tag-score</span> against the 90% gate.</p>
+        <p class="small"><strong>Changed, 29 Nov 2026:</strong> taxonomy, ontology and GraphRAG design added. The pilot code (commit 15e8b40) still uses flat search, and no graph has been built. Tagging commands added the same day.</p>
         <p class="small muted">Data: this is a design, dated 29 Nov 2026. No AOVC video has been processed yet, so every count below describes the model, not the videos.</p>
         <dl class="nums" id="nums"></dl>
         </div>

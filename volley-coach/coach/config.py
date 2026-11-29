@@ -11,6 +11,7 @@ DEFAULTS = {
         "index_dir": "data/index",
         "persona": "persona.md",
         "video_meta": "data/videos.csv",
+        "taxonomy": "knowledge/taxonomy.json",
     },
     "llm": {
         # mlx_lm.server running on the MacBook Pro (see README).

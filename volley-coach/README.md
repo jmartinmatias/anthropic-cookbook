@@ -85,6 +85,19 @@ Pilot targets:
 - zero invalid citations
 - an experienced coach rates the answers "I'd say that"
 
+## 6. Tag passages with the taxonomy (the knowledge map's next step)
+
+```bash
+python -m coach tag --videos 50      # MacBook Pro model tags the first 50 videos; resumable
+python -m coach tag-sample --n 200   # writes data/tag_check.csv
+# open the CSV, mark all_correct y or n, list wrong_tags and missing_tags as ids
+python -m coach tag-score            # passages all correct; the gate is 90%
+```
+
+Tags only use ids from `knowledge/taxonomy.json`; anything else the model invents is
+dropped and counted. If the gate fails, fix the taxonomy or the prompt in `coach/tagger.py`
+before tagging all videos.
+
 ## Before going public ("user: anyone")
 
 - **Rights:** you need permission from the owner of the AOVC videos to build a public product on
