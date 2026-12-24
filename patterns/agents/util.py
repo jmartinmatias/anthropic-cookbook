@@ -4,14 +4,14 @@ import re
 
 client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
-def llm_call(prompt: str, system_prompt: str = "", model="claude-3-5-sonnet-20241022") -> str:
+def llm_call(prompt: str, system_prompt: str = "", model="claude-sonnet-5-6") -> str:
     """
     Calls the model with the given prompt and returns the response.
 
     Args:
         prompt (str): The user prompt to send to the model.
         system_prompt (str, optional): The system prompt to send to the model. Defaults to "".
-        model (str, optional): The model to use for the call. Defaults to "claude-3-5-sonnet-20241022".
+        model (str, optional): The model to use for the call. Defaults to "claude-sonnet-5-6".
 
     Returns:
         str: The response from the language model.
@@ -19,12 +19,14 @@ def llm_call(prompt: str, system_prompt: str = "", model="claude-3-5-sonnet-2024
     messages = [{"role": "user", "content": prompt}]
     response = client.messages.create(
         model=model,
-        max_tokens=4096,
+        max_tokens=16000,
         system=system_prompt,
         messages=messages,
-        temperature=0.1,
     )
-    return response.content[0].text
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Claude declined to answer this prompt (stop_reason: refusal)")
+    # The reply can start with a thinking block, so pick out the text by type
+    return "".join(block.text for block in response.content if block.type == "text")
 
 def extract_xml(text: str, tag: str) -> str:
     """
