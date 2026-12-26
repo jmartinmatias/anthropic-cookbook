@@ -4,15 +4,15 @@ A small proof language for agents. Every attempt, failure and test log becomes a
 record that can be replayed, and a claim is accepted only with a proof that names
 what it rests on.
 
-It is written from scratch in Rust with no dependencies: the kernel, the parser,
-the JSON and the SHA-256 are all here to read. The one exception is on purpose: signatures
-are checked by OpenSSH's `ssh-keygen`. It is version 0, an experiment.
+It is written from scratch in Rust with no dependencies. The one outside tool it calls
+is OpenSSH's `ssh-keygen`, for signatures. It is version 0, an experiment.
 
 ```sh
 cargo build --release
-sh examples/approval_demo.sh   # an agent tries to sign as the boss
-sh examples/demo.sh      # an agent tries to ship a build whose tests fail
 cargo test
+sh examples/demo.sh            # an agent tries to ship a build whose tests fail
+sh examples/approval_demo.sh   # an agent tries to sign as the boss
+sh referee/run.sh LEAN         # compare with Lean's kernel; LEAN is the path to `lean`
 ```
 
 To learn it step by step, start with `learn/01-a-proof-is-a-program.lunna0`.
@@ -28,7 +28,7 @@ Three things usually get mixed up when an agent says "done". Lunna 0 keeps them 
 | **Assumed** | an `axiom` | somebody said so |
 
 A person writes the policy and seals it. After that nobody can add an assumption or
-change a goal. An agent can only prove things and run the declared commands.
+change a goal. An agent can only define and prove things and run the declared commands.
 
 ```
 axiom release_rule : (b : Build) -> TestsPass b -> SizeOk b -> Releasable b
@@ -45,6 +45,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 |---|---|
 | `axiom N : T` | assume it |
 | `def N : T := t` | define it; it can be unfolded |
+| `data N : T` and lines `\| c : T` | a data type with its constructors `N.c` and its recursor `N.rec` |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
@@ -53,7 +54,15 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
-and so on, and `?name` for a hole. A comment starts with `--`. See `examples/logic.lunna0`.
+and so on, and `?name` for a hole. A comment starts with `--`.
+
+Arguments can stand before the colon: `def f (x : A) : B := t`. A name can take universe
+levels, as in `def id {u} (A : Sort u) (a : A) : A := a`. Where it is used, they are
+found from the context, or given: `id {1}`. `Prop` is `Sort 0`, and `Type u` is `Sort {u+1}`.
+
+A recursor is both how to compute with a data type and how to do induction on it.
+`check` prints its type. Examples: `examples/logic.lunna0` for logic, and
+`referee/start.lunna0` for numbers, lists and a proof by induction.
 
 ## What an agent gets back
 
@@ -80,18 +89,40 @@ it can serve as an agent's finish condition.
 | File | Job | Trusted for |
 |---|---|---|
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
+| `src/kernel/data.rs` | checks data types and makes their recursors | every proof |
+| `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
 | `src/ledger.rs` | the hash chain; replays it on each opening | the history |
+| `src/export.rs` | writes what is in force for another checker | nothing |
 
 Start with `infer` in the kernel: it is the whole logic, one rule for each kind of term.
 `check` compares the type found with the type wanted, and `equal` decides whether two
 types compute to the same thing.
 
-The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, layered
-universes and definitions. So far there are no data types, no induction and no
-universe variables. That is why it can't read Mathlib yet.
+The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, universes
+with levels, definitions, and data types with parameters and indices.
+
+Still missing, and needed to read Mathlib: mutual and nested data types, quotients, proof
+irrelevance, computing on a proof of equality without looking at it, eta for structures,
+and fast numerals. There are no implicit arguments and no tactics either.
+
+## The second opinion
+
+`lunna export` prints everything in force, in a format that `src/export.rs` describes.
+`referee/Referee.lean` gives it to Lean's own kernel, and compares each recursor and its
+computation rules with the ones that Lean makes.
+
+`referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
+alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
+
+So far there was no alarm in 472,000 random declarations.
+`referee/planted.py` checks that silence means something. It plants 15 bugs in copies of
+the kernel: 10 raise an alarm, 3 fail at once, and 2 are stopped by another check.
+
+Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
+are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.
 
 ## Approvals
 
@@ -132,8 +163,8 @@ folder that holds the ledger itself, since each record changes it.
 - **An agent that can replace the `lunna` program can make it say anything.** Before you act
   on an answer, get it from a copy that the agent can't write to.
 - **Logs are stored as they are**, up to 4,000 characters, secrets included.
-- **The kernel is new.** It has been tested, including against false proofs, but it has
-  been neither proved correct nor compared with Lean's kernel on the same input.
+- **The kernel is not proved correct.** It is tested and compared, as above. Random tests
+  find common mistakes, not every mistake.
 - **Opening a ledger re-judges all of it**, so a very long history will get slow.
 
 ## Independence

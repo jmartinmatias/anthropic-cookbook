@@ -1,0 +1,65 @@
+-- What `fuzz` builds its random declarations from.
+
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Bool : Type
+| no : Bool
+| yes : Bool
+
+-- Nothing but its level tells one Tag from another.
+data Tag {u} : Type
+| mk : Tag
+
+data True : Prop
+| intro : True
+
+data False : Prop
+
+data Eq {u} (A : Sort u) (a : A) : A -> Prop
+| refl : Eq A a a
+
+data And (P Q : Prop) : Prop
+| intro : P -> Q -> And P Q
+
+data Or (P Q : Prop) : Prop
+| left : P -> Or P Q
+| right : Q -> Or P Q
+
+data Exists {u} (A : Sort u) (P : A -> Prop) : Prop
+| intro : (a : A) -> P a -> Exists A P
+
+data List {u} (A : Type u) : Type u
+| nil : List A
+| cons : A -> List A -> List A
+
+data Vec {u} (A : Type u) : Nat -> Type u
+| nil : Vec A Nat.zero
+| cons : (n : Nat) -> A -> Vec A n -> Vec A (Nat.succ n)
+
+data Pair {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
+| mk : (a : A) -> B a -> Pair A B
+
+data Tree {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
+| node : (a : A) -> (B a -> Tree A B) -> Tree A B
+
+data Acc {u} (A : Sort u) (R : A -> A -> Prop) : A -> Prop
+| intro : (x : A) -> ((y : A) -> R y x -> Acc A R y) -> Acc A R x
+
+def add (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.succ r) n
+def mul (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) Nat.zero (fun (k r : Nat) => add r m) n
+def not (b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.yes Bool.no b
+def and (a b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.no b a
+def even (n : Nat) : Bool := Nat.rec (fun (t : Nat) => Bool) Bool.yes (fun (k : Nat) (b : Bool) => not b) n
+def length {u} (A : Type u) (l : List A) : Nat :=
+  List.rec A (fun (t : List A) => Nat) Nat.zero (fun (a : A) (t : List A) (n : Nat) => Nat.succ n) l
+def If (b : Bool) : Type := Bool.rec (fun (t : Bool) => Type) Nat Bool b
+def id {u} (A : Sort u) (a : A) : A := a
+def comp {u, v, w} (A : Sort u) (B : Sort v) (C : Sort w) (g : B -> C) (f : A -> B) (a : A) : C := g (f a)
+
+theorem congr {u, v} (A : Sort u) (B : Sort v) (f : A -> B) (a b : A) (h : Eq A a b) : Eq B (f a) (f b) :=
+  Eq.rec A a (fun (x : A) (t : Eq A a x) => Eq B (f a) (f x)) (Eq.refl B (f a)) b h
+theorem zero_add (n : Nat) : Eq Nat (add Nat.zero n) n :=
+  Nat.rec (fun (n : Nat) => Eq Nat (add Nat.zero n) n) (Eq.refl Nat Nat.zero)
+    (fun (k : Nat) (ih : Eq Nat (add Nat.zero k) k) => congr Nat Nat Nat.succ (add Nat.zero k) k ih) n

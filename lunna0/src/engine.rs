@@ -1,11 +1,13 @@
 //! The state that a ledger describes. `apply` is a pure function of the state
 //! and one input: it reads no clock, file or process. That is what lets anyone
 //! replay a history and get the same verdicts, failures included.
+use crate::export;
 use crate::json::{Json, obj};
 use crate::kernel::{Context, Env, Failure, Kind, Path, Term};
 use crate::signature;
 use crate::syntax::{self, Parsed, SyntaxError};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const DEFAULT_BUDGET: u64 = 1_000_000;
 /// The stack is sized for this many nested steps. See `main.rs`.
@@ -29,7 +31,7 @@ pub struct Engine {
 
 #[derive(Default)]
 struct Name {
-    goal: Option<Term>,
+    goal: Option<(Vec<Rc<str>>, Term)>,
     evidence: Option<Evidence>,
     /// The record that admitted it, and its text.
     admitted: Option<(u64, String)>,
@@ -139,6 +141,30 @@ impl Engine {
             .collect()
     }
 
+    /// Everything in force, for another checker. See `export.rs`.
+    pub fn export(&self) -> Result<Vec<String>, String> {
+        let mut all: Vec<_> = self
+            .names
+            .values()
+            .filter_map(|n| n.admitted.as_ref())
+            .collect();
+        all.sort();
+        let line = |source: &str| -> Option<String> {
+            let p = syntax::parse(source).ok()?;
+            if p.keyword == "data" {
+                return export::data(&self.env, &p.name, p.params, &p.data_names()[2..]);
+            }
+            let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
+            let (ty, value) = p.resolve(&known).ok()?;
+            let (ty, value) = self.env.solve(&p.levels, &ty, value.as_ref(), MAX_BUDGET).ok()?;
+            let word = if p.has_value { p.keyword.as_str() } else { "axiom" };
+            Some(export::declaration(word, &p.name, &p.levels, &ty, value.as_ref()))
+        };
+        all.iter()
+            .map(|(record, source)| line(source).ok_or(format!("record {record} can't be exported")))
+            .collect()
+    }
+
     /// Is this exact declaration already in force? Then there is nothing to record.
     pub fn in_force(&self, source: &str) -> Option<String> {
         let name = syntax::parse(source).ok()?.name;
@@ -236,7 +262,7 @@ impl Engine {
     fn establish(&mut self, name: &str, about: &[(String, String)], word: &str) -> Json {
         let n = self.names.get_mut(name).unwrap();
         let ev = n.evidence.as_mut().unwrap();
-        if self.env.add(name, Kind::Attested, &ev.ty, None, MAX_BUDGET).is_err() {
+        if self.env.add(name, Kind::Attested, &[], &ev.ty, None, MAX_BUDGET).is_err() {
             return refuse(name, "internal", "the declared statement no longer checks", "Report this as a bug in Lunna.");
         }
         ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(about, p).into())).collect();
@@ -290,12 +316,14 @@ impl Engine {
         };
         let gone = self.env.revoke(name);
         for g in &gone {
-            let n = self.names.get_mut(&**g).unwrap();
-            n.admitted = None;
-            n.last_failure = Some((self.seq, "expired".into()));
+            // The parts of a data type have no entry of their own.
+            if let Some(n) = self.names.get_mut(&**g) {
+                n.admitted = None;
+                n.last_failure = Some((self.seq, "expired".into()));
+            }
         }
         self.generation += 1;
-        let others = gone.iter().filter(|g| &***g != name).map(|g| (&**g).into());
+        let others = gone.iter().filter(|g| &***g != name && self.names.contains_key(&***g)).map(|g| (&**g).into());
         verdict("expired", name)
             .with("message", format!("`{path}` has changed since this was established"))
             .with("file_changed", path)
@@ -344,7 +372,9 @@ impl Engine {
         let name = p.name.as_str();
         let entry = self.names.get(name);
         let proof = p.has_value;
-        if self.sealed && !proof {
+        let data = p.keyword == "data";
+        // A data type assumes nothing, so it is as harmless as a definition.
+        if self.sealed && !proof && !data {
             return Err(refuse(
                 name,
                 "sealed",
@@ -353,17 +383,45 @@ impl Engine {
             ));
         }
         let goal = entry.and_then(|n| n.goal.clone());
-        let taken = entry.is_some_and(|n| n.admitted.is_some() || n.declared.is_some());
-        if taken && !(proof && goal.is_some() && entry.unwrap().admitted.is_none()) {
+        let taken = |name: &str| {
+            self.env.get(name).is_some()
+                || self.names.get(name).is_some_and(|n| n.admitted.is_some() || n.declared.is_some())
+        };
+        if data {
+            if let Some(part) = p.data_names().iter().find(|n| taken(n)) {
+                return Err(refuse(name, "name-taken", format!("`{part}` is already declared"), "Choose another name. Records are never replaced."));
+            }
+        } else if taken(name) && !(proof && goal.is_some() && entry.unwrap().admitted.is_none()) {
             return Err(refuse(name, "name-taken", format!("`{name}` is already declared"), "Choose another name. Records are never replaced."));
         }
 
-        let known = |n: &str| self.env.get(n).is_some();
-        let (ty, value) = p.resolve(&known).map_err(|e| self.syntax_error(name, e))?;
+        let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
         let fail = |f| report(p, f, budget);
+        if data {
+            let r = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
+            let steps = self.env.add_data(&r.decl(p), budget).map_err(fail)?;
+            let seq = self.seq;
+            self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
+            let show = |n: &str| syntax::show(&self.env.get(n).unwrap().ty, &vec![]);
+            let part = |n: &Rc<str>| -> Json { format!("{n} : {}", show(n)).into() };
+            return Ok(verdict("admitted", name)
+                .with("kind", "data")
+                .with("statement", show(name))
+                .with("gives", p.data_names()[1..].iter().map(part).collect::<Vec<Json>>())
+                .with("steps", steps)
+                .with("rests_on", self.rests_on(name)));
+        }
+        let (ty, value) = p.resolve(&known).map_err(|e| self.syntax_error(name, e))?;
+        let levels = &p.levels;
+        // Its result is only a proposal. All that follows checks it.
+        let (ty, value) = self.env.solve(levels, &ty, value.as_ref(), budget).map_err(fail)?;
 
-        if let Some(goal) = &goal {
-            self.env.check_same(&ty, goal, budget).map_err(fail)?;
+        if let Some((goal_levels, goal)) = &goal {
+            if goal_levels != levels {
+                let named = |l: &[Rc<str>]| if l.is_empty() { "no levels".into() } else { format!("the levels {{{}}}", l.join(", ")) };
+                return Err(refuse(name, "goal-changed", format!("the goal has {}, and this has {}", named(goal_levels), named(levels)), "Copy the goal's levels and statement."));
+            }
+            self.env.check_same(levels, &ty, goal, budget).map_err(fail)?;
         }
         // The policy must outlive any single run, so it can't be built on one.
         if !proof && self.env.uses_evidence(&ty) {
@@ -391,7 +449,7 @@ impl Engine {
                     _ => None,
                 };
                 let prop_only = by.is_some();
-                self.env.check_statement(&ty, prop_only, budget).map_err(fail)?;
+                self.env.check_statement(levels, &ty, prop_only, budget).map_err(fail)?;
                 let n = self.names.entry(name.into()).or_default();
                 n.declared = Some(source.into());
                 match by {
@@ -409,12 +467,12 @@ impl Engine {
                                 last_run: None,
                             })
                     }
-                    None => n.goal = Some(ty),
+                    None => n.goal = Some((levels.clone(), ty)),
                 }
                 return Ok(verdict("declared", name).with("kind", p.keyword.as_str()).with("statement", shown));
             }
         };
-        let steps = self.env.add(name, kind, &ty, value.as_ref(), budget).map_err(fail)?;
+        let steps = self.env.add(name, kind, levels, &ty, value.as_ref(), budget).map_err(fail)?;
         let seq = self.seq;
         self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
         Ok(verdict("admitted", name)
@@ -451,8 +509,14 @@ impl Engine {
             return at(refuse(name, e.code, e.message, "Fix the text at this position. The other declarations were still checked."));
         };
         if missing == name {
-            return at(refuse(name, "self-reference", format!("`{name}` can't be used in its own proof"), "Build it from other declarations. Lunna 0 has no recursion."));
+            return at(refuse(name, "self-reference", format!("`{name}` can't be used in its own proof"), "Build it from other declarations. To recurse over data, use its recursor, such as `Nat.rec`."));
         }
+        // A part such as `Nat.succ` is missing because of `Nat`.
+        let whole = missing.rsplit_once('.').map(|(whole, _)| whole);
+        let missing = match whole {
+            Some(w) if !self.names.contains_key(missing) && self.names.contains_key(w) && self.env.get(w).is_none() => w,
+            _ => missing.as_str(),
+        };
         let Some(n) = self.names.get(missing) else {
             return at(refuse(name, "unknown-name", e.message, "Check the spelling, or declare it earlier in the file."));
         };
@@ -484,7 +548,7 @@ impl Engine {
                 format!("`{missing}` was not admitted"),
                 &format!("Fix `{missing}` first. This declaration was not judged."),
             ))
-            .with("root", missing.as_str())
+            .with("root", missing)
             .with("root_code", code.as_str())
             .with("root_record", *record);
         }
@@ -502,7 +566,7 @@ impl Engine {
                 Some((r, c)) => j.with("failures", n.failures).with("last_code", c.as_str()).with("last_record", *r),
                 None => j.with("failures", 0u64),
             };
-            if let Some(goal) = &n.goal {
+            if let Some((_, goal)) = &n.goal {
                 let closed = n.admitted.is_some();
                 done &= closed;
                 let mut j = obj([
@@ -640,6 +704,12 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "not-a-proposition" => ("a theorem or evidence must state a Prop", "Use `def` for data, or state a Prop."),
         "hole-without-type" => ("nothing says what type this hole has", "Put the hole where a type is expected, such as an argument."),
         "goal-changed" => ("this does not state what the goal states", "Copy the goal's statement, shown in `expected`."),
+        "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
+        "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
+        "not-a-data-type" => ("a data type must end in a universe", "End its type in Type, Prop or `Type u`."),
+        "wrong-result" => ("a constructor must build the type itself, with the parameters as declared", "End it in the type shown in `expected`, followed by its indices if it has any."),
+        "not-positive" => ("this type takes itself as an input, which would allow proofs of anything", "The type may only stand at the end of a field: `A -> T` is fine, `T -> A` is not. Nesting it in another type, such as `List T`, is not supported yet."),
+        "universe-too-small" => ("this field is too big for the universe of its data type", "Raise the universe of the data type to the one shown in `found`."),
         _ => ("the kernel refused this", "Report this as a bug in Lunna."),
     }
 }

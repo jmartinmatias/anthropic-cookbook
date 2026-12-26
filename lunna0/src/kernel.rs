@@ -3,9 +3,14 @@
 //! or logs, and `Env::add` is the only way into the environment.
 //!
 //! The logic is a subset of Lean's: dependent functions, definitions, an
-//! impredicative `Prop`, and universes `Type 0 : Type 1 : ...`.
-use std::collections::{BTreeSet, HashMap};
+//! impredicative `Prop`, universes with parameters, and data types (`data.rs`).
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+
+mod data;
+mod level;
+pub use data::DataDecl;
+pub use level::{Level, MAX_SIZE, Shape};
 
 // ---------------------------------------------------------------- terms
 
@@ -13,37 +18,81 @@ use std::rc::Rc;
 /// kept in binders are only for printing.
 pub enum Node {
     Var(u32),
-    Sort(u32), // 0 is Prop, n + 1 is Type n
-    Const(Rc<str>),
+    Sort(Level),
+    /// A declared name, with a level for each of its level parameters.
+    Const(Rc<str>, Rc<[Level]>),
     App(Term, Term),
     Lam(Rc<str>, Term, Term),
     Pi(Rc<str>, Term, Term),
     Hole(Rc<str>),
+    /// A variable that the kernel opened while it builds a recursor. Source
+    /// text can't contain one, and `infer` refuses any that it didn't make.
+    Free(u32, Rc<str>),
 }
 
-/// `loose` bounds the free variables: all are below it. Closed terms have 0,
-/// so substitution can skip them.
 #[derive(Clone)]
-pub struct Term(Rc<(Node, u32)>);
+pub struct Term(Rc<Cell>);
+
+struct Cell {
+    node: Node,
+    /// Bounds the free variables: all are below it. Closed terms have 0, so
+    /// substitution can skip them.
+    loose: u32,
+    /// Has level parameters or unknown levels.
+    poly: bool,
+}
 
 impl Term {
     pub fn new(node: Node) -> Term {
         let loose = match &node {
             Node::Var(i) => i + 1,
-            Node::Sort(_) | Node::Const(_) | Node::Hole(_) => 0,
+            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Free(..) => 0,
             Node::App(f, a) => f.loose().max(a.loose()),
             Node::Lam(_, d, b) | Node::Pi(_, d, b) => d.loose().max(b.loose().saturating_sub(1)),
         };
-        Term(Rc::new((node, loose)))
+        let poly = match &node {
+            Node::Sort(l) => !l.is_fixed(),
+            Node::Const(_, ls) => ls.iter().any(|l| !l.is_fixed()),
+            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.poly || b.0.poly,
+            _ => false,
+        };
+        Term(Rc::new(Cell { node, loose, poly }))
     }
     pub fn node(&self) -> &Node {
-        &self.0.0
+        &self.0.node
     }
     pub fn loose(&self) -> u32 {
-        self.0.1
+        self.0.loose
     }
-    fn app(f: Term, a: Term) -> Term {
+    pub fn app(f: Term, a: Term) -> Term {
         Term::new(Node::App(f, a))
+    }
+    fn apps<'a>(self, args: impl IntoIterator<Item = &'a Term>) -> Term {
+        args.into_iter().fold(self, |f, a| Term::app(f, a.clone()))
+    }
+    /// `f a b` as `f` and `[a, b]`.
+    fn spine(&self) -> (&Term, Vec<&Term>) {
+        let (mut head, mut args) = (self, vec![]);
+        while let Node::App(f, a) = head.node() {
+            args.push(a);
+            head = f;
+        }
+        args.reverse();
+        (head, args)
+    }
+    fn mentions(&self, name: &str) -> bool {
+        let mut found = false;
+        self.visit(&mut |n| found |= matches!(n, Node::Const(c, _) if &**c == name));
+        found
+    }
+    pub fn has_unknown_level(&self) -> bool {
+        let mut found = false;
+        self.visit(&mut |n| match n {
+            Node::Sort(l) => found |= l.has_meta(),
+            Node::Const(_, ls) => found |= ls.iter().any(Level::has_meta),
+            _ => {}
+        });
+        found
     }
 
     fn visit(&self, f: &mut impl FnMut(&Node)) {
@@ -75,12 +124,19 @@ pub enum Kind {
     Def,
     /// Proves a `Prop`. Its proof is checked, then never unfolded.
     Theorem,
+    /// A data type, and what comes with it.
+    Data,
+    Constructor,
+    Recursor,
 }
 
 pub struct Decl {
     pub kind: Kind,
+    /// Its level parameters.
+    pub levels: Vec<Rc<str>>,
     pub ty: Term,
     value: Option<Term>,
+    recursor: Option<Rc<data::Recursor>>,
     order: usize,
     /// Every axiom and attested fact this rests on, at any depth.
     pub assumptions: BTreeSet<Rc<str>>,
@@ -131,16 +187,18 @@ impl Env {
         &mut self,
         name: &str,
         kind: Kind,
+        levels: &[Rc<str>],
         ty: &Term,
         value: Option<&Term>,
         budget: u64,
     ) -> Result<u64, Failure> {
-        let mut c = Checker::new(self, budget);
+        let mut c = Checker::new(self, levels, budget);
         if self.decls.contains_key(name) {
             return Err(c.reject("name-taken", None, None));
         }
         let needs_value = matches!(kind, Kind::Def | Kind::Theorem);
-        if needs_value != value.is_some() {
+        let of_data = matches!(kind, Kind::Data | Kind::Constructor | Kind::Recursor);
+        if needs_value != value.is_some() || of_data || !distinct(levels) {
             return Err(c.reject("malformed-declaration", None, None));
         }
         let prop_only = matches!(kind, Kind::Theorem | Kind::Attested);
@@ -158,29 +216,64 @@ impl Env {
         }
         let steps = c.steps;
 
-        let mut assumptions = BTreeSet::new();
-        let mut collect = |n: &Node| {
-            if let Node::Const(k) = n {
-                assumptions.extend(self.decls[k].assumptions.iter().cloned());
-            }
-        };
-        ty.visit(&mut collect);
-        if let Some(v) = value {
-            v.visit(&mut collect);
-        }
+        let mut assumptions = self.assumptions([ty].into_iter().chain(value));
         if !needs_value {
             assumptions.insert(name.into());
         }
-        let decl = Decl {
-            kind,
-            ty: ty.clone(),
-            value: value.filter(|_| kind == Kind::Def).cloned(),
-            order: self.count,
-            assumptions,
-        };
-        self.decls.insert(name.into(), decl);
-        self.count += 1;
+        let value = value.filter(|_| kind == Kind::Def).cloned();
+        self.insert(name, Decl { value, assumptions, ..Decl::new(kind, levels, ty) });
         Ok(steps)
+    }
+
+    fn insert(&mut self, name: &str, decl: Decl) {
+        self.decls.insert(name.into(), Decl { order: self.count, ..decl });
+        self.count += 1;
+    }
+
+    fn assumptions<'a>(&self, terms: impl IntoIterator<Item = &'a Term>) -> BTreeSet<Rc<str>> {
+        let mut all = BTreeSet::new();
+        for t in terms {
+            t.visit(&mut |n| {
+                if let Node::Const(k, _) = n {
+                    all.extend(self.decls[k].assumptions.iter().cloned());
+                }
+            });
+        }
+        all
+    }
+
+    /// Finds the levels that the author left out. The result is a proposal: it
+    /// goes through the same strict check as any other text.
+    pub fn solve(
+        &self,
+        levels: &[Rc<str>],
+        ty: &Term,
+        value: Option<&Term>,
+        budget: u64,
+    ) -> Result<(Term, Option<Term>), Failure> {
+        if !ty.has_unknown_level() && !value.is_some_and(Term::has_unknown_level) {
+            return Ok((ty.clone(), value.cloned()));
+        }
+        let mut c = Checker::new(self, levels, budget);
+        c.solver = Some(Solver::default());
+        c.at("type", |c| c.statement(ty, false))?;
+        if let Some(v) = value {
+            c.at("value", |c| c.check(v, ty))?;
+        }
+        let solver = c.solver.take().unwrap().finish();
+        if solver.spent() {
+            return Err(Failure::Limit);
+        }
+        let fill = |s: &Shape| match s {
+            // What nothing decides may be anything, so it becomes 0.
+            Shape::Meta(_) => {
+                let zero = |s: &Shape| matches!(s, Shape::Meta(_)).then(Level::zero);
+                Some(solver.get(s).map_or(Level::zero(), |l| l.replace(&zero)))
+            }
+            _ => None,
+        };
+        let ty = c.replace_levels(ty, &fill)?;
+        Ok((ty, value.map(|v| c.replace_levels(v, &fill)).transpose()?))
     }
 
     /// Takes back an attested fact and everything that rests on it, and returns
@@ -207,7 +300,7 @@ impl Env {
         let attested = |n: &Rc<str>| self.get(n).is_some_and(|d| d.kind == Kind::Attested);
         let mut found = false;
         t.visit(&mut |n| {
-            if let Node::Const(k) = n {
+            if let Node::Const(k, _) = n {
                 found |= self.get(k).is_some_and(|d| d.assumptions.iter().any(attested));
             }
         });
@@ -215,15 +308,30 @@ impl Env {
     }
 
     /// Checks that `ty` is a statement, without admitting anything.
-    pub fn check_statement(&self, ty: &Term, prop_only: bool, budget: u64) -> Result<u64, Failure> {
-        let mut c = Checker::new(self, budget);
+    pub fn check_statement(
+        &self,
+        levels: &[Rc<str>],
+        ty: &Term,
+        prop_only: bool,
+        budget: u64,
+    ) -> Result<u64, Failure> {
+        let mut c = Checker::new(self, levels, budget);
+        if !distinct(levels) {
+            return Err(c.reject("malformed-declaration", None, None));
+        }
         c.at("type", |c| c.statement(ty, prop_only))?;
         if c.goals.is_empty() { Ok(c.steps) } else { Err(Failure::Incomplete(c.goals)) }
     }
 
     /// Checks that `ty` is a type and means the same as `wanted`.
-    pub fn check_same(&self, ty: &Term, wanted: &Term, budget: u64) -> Result<(), Failure> {
-        let mut c = Checker::new(self, budget);
+    pub fn check_same(
+        &self,
+        levels: &[Rc<str>],
+        ty: &Term,
+        wanted: &Term,
+        budget: u64,
+    ) -> Result<(), Failure> {
+        let mut c = Checker::new(self, levels, budget);
         c.path.push("type");
         c.statement(ty, false)?;
         if !c.goals.is_empty() {
@@ -238,8 +346,121 @@ impl Env {
 
 // -------------------------------------------------------------- checker
 
+impl Decl {
+    /// If this is a recursor, how it computes: each constructor's name, its
+    /// number of fields, and `fun params motive minors fields => result`.
+    pub fn rules(&self) -> &[(Rc<str>, usize, Term)] {
+        self.recursor.as_ref().map_or(&[], |r| &r.rules)
+    }
+
+    fn new(kind: Kind, levels: &[Rc<str>], ty: &Term) -> Decl {
+        Decl {
+            kind,
+            levels: levels.to_vec(),
+            ty: ty.clone(),
+            value: None,
+            recursor: None,
+            order: 0,
+            assumptions: BTreeSet::new(),
+        }
+    }
+}
+
+fn distinct(names: &[Rc<str>]) -> bool {
+    names.iter().collect::<HashSet<_>>().len() == names.len()
+}
+
+/// What is known about the levels that were left out.
+#[derive(Default)]
+struct Solver {
+    found: HashMap<u32, Level>,
+    /// The unknowns in the order they were found, so that a try can be undone.
+    order: Vec<u32>,
+    later: Vec<(Level, Level)>,
+    work: std::cell::Cell<u64>,
+}
+
+/// One answer may double the next, so the search has a limit of its own.
+const SOLVER_WORK: u64 = 3_000_000;
+
+impl Solver {
+    fn get(&self, atom: &Shape) -> Option<Level> {
+        let Shape::Meta(m) = atom else { return None };
+        if self.spent() {
+            return None;
+        }
+        Some(self.fill(self.found.get(m)?))
+    }
+    fn fill(&self, l: &Level) -> Level {
+        self.work.set(self.work.get().saturating_add(l.size()));
+        l.replace(&|s| self.get(s))
+    }
+    fn spent(&self) -> bool {
+        self.work.get() > SOLVER_WORK
+    }
+    fn mark(&self) -> (usize, usize) {
+        (self.order.len(), self.later.len())
+    }
+    fn undo(&mut self, to: (usize, usize)) {
+        for m in self.order.drain(to.0..) {
+            self.found.remove(&m);
+        }
+        self.later.truncate(to.1);
+    }
+    fn set(&mut self, m: u32, l: Level) {
+        self.found.insert(m, l);
+        self.order.push(m);
+    }
+    /// Sets an unknown when the equation says what it is, and otherwise keeps
+    /// the equation. It never fails: a wrong guess fails the strict check.
+    fn equate(&mut self, a: &Level, b: &Level) {
+        let (a, b) = (self.fill(a), self.fill(b));
+        if self.spent() || a.size() > MAX_SIZE || b.size() > MAX_SIZE {
+            return self.work.set(u64::MAX);
+        }
+        match (a.shape(), b.shape()) {
+            _ if a == b => {}
+            (Shape::Succ(x), Shape::Succ(y)) => self.equate(x, y),
+            (Shape::Meta(m), _) if !occurs(*m, &b) => {
+                self.set(*m, b);
+            }
+            (_, Shape::Meta(m)) if !occurs(*m, &a) => {
+                self.set(*m, a);
+            }
+            _ => self.later.push((a, b)),
+        }
+    }
+    fn finish(mut self) -> Solver {
+        for _ in 0..self.later.len() {
+            let (before, later) = (self.found.len(), std::mem::take(&mut self.later));
+            for (a, b) in &later {
+                self.equate(a, b);
+            }
+            if self.found.len() == before {
+                break;
+            }
+        }
+        self
+    }
+}
+
+fn occurs(m: u32, l: &Level) -> bool {
+    let mut found = false;
+    l.atoms(&mut |s| found |= *s == Shape::Meta(m));
+    found
+}
+
 struct Checker<'e> {
     env: &'e Env,
+    /// The level parameters of the declaration.
+    levels: Vec<Rc<str>>,
+    /// Only while looking for levels, when nothing can be admitted.
+    solver: Option<Solver>,
+    /// Name and type of each `Free` variable.
+    frees: Vec<(Rc<str>, Term)>,
+    /// Results of `whnf` by the address of the term, which is kept so that the
+    /// address stays its own.
+    seen: HashMap<*const Cell, (Term, Term)>,
     ctx: Context,
     path: Path,
     goals: Vec<Goal>,
@@ -250,8 +471,19 @@ struct Checker<'e> {
 type Res<T> = Result<T, Failure>;
 
 impl<'e> Checker<'e> {
-    fn new(env: &'e Env, budget: u64) -> Self {
-        Checker { env, ctx: vec![], path: vec![], goals: vec![], steps: 0, budget }
+    fn new(env: &'e Env, levels: &[Rc<str>], budget: u64) -> Self {
+        Checker {
+            env,
+            levels: levels.to_vec(),
+            solver: None,
+            frees: vec![],
+            seen: HashMap::new(),
+            ctx: vec![],
+            path: vec![],
+            goals: vec![],
+            steps: 0,
+            budget,
+        }
     }
 
     /// Every recursive call pays here, so the budget bounds time, memory and
@@ -289,19 +521,19 @@ impl<'e> Checker<'e> {
 
     fn statement(&mut self, ty: &Term, prop_only: bool) -> Res<()> {
         let sort = self.sort_of(ty)?;
-        if prop_only && sort != 0 {
-            let (want, got) = (Term::new(Node::Sort(0)), Term::new(Node::Sort(sort)));
+        if prop_only && !self.same_level(&sort, &Level::zero())? {
+            let (want, got) = (Term::new(Node::Sort(Level::zero())), Term::new(Node::Sort(sort)));
             return Err(self.reject("not-a-proposition", Some(want), Some(got)));
         }
         Ok(())
     }
 
     /// Requires `t` to be a type and returns its universe.
-    fn sort_of(&mut self, t: &Term) -> Res<u32> {
+    fn sort_of(&mut self, t: &Term) -> Res<Level> {
         let ty = self.infer(t)?;
         let ty = self.whnf(&ty)?;
         match ty.node() {
-            Node::Sort(s) => Ok(*s),
+            Node::Sort(s) => Ok(s.clone()),
             _ => Err(self.reject("not-a-type", None, Some(ty))),
         }
     }
@@ -318,13 +550,25 @@ impl<'e> Checker<'e> {
                 self.shift(&ty, i + 1, 0)
             }
             // Each universe lives in the next one, never in itself.
-            Node::Sort(s) => match s.checked_add(1) {
-                Some(n) => Ok(Term::new(Node::Sort(n))),
-                None => Err(Failure::Limit),
-            },
-            Node::Const(name) => match self.env.get(name) {
-                Some(d) => Ok(d.ty.clone()),
-                None => Err(self.reject("unknown-name", None, None)),
+            Node::Sort(l) => {
+                self.check_level(l)?;
+                Ok(Term::new(Node::Sort(l.clone().succ())))
+            }
+            Node::Const(name, ls) => {
+                let Some(d) = self.env.get(name) else {
+                    return Err(self.reject("unknown-name", None, None));
+                };
+                if d.levels.len() != ls.len() {
+                    return Err(self.reject("level-count", None, None));
+                }
+                for l in &**ls {
+                    self.check_level(l)?;
+                }
+                self.with_levels(&d.ty, &d.levels, ls)
+            }
+            Node::Free(i, _) => match self.frees.get(*i as usize) {
+                Some((_, ty)) => Ok(ty.clone()),
+                None => Err(self.reject("unbound-variable", None, None)),
             },
             // f : (x : A) -> B and a : A give f a : B[x := a].
             Node::App(f, a) => {
@@ -345,7 +589,7 @@ impl<'e> Checker<'e> {
             Node::Pi(x, dom, cod) => {
                 let u = self.at("domain", |c| c.sort_of(dom))?;
                 let v = self.under(x, dom, |c| c.at("codomain", |c| c.sort_of(cod)))?;
-                Ok(Term::new(Node::Sort(if v == 0 { 0 } else { u.max(v) })))
+                Ok(Term::new(Node::Sort(u.imax(v))))
             }
             Node::Hole(_) => Err(self.reject("hole-without-type", None, None)),
         }
@@ -382,6 +626,84 @@ impl<'e> Checker<'e> {
             return Ok(());
         }
         Err(self.reject("type-mismatch", Some(expected.clone()), Some(found)))
+    }
+
+    // ---- levels
+
+    fn check_level(&mut self, l: &Level) -> Res<()> {
+        self.pay(l)?;
+        let mut code = None;
+        l.atoms(&mut |s| match s {
+            Shape::Param(p) if !self.levels.contains(p) => code = Some("unknown-level"),
+            Shape::Meta(_) if self.solver.is_none() => code = Some("level-unknown"),
+            _ => {}
+        });
+        code.map_or(Ok(()), |c| Err(self.reject(c, None, None)))
+    }
+
+    /// A level costs its size, and one that has grown out of hand is refused.
+    fn pay(&mut self, l: &Level) -> Res<()> {
+        self.steps += l.size().min(MAX_SIZE);
+        if l.size() > MAX_SIZE || self.steps > self.budget { Err(Failure::Limit) } else { Ok(()) }
+    }
+
+    fn replace_level(&mut self, l: &Level, f: &impl Fn(&Shape) -> Option<Level>) -> Res<Level> {
+        self.pay(l)?;
+        let new = l.replace(f);
+        self.pay(&new)?;
+        Ok(new)
+    }
+
+    fn same_level(&mut self, a: &Level, b: &Level) -> Res<bool> {
+        let (mut a, mut b) = (a.clone(), b.clone());
+        if let Some(s) = &mut self.solver {
+            (a, b) = (s.fill(&a), s.fill(&b));
+            if s.spent() {
+                return Err(Failure::Limit);
+            }
+            if a.has_meta() || b.has_meta() {
+                s.equate(&a, &b);
+                return Ok(true);
+            }
+        }
+        self.spending(|fuel| a.same(&b, fuel))
+    }
+
+    /// Lets level arithmetic draw on the same budget.
+    fn spending(&mut self, f: impl FnOnce(&mut u64) -> Result<bool, level::Spent>) -> Res<bool> {
+        let mut fuel = self.budget.saturating_sub(self.steps);
+        let r = f(&mut fuel);
+        self.steps = self.budget - fuel.min(self.budget);
+        r.map_err(|_| Failure::Limit)
+    }
+
+    fn with_levels(&mut self, t: &Term, names: &[Rc<str>], levels: &[Level]) -> Res<Term> {
+        self.replace_levels(t, &|s| match s {
+            Shape::Param(p) => names.iter().position(|n| n == p).map(|i| levels[i].clone()),
+            _ => None,
+        })
+    }
+
+    fn replace_levels(&mut self, t: &Term, f: &impl Fn(&Shape) -> Option<Level>) -> Res<Term> {
+        if !t.0.poly {
+            return Ok(t.clone());
+        }
+        self.tick()?;
+        Ok(Term::new(match t.node() {
+            Node::Sort(l) => Node::Sort(self.replace_level(l, f)?),
+            Node::Const(c, ls) => {
+                let ls: Res<Vec<Level>> = ls.iter().map(|l| self.replace_level(l, f)).collect();
+                Node::Const(c.clone(), ls?.into())
+            }
+            Node::App(a, b) => Node::App(self.replace_levels(a, f)?, self.replace_levels(b, f)?),
+            Node::Lam(x, a, b) => {
+                Node::Lam(x.clone(), self.replace_levels(a, f)?, self.replace_levels(b, f)?)
+            }
+            Node::Pi(x, a, b) => {
+                Node::Pi(x.clone(), self.replace_levels(a, f)?, self.replace_levels(b, f)?)
+            }
+            _ => return Ok(t.clone()),
+        }))
     }
 
     // ---- substitution
@@ -459,14 +781,26 @@ impl<'e> Checker<'e> {
         Ok(head)
     }
 
+    /// Computes without opening definitions, until neither a function nor a
+    /// recursor at the head can go on.
+    fn core(&mut self, t: &Term) -> Res<Term> {
+        let mut t = self.beta(t)?;
+        while let Some(next) = self.iota(&t)? {
+            t = self.beta(&next)?;
+        }
+        Ok(t)
+    }
+
     /// If a definition is at the head: its age, and the term with it opened.
     fn unfold(&mut self, t: &Term) -> Res<Option<(usize, Term)>> {
         self.tick()?;
         Ok(match t.node() {
-            Node::Const(name) => self
-                .env
-                .get(name)
-                .and_then(|d| Some((d.order, d.value.clone()?))),
+            Node::Const(name, ls) => match self.env.get(name) {
+                Some(Decl { value: Some(v), order, levels, .. }) => {
+                    Some((*order, self.with_levels(v, levels, ls)?))
+                }
+                _ => None,
+            },
             Node::App(f, a) => self.unfold(f)?.map(|(o, f)| (o, Term::app(f, a.clone()))),
             _ => None,
         })
@@ -474,11 +808,16 @@ impl<'e> Checker<'e> {
 
     /// Computes until the outermost shape is visible.
     fn whnf(&mut self, t: &Term) -> Res<Term> {
-        let mut t = self.beta(t)?;
-        while let Some((_, next)) = self.unfold(&t)? {
-            t = self.beta(&next)?;
+        let key = Rc::as_ptr(&t.0);
+        if let Some((_, done)) = self.seen.get(&key) {
+            return Ok(done.clone());
         }
-        Ok(t)
+        let mut done = self.core(t)?;
+        while let Some((_, next)) = self.unfold(&done)? {
+            done = self.core(&next)?;
+        }
+        self.seen.insert(key, (t.clone(), done.clone()));
+        Ok(done)
     }
 
     /// Do two well-typed terms of one type compute to the same thing?
@@ -487,18 +826,22 @@ impl<'e> Checker<'e> {
         if Rc::ptr_eq(&a.0, &b.0) {
             return Ok(true);
         }
-        let mut a = self.beta(a)?;
-        let mut b = self.beta(b)?;
+        let mut a = self.core(a)?;
+        let mut b = self.core(b)?;
         loop {
             // Try before unfolding: `f x = f x` needs no look inside f.
+            let before = self.solver.as_ref().map(Solver::mark);
             if self.same_shape(&a, &b)? {
                 return Ok(true);
             }
+            if let (Some(s), Some(mark)) = (&mut self.solver, before) {
+                s.undo(mark);
+            }
             // Open the newer definition first, since it may lead to the older.
             match (self.unfold(&a)?, self.unfold(&b)?) {
-                (Some((i, _)), Some((j, nb))) if i < j => b = self.beta(&nb)?,
-                (Some((_, na)), _) => a = self.beta(&na)?,
-                (None, Some((_, nb))) => b = self.beta(&nb)?,
+                (Some((i, _)), Some((j, nb))) if i < j => b = self.core(&nb)?,
+                (Some((_, na)), _) => a = self.core(&na)?,
+                (None, Some((_, nb))) => b = self.core(&nb)?,
                 (None, None) => return Ok(false),
             }
         }
@@ -510,8 +853,19 @@ impl<'e> Checker<'e> {
             // Unknown yet. This can't admit anything: see `Env::add`.
             (Node::Hole(_), _) | (_, Node::Hole(_)) => true,
             (Node::Var(i), Node::Var(j)) => i == j,
-            (Node::Sort(i), Node::Sort(j)) => i == j,
-            (Node::Const(x), Node::Const(y)) => x == y,
+            (Node::Free(i, _), Node::Free(j, _)) => i == j,
+            (Node::Sort(i), Node::Sort(j)) => self.same_level(i, j)?,
+            (Node::Const(x, is), Node::Const(y, js)) => {
+                if x != y || is.len() != js.len() {
+                    return Ok(false);
+                }
+                for (i, j) in is.iter().zip(&**js) {
+                    if !self.same_level(i, j)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
             (Node::App(f, x), Node::App(g, y)) => self.same_shape(f, g)? && self.equal(x, y)?,
             (Node::Lam(_, d, x), Node::Lam(_, e, y)) | (Node::Pi(_, d, x), Node::Pi(_, e, y)) => {
                 self.equal(d, e)? && self.equal(x, y)?

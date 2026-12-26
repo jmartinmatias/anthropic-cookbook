@@ -1,39 +1,12 @@
 //! What must be accepted, and above all what must not.
+mod common;
+use common::{accept, declare, last, reject};
 use lunna::engine::{DEFAULT_BUDGET, Engine};
 use lunna::json::{Json, obj};
-use lunna::kernel::{Env, Failure, Kind, Node, Term};
+use lunna::kernel::{Env, Failure, Kind, Level, Node, Term};
 use lunna::{sha256, syntax};
 
 const LOGIC: &str = include_str!("../examples/logic.lunna0");
-
-fn declare(e: &mut Engine, source: &str, budget: u64) -> Json {
-    e.apply(&obj([
-        ("op", "declare".into()),
-        ("source", source.into()),
-        ("budget", budget.into()),
-    ]))
-    .unwrap()
-}
-
-/// Judges a text and returns the last result.
-fn last(text: &str) -> Json {
-    let mut e = Engine::default();
-    let all: Vec<Json> =
-        syntax::split(text).iter().map(|(_, s)| declare(&mut e, s, DEFAULT_BUDGET)).collect();
-    all.last().unwrap().clone()
-}
-
-#[track_caller]
-fn accept(text: &str) {
-    let r = last(text);
-    assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
-}
-
-#[track_caller]
-fn reject(code: &str, text: &str) {
-    let r = last(text);
-    assert_eq!((r.str("verdict"), r.str("code")), (Some("rejected"), Some(code)), "{r}");
-}
 
 #[test]
 fn the_logic_example_needs_no_axiom() {
@@ -126,20 +99,20 @@ fn a_hole_gives_a_goal_and_is_never_admitted() {
 
 #[test]
 fn the_kernel_itself_refuses_bad_terms() {
-    let prop = Term::new(Node::Sort(0));
+    let prop = Term::new(Node::Sort(Level::zero()));
     let mut env = Env::default();
     let loose = Term::new(Node::Var(0));
     let code = |r: Result<u64, Failure>| match r {
         Err(Failure::Rejected(r)) => r.code,
         _ => "not rejected",
     };
-    assert_eq!(code(env.add("a", Kind::Axiom, &loose, None, 100)), "unbound-variable");
-    assert_eq!(code(env.add("a", Kind::Def, &prop, None, 100)), "malformed-declaration");
-    assert_eq!(code(env.add("a", Kind::Axiom, &prop, Some(&prop), 100)), "malformed-declaration");
-    let ghost = Term::new(Node::Const("ghost".into()));
-    assert_eq!(code(env.add("a", Kind::Axiom, &ghost, None, 100)), "unknown-name");
-    let top = Term::new(Node::Sort(u32::MAX));
-    assert!(matches!(env.add("a", Kind::Axiom, &top, None, 100), Err(Failure::Limit)));
+    assert_eq!(code(env.add("a", Kind::Axiom, &[], &loose, None, 100)), "unbound-variable");
+    assert_eq!(code(env.add("a", Kind::Def, &[], &prop, None, 100)), "malformed-declaration");
+    assert_eq!(code(env.add("a", Kind::Axiom, &[], &prop, Some(&prop), 100)), "malformed-declaration");
+    let ghost = Term::new(Node::Const("ghost".into(), [].into()));
+    assert_eq!(code(env.add("a", Kind::Axiom, &[], &ghost, None, 100)), "unknown-name");
+    let top = Term::new(Node::Sort(Level::num(5_000)));
+    assert!(matches!(env.add("a", Kind::Axiom, &[], &top, None, 100_000), Err(Failure::Limit)));
     assert!(env.get("a").is_none());
 }
 

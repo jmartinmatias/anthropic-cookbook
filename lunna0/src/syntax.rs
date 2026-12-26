@@ -1,14 +1,16 @@
 //! Text to kernel terms and back. Not trusted for soundness, but it decides
 //! what a statement says, so read printed statements rather than comments.
-use crate::kernel::{Context, Node, Path, Term};
+use crate::kernel::{Context, DataDecl, Level, Node, Path, Shape, Term};
 use crate::signature;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-pub const KEYWORDS: [&str; 6] =
-    ["axiom", "def", "theorem", "evidence", "approval", "goal"];
+pub const KEYWORDS: [&str; 7] =
+    ["axiom", "def", "theorem", "data", "evidence", "approval", "goal"];
 const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
+/// How much all the universe levels of one declaration may add up to.
+const MAX_LEVELS: u32 = 2_000;
 
 pub type Pos = (usize, usize);
 
@@ -85,6 +87,11 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 ':' => (Tok::Sym(":"), 1),
                 '(' => (Tok::Sym("("), 1),
                 ')' => (Tok::Sym(")"), 1),
+                '{' => (Tok::Sym("{"), 1),
+                '}' => (Tok::Sym("}"), 1),
+                ',' => (Tok::Sym(","), 1),
+                '+' => (Tok::Sym("+"), 1),
+                '|' => (Tok::Sym("|"), 1),
                 'λ' => (Tok::Ident("fun".into()), 1),
                 '"' => {
                     let s: String = cs[i + 1..].iter().take_while(|c| **c != '"').collect();
@@ -126,14 +133,17 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
 
 // -------------------------------------------------------------- parsing
 
+#[derive(Clone)]
 struct Expr {
     pos: Pos,
     kind: ExprKind,
 }
 
+#[derive(Clone)]
 enum ExprKind {
-    Name(String),
-    Sort(u32),
+    /// With its levels, if the author gives them.
+    Name(String, Option<Vec<Level>>),
+    Sort(Level),
     Hole(String),
     App(Box<Expr>, Box<Expr>),
     Lam(String, Box<Expr>, Box<Expr>),
@@ -144,6 +154,10 @@ struct Parser {
     toks: Vec<(Tok, Pos)>,
     at: usize,
     depth: u32,
+    /// The level parameters of the declaration.
+    levels: Vec<Rc<str>>,
+    level_room: u32,
+    unknowns: u32,
 }
 
 impl Parser {
@@ -182,6 +196,16 @@ impl Parser {
         }
     }
 
+    /// A variable with a level's name would make `f Type u` mean two things.
+    fn variable(&mut self) -> Result<String, SyntaxError> {
+        let pos = self.pos();
+        let n = self.name()?;
+        if self.levels.contains(&n.as_str().into()) {
+            return error(pos, format!("`{n}` is a level here, so a variable needs another name"));
+        }
+        Ok(n)
+    }
+
     fn expr(&mut self) -> Result<Expr, SyntaxError> {
         self.depth += 1;
         if self.depth > MAX_NESTING {
@@ -190,10 +214,7 @@ impl Parser {
         let pos = self.pos();
         let e = if self.is("fun") {
             self.next();
-            let mut binders = vec![];
-            while self.is("(") {
-                binders.extend(self.binder()?);
-            }
+            let binders = self.binders()?;
             if binders.is_empty() {
                 return error(self.pos(), "expected a binder with its type, such as (x : A)");
             }
@@ -220,6 +241,108 @@ impl Parser {
         Ok(e)
     }
 
+    /// `(x : A) (y : B)`, or nothing.
+    fn binders(&mut self) -> Result<Vec<(String, Expr)>, SyntaxError> {
+        let mut binders = vec![];
+        while self.is("(") {
+            binders.extend(self.binder()?);
+        }
+        Ok(binders)
+    }
+
+    /// `{a, b}`, or nothing.
+    fn braces<T>(
+        &mut self,
+        item: fn(&mut Self) -> Result<T, SyntaxError>,
+    ) -> Result<Option<Vec<T>>, SyntaxError> {
+        if !self.is("{") {
+            return Ok(None);
+        }
+        self.next();
+        let mut all = vec![item(self)?];
+        while self.is(",") {
+            self.next();
+            all.push(item(self)?);
+        }
+        self.expect("}")?;
+        Ok(Some(all))
+    }
+
+    /// A universe level: `u`, `2`, `u+1`, `max u v`, `imax u v`, or `_` to have it found.
+    fn level(&mut self) -> Result<Level, SyntaxError> {
+        let mut l = match self.peek().clone() {
+            Tok::Ident(w) if (w == "max" || w == "imax") && !self.levels.contains(&w.as_str().into()) => {
+                self.next();
+                let (a, b) = (self.level_atom()?, self.level_atom()?);
+                if w == "max" { a.max(b) } else { a.imax(b) }
+            }
+            _ => self.level_atom()?,
+        };
+        if self.is("+") {
+            self.next();
+            let pos = self.pos();
+            let Tok::Num(n) = self.next() else {
+                return error(pos, "expected a number after `+`");
+            };
+            self.spend_level(pos, n)?;
+            l = (0..n).fold(l, |l, _| l.succ());
+        }
+        Ok(l)
+    }
+
+    fn level_atom(&mut self) -> Result<Level, SyntaxError> {
+        let pos = self.pos();
+        self.spend_level(pos, 1)?;
+        match self.next() {
+            Tok::Num(n) => {
+                self.spend_level(pos, n)?;
+                Ok(Level::num(n))
+            }
+            Tok::Ident(w) if w == "_" => {
+                self.unknowns += 1;
+                Ok(Level::meta(self.unknowns))
+            }
+            Tok::Ident(w) if self.levels.contains(&w.as_str().into()) => Ok(Level::param(&w)),
+            Tok::Ident(w) if !reserved(&w) => error(
+                pos,
+                format!("`{w}` is not a level of this declaration. Name its levels after its own name, as in `def id {{{w}}}`"),
+            ),
+            Tok::Sym("(") => {
+                self.depth += 1;
+                if self.depth > MAX_NESTING {
+                    return error(pos, format!("nested more than {MAX_NESTING} deep"));
+                }
+                let l = self.level()?;
+                self.expect(")")?;
+                self.depth -= 1;
+                Ok(l)
+            }
+            t => error(pos, format!("expected a universe level, found {}", describe(&t))),
+        }
+    }
+
+    fn spend_level(&mut self, pos: Pos, n: u32) -> Result<(), SyntaxError> {
+        match self.level_room.checked_sub(n) {
+            Some(room) => self.level_room = room,
+            None => return error(pos, format!("the universe levels add up to more than {MAX_LEVELS}")),
+        }
+        Ok(())
+    }
+
+    /// The level after `Sort` or `Type`, if there is one.
+    fn sort_level(&mut self) -> Result<Option<Level>, SyntaxError> {
+        let one = |p: &mut Self| p.level_atom().map(Some);
+        match self.peek() {
+            Tok::Num(_) => one(self),
+            Tok::Ident(w) if w == "_" || self.levels.contains(&w.as_str().into()) => one(self),
+            _ => match self.braces(Self::level)? {
+                None => Ok(None),
+                Some(l) if l.len() == 1 => Ok(l.into_iter().next()),
+                Some(_) => error(self.pos(), "expected one universe level"),
+            },
+        }
+    }
+
     /// Is this `(x y : ...`, and not a term in parentheses?
     fn binder_ahead(&self) -> bool {
         if !self.is("(") {
@@ -232,9 +355,9 @@ impl Parser {
 
     fn binder(&mut self) -> Result<Vec<(String, Expr)>, SyntaxError> {
         self.expect("(")?;
-        let mut names = vec![self.name()?];
+        let mut names = vec![self.variable()?];
         while !self.is(":") {
-            names.push(self.name()?);
+            names.push(self.variable()?);
         }
         self.expect(":")?;
         let start = self.at;
@@ -268,19 +391,22 @@ impl Parser {
                 return Ok(Some(e));
             }
             Tok::Hole(n) => ExprKind::Hole(n),
-            Tok::Ident(n) if n == "Prop" => ExprKind::Sort(0),
-            Tok::Ident(n) if n == "Type" => {
-                if let (Tok::Num(k), _) = self.toks[self.at + 1] {
-                    if k > 1_000 {
-                        return error(pos, "universes above `Type 1000` are not supported");
-                    }
-                    self.next();
-                    ExprKind::Sort(k + 1)
-                } else {
-                    ExprKind::Sort(1)
-                }
+            Tok::Ident(n) if n == "Prop" => ExprKind::Sort(Level::zero()),
+            Tok::Ident(n) if n == "Type" || n == "Sort" => {
+                self.next();
+                let kind = match self.sort_level()? {
+                    Some(l) if n == "Type" => ExprKind::Sort(l.succ()),
+                    Some(l) => ExprKind::Sort(l),
+                    None if n == "Type" => ExprKind::Sort(Level::num(1)),
+                    None => return error(self.pos(), "`Sort` needs a level, such as `Sort u`"),
+                };
+                return Ok(Some(Expr { pos, kind }));
             }
-            Tok::Ident(n) if !reserved(&n) => ExprKind::Name(n),
+            Tok::Ident(n) if !reserved(&n) => {
+                self.next();
+                let levels = self.braces(Self::level)?;
+                return Ok(Some(Expr { pos, kind: ExprKind::Name(n, levels) }));
+            }
             _ => return Ok(None),
         };
         self.next();
@@ -289,7 +415,7 @@ impl Parser {
 }
 
 fn reserved(n: &str) -> bool {
-    KEYWORDS.contains(&n) || matches!(n, "fun" | "Prop" | "Type" | "by" | "_")
+    KEYWORDS.contains(&n) || matches!(n, "fun" | "Prop" | "Type" | "Sort" | "by" | "_")
 }
 
 fn describe(t: &Tok) -> String {
@@ -316,8 +442,14 @@ fn fold(pos: Pos, binders: Vec<(String, Expr)>, body: Expr, make: Binder) -> Exp
 
 struct Resolver<'a> {
     scope: Vec<String>,
-    known: &'a dyn Fn(&str) -> bool,
+    known: Known<'a>,
+    /// The data type being declared, and its levels.
+    own: Option<(&'a str, &'a [Rc<str>])>,
+    unknowns: u32,
 }
+
+/// How many level parameters a declared name has, or none if there is no such name.
+pub type Known<'a> = &'a dyn Fn(&str) -> Option<usize>;
 
 impl Resolver<'_> {
     fn binder(
@@ -334,20 +466,38 @@ impl Resolver<'_> {
     }
     fn term(&mut self, e: &Expr) -> Result<Term, SyntaxError> {
         Ok(Term::new(match &e.kind {
-            ExprKind::Sort(s) => Node::Sort(*s),
+            ExprKind::Sort(l) => Node::Sort(l.clone()),
             ExprKind::Hole(h) => Node::Hole(h.as_str().into()),
-            ExprKind::Name(n) => match self.scope.iter().rev().position(|x| x == n) {
-                Some(i) => Node::Var(i as u32),
-                None if (self.known)(n) => Node::Const(n.as_str().into()),
-                None => {
+            ExprKind::Name(n, given) => {
+                if let Some(i) = self.scope.iter().rev().position(|x| x == n) {
+                    if given.is_some() {
+                        return error(e.pos, format!("`{n}` is a variable, so it takes no levels"));
+                    }
+                    return Ok(Term::new(Node::Var(i as u32)));
+                }
+                let own = self.own.filter(|(name, _)| name == n).map(|(_, levels)| levels);
+                let Some(wanted) = own.map(<[_]>::len).or_else(|| (self.known)(n)) else {
                     return Err(SyntaxError {
                         code: "unknown-name",
                         pos: e.pos,
                         message: format!("`{n}` is not in scope"),
                         name: Some(n.clone()),
                     });
-                }
-            },
+                };
+                let levels: Rc<[Level]> = match (given, own) {
+                    (Some(l), _) if l.len() != wanted => {
+                        return error(e.pos, format!("`{n}` takes {wanted} levels, and here are {}", l.len()));
+                    }
+                    (Some(l), _) => l.as_slice().into(),
+                    (None, Some(own)) => own.iter().map(|l| Level::param(l)).collect(),
+                    (None, None) => {
+                        let first = self.unknowns + 1;
+                        self.unknowns += wanted as u32;
+                        (first..=self.unknowns).map(Level::meta).collect()
+                    }
+                };
+                Node::Const(n.as_str().into(), levels)
+            }
             ExprKind::App(f, a) => {
                 let f = self.term(f)?;
                 Node::App(f, self.term(a)?)
@@ -367,6 +517,8 @@ impl Resolver<'_> {
 pub struct Parsed {
     pub keyword: String,
     pub name: String,
+    /// Its level parameters.
+    pub levels: Vec<Rc<str>>,
     ty: Expr,
     pub has_value: bool,
     value: Option<Expr>,
@@ -377,6 +529,11 @@ pub struct Parsed {
     pub files: Vec<String>,
     /// What it is about: when these change, the evidence expires.
     pub about: Vec<String>,
+    /// How many parameters a data type has.
+    pub params: usize,
+    /// Full names, and types that start with the parameters.
+    constructors: Vec<(Rc<str>, Expr)>,
+    unknowns: u32,
 }
 
 fn paths(p: &mut Parser) -> Result<Vec<String>, SyntaxError> {
@@ -395,7 +552,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     if src.len() > MAX_SOURCE {
         return error((1, 1), format!("a declaration may have {MAX_SOURCE} bytes at most"));
     }
-    let mut p = Parser { toks: lex(src)?, at: 0, depth: 0 };
+    let mut p = Parser { toks: lex(src)?, at: 0, depth: 0, levels: vec![], level_room: MAX_LEVELS, unknowns: 0 };
     let pos = p.pos();
     let keyword = match p.next() {
         Tok::Ident(k) if KEYWORDS.contains(&k.as_str()) => k,
@@ -407,14 +564,39 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         }
     };
     let name = p.name()?;
+    let pos = p.pos();
+    if let Some(levels) = p.braces(Parser::name)? {
+        if matches!(keyword.as_str(), "evidence" | "approval") {
+            return error(pos, format!("an {keyword} is about one thing, so it takes no levels"));
+        }
+        if let Some(l) = levels.iter().find(|l| matches!(l.as_str(), "max" | "imax")) {
+            return error(pos, format!("a level can't be named `{l}`"));
+        }
+        if let Some(l) = levels.iter().enumerate().find_map(|(i, l)| levels[..i].contains(l).then_some(l)) {
+            return error(pos, format!("the level `{l}` is named twice"));
+        }
+        p.levels = levels.iter().map(|l| l.as_str().into()).collect();
+    }
+    // `def f (x : A) : B := b` is `def f : (x : A) -> B := fun (x : A) => b`.
+    let (start, binders) = (p.pos(), p.binders()?);
     p.expect(":")?;
-    let ty = p.expr()?;
+    let ty = fold(start, binders.clone(), p.expr()?, ExprKind::Pi);
+    let mut constructors = vec![];
     let (mut value, mut command, mut key) = (None, None, None);
     let (mut files, mut about) = (vec![], vec![]);
     match keyword.as_str() {
         "def" | "theorem" => {
             p.expect(":=")?;
-            value = Some(p.expr()?);
+            value = Some(fold(start, binders.clone(), p.expr()?, ExprKind::Lam));
+        }
+        "data" => {
+            while p.is("|") {
+                p.next();
+                let short = p.name()?;
+                p.expect(":")?;
+                let ty = fold(start, binders.clone(), p.expr()?, ExprKind::Pi);
+                constructors.push((format!("{name}.{short}").into(), ty));
+            }
         }
         "approval" => {
             p.expect("by")?;
@@ -449,18 +631,53 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     if *p.peek() != Tok::End {
         return error(p.pos(), format!("unexpected {}", describe(p.peek())));
     }
-    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, key, files, about })
+    Ok(Parsed {
+        keyword,
+        name,
+        levels: p.levels,
+        ty,
+        has_value: value.is_some(),
+        value,
+        command,
+        key,
+        files,
+        about,
+        params: binders.len(),
+        constructors,
+        unknowns: p.unknowns,
+    })
 }
 
 impl Parsed {
     pub fn resolve(
         &self,
-        known: &dyn Fn(&str) -> bool,
+        known: Known,
     ) -> Result<(Term, Option<Term>), SyntaxError> {
-        let mut r = Resolver { scope: vec![], known };
+        let mut r = self.resolver(known);
         let ty = r.term(&self.ty)?;
         let value = self.value.as_ref().map(|v| r.term(v)).transpose()?;
         Ok((ty, value))
+    }
+
+    fn resolver<'a>(&'a self, known: Known<'a>) -> Resolver<'a> {
+        Resolver { scope: vec![], known, own: None, unknowns: self.unknowns }
+    }
+
+    /// All the names that a data type brings: itself, its recursor and constructors.
+    pub fn data_names(&self) -> Vec<Rc<str>> {
+        let own = [self.name.as_str().into(), format!("{}.rec", self.name).into()];
+        own.into_iter().chain(self.constructors.iter().map(|(n, _)| n.clone())).collect()
+    }
+
+    pub fn resolve_data(&self, known: Known) -> Result<ResolvedData, SyntaxError> {
+        let mut r = self.resolver(known);
+        let ty = r.term(&self.ty)?;
+        r.own = Some((&self.name, &self.levels));
+        let mut constructors = vec![];
+        for (name, ty) in &self.constructors {
+            constructors.push((name.clone(), r.term(ty)?));
+        }
+        Ok(ResolvedData { ty, constructors })
     }
 
     /// Finds the text for a kernel path, so the kernel needs no positions.
@@ -468,6 +685,11 @@ impl Parsed {
         let mut steps = path.iter();
         let mut e = match *steps.next()? {
             "type" => &self.ty,
+            "constructor" => {
+                let skip = path.iter().skip(1).take_while(|s| **s == "next").count();
+                steps = path[skip + 1..].iter();
+                &self.constructors.get(skip)?.1
+            }
             _ => self.value.as_ref()?,
         };
         for step in steps {
@@ -483,18 +705,37 @@ impl Parsed {
     }
 }
 
+pub struct ResolvedData {
+    pub ty: Term,
+    pub constructors: Vec<(Rc<str>, Term)>,
+}
+
+impl ResolvedData {
+    pub fn decl<'a>(&'a self, p: &'a Parsed) -> DataDecl<'a> {
+        DataDecl {
+            name: &p.name,
+            levels: &p.levels,
+            params: p.params,
+            ty: &self.ty,
+            constructors: &self.constructors,
+        }
+    }
+}
+
 // ------------------------------------------------------------- printing
 
 struct Printer {
     names: Vec<String>,
     globals: HashSet<Rc<str>>,
+    /// Then `f Type u` could be read as `f (Type u)`.
+    has_levels: bool,
     out: String,
     room: usize,
 }
 
 /// Prints a term as source text. Very large terms are cut with `...`.
 pub fn show(t: &Term, ctx: &Context) -> String {
-    let mut p = Printer { names: context_names(ctx), globals: HashSet::new(), out: String::new(), room: 2_000 };
+    let mut p = Printer { names: context_names(ctx), globals: HashSet::new(), has_levels: false, out: String::new(), room: 2_000 };
     p.collect(t, &mut 20_000);
     p.go(t, 0);
     p.out
@@ -515,9 +756,11 @@ impl Printer {
         }
         *room -= 1;
         match t.node() {
-            Node::Const(c) => {
+            Node::Const(c, ls) => {
                 self.globals.insert(c.clone());
+                self.has_levels |= ls.iter().any(|l| !l.is_fixed());
             }
+            Node::Sort(l) => self.has_levels |= !l.is_fixed(),
             Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => {
                 self.collect(a, room);
                 self.collect(b, room);
@@ -538,7 +781,7 @@ impl Printer {
         let needs = match t.node() {
             Node::Lam(..) | Node::Pi(..) => 0,
             Node::App(..) => 1,
-            Node::Sort(s) if *s > 1 => 1,
+            Node::Sort(l) if !l.is_zero() && (self.has_levels || *l != Level::num(1)) => 1,
             _ => 2,
         };
         if prec > needs {
@@ -549,10 +792,20 @@ impl Printer {
                 let name = self.names.iter().rev().nth(*i as usize).cloned();
                 self.out.push_str(name.as_deref().unwrap_or("<unbound>"));
             }
-            Node::Sort(0) => self.out.push_str("Prop"),
-            Node::Sort(1) => self.out.push_str("Type"),
-            Node::Sort(s) => self.out.push_str(&format!("Type {}", s - 1)),
-            Node::Const(c) => self.out.push_str(c),
+            Node::Sort(l) => match l.shape() {
+                Shape::Zero => self.out.push_str("Prop"),
+                Shape::Succ(l) if l.is_zero() => self.out.push_str("Type"),
+                Shape::Succ(l) => self.sort("Type", l),
+                _ => self.sort("Sort", l),
+            },
+            Node::Const(c, ls) => {
+                self.out.push_str(c);
+                if !ls.is_empty() {
+                    let ls: Vec<String> = ls.iter().map(Level::to_string).collect();
+                    self.out.push_str(&format!("{{{}}}", ls.join(", ")));
+                }
+            }
+            Node::Free(_, x) => self.out.push_str(x),
             Node::Hole(h) => self.out.push_str(&format!("?{h}")),
             Node::App(f, a) => {
                 self.go(f, 1);
@@ -575,6 +828,12 @@ impl Printer {
         if prec > needs {
             self.out.push(')');
         }
+    }
+
+    fn sort(&mut self, word: &str, l: &Level) {
+        let level = l.to_string();
+        let simple = level.chars().all(is_ident);
+        self.out.push_str(&if simple { format!("{word} {level}") } else { format!("{word} {{{level}}}") });
     }
 
     fn binder(&mut self, x: &str, dom: &Term, arrow: &str, body: &Term) {

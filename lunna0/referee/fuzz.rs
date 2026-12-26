@@ -1,0 +1,589 @@
+//! Makes random declarations, right and wrong, and writes what Lunna says of
+//! each, for `Referee.lean` to compare with Lean. The same seed gives the same
+//! file.    cargo run --release --example fuzz -- SEED COUNT > FILE
+use lunna::engine::{DEFAULT_BUDGET, Engine};
+use lunna::json::obj;
+use lunna::kernel::{DataDecl, Env, Failure, Kind, Level, Node, Term};
+use lunna::{export, syntax};
+use std::rc::Rc;
+
+const START: &str = include_str!("start.lunna0");
+const BUDGET: u64 = 100_000;
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
+    }
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+    fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+        &of[self.below(of.len())]
+    }
+}
+
+fn new(n: Node) -> Term {
+    Term::new(n)
+}
+fn var(i: usize) -> Term {
+    new(Node::Var(i as u32))
+}
+fn pi(a: Term, b: Term) -> Term {
+    new(Node::Pi("x".into(), a, b))
+}
+fn lam(a: Term, b: Term) -> Term {
+    new(Node::Lam("x".into(), a, b))
+}
+fn constant(n: &str, ls: &[Level]) -> Term {
+    new(Node::Const(n.into(), ls.into()))
+}
+fn apps(f: Term, args: &[Term]) -> Term {
+    args.iter().fold(f, |f, a| Term::app(f, a.clone()))
+}
+
+/// Rebuilds a term, with `f` for the variables (index, binders passed).
+fn map(t: &Term, depth: usize, f: &impl Fn(usize, usize) -> Term) -> Term {
+    match t.node() {
+        Node::Var(i) => f(*i as usize, depth),
+        Node::App(a, b) => Term::app(map(a, depth, f), map(b, depth, f)),
+        Node::Lam(_, a, b) => lam(map(a, depth, f), map(b, depth + 1, f)),
+        Node::Pi(_, a, b) => pi(map(a, depth, f), map(b, depth + 1, f)),
+        _ => t.clone(),
+    }
+}
+fn shift(t: &Term, by: usize) -> Term {
+    map(t, 0, &|i, d| var(if i >= d { i + by } else { i }))
+}
+fn put(body: &Term, arg: &Term) -> Term {
+    map(body, 0, &|i, d| if i == d { shift(arg, d) } else { var(if i > d { i - 1 } else { i }) })
+}
+/// Computes `(fun x => b) a` at the head, as far as it goes in a few steps.
+fn head(t: &Term) -> Term {
+    let mut t = t.clone();
+    for _ in 0..20 {
+        let (mut f, mut args) = (t.clone(), vec![]);
+        while let Node::App(g, a) = f.clone().node() {
+            args.push(a.clone());
+            f = g.clone();
+        }
+        let Node::Lam(_, _, b) = f.node() else { break };
+        let Some(a) = args.pop() else { break };
+        args.reverse();
+        t = apps(put(b, &a), &args);
+    }
+    t
+}
+fn size(t: &Term) -> usize {
+    match t.node() {
+        Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => 1 + size(a) + size(b),
+        _ => 1,
+    }
+}
+
+struct Gen {
+    r: Rng,
+    env: Env,
+    /// Constants to build with, and how many levels each takes.
+    pool: Vec<(Rc<str>, usize)>,
+    unknowns: u32,
+}
+
+type Ctx = Vec<Term>;
+
+impl Gen {
+    fn level(&mut self) -> Level {
+        let (u, v) = (Level::param("u"), Level::param("v"));
+        match self.r.below(14) {
+            0..=2 => Level::zero(),
+            3..=5 => Level::num(1),
+            6 => Level::num(2),
+            7 | 8 => u,
+            9 => v,
+            10 => u.succ(),
+            11 => u.max(v),
+            12 => u.imax(v),
+            _ => self.level().max(self.level()),
+        }
+    }
+    fn unknown(&mut self) -> Level {
+        self.unknowns += 1;
+        Level::meta(self.unknowns)
+    }
+
+    /// A term that probably has type `want`.
+    fn term(&mut self, ctx: &mut Ctx, want: &Term, fuel: usize) -> Option<Term> {
+        let want = head(want);
+        if let Node::Pi(_, a, b) = want.node() {
+            if fuel == 0 || self.r.chance(85) {
+                ctx.push(a.clone());
+                let body = self.term(ctx, b, fuel.saturating_sub(1));
+                ctx.pop();
+                return body.map(|b| lam(a.clone(), b));
+            }
+        }
+        if let Node::Sort(l) = want.node() {
+            if self.r.chance(70) {
+                return Some(self.a_type(ctx, l, fuel));
+            }
+        }
+        for _ in 0..12 {
+            let n = self.pool.len();
+            let (f, ty) = if !ctx.is_empty() && self.r.chance(55) {
+                let i = self.r.below(ctx.len());
+                (var(i), shift(&ctx[ctx.len() - 1 - i], i + 1))
+            } else {
+                let (name, levels) = self.pool[self.r.below(n)].clone();
+                let ls: Vec<Level> = (0..levels).map(|_| self.unknown()).collect();
+                let d = self.env.get(&name).unwrap();
+                let names = d.levels.clone();
+                let ty = with_levels(&d.ty, &names, &ls);
+                (constant(&name, &ls), ty)
+            };
+            if let Some(t) = self.apply(ctx, f, ty, &want, fuel) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    /// Gives `f` arguments until its type looks like `want`.
+    fn apply(&mut self, ctx: &mut Ctx, f: Term, ty: Term, want: &Term, fuel: usize) -> Option<Term> {
+        let mut doms = vec![];
+        let mut end = head(&ty);
+        loop {
+            // Below `doms.len()`, variables of `end` stand for arguments.
+            let n = doms.len();
+            let mut found = vec![None; n];
+            if matches(&end, want, n, 0, &mut found) && (n == 0 || fuel > 0) {
+                let mut args: Vec<Term> = vec![];
+                for (k, dom) in doms.iter().enumerate() {
+                    let dom = fill(dom, &args);
+                    let arg = match found[n - 1 - k].clone() {
+                        Some(a) => a,
+                        None => self.term(ctx, &dom, fuel - 1)?,
+                    };
+                    args.push(arg);
+                }
+                return Some(apps(f, &args));
+            }
+            let now = end;
+            let Node::Pi(_, a, b) = now.node() else { return None };
+            doms.push(a.clone());
+            end = head(b);
+        }
+    }
+
+    fn a_type(&mut self, ctx: &mut Ctx, l: &Level, fuel: usize) -> Term {
+        let types: Vec<usize> = (0..ctx.len()).filter(|i| matches!(ctx[ctx.len() - 1 - i].node(), Node::Sort(_))).collect();
+        if !types.is_empty() && self.r.chance(35) {
+            return var(*self.r.pick(&types));
+        }
+        let few = fuel == 0;
+        match self.r.below(if few { 6 } else { 13 }) {
+            0 => constant("Bool", &[]),
+            5 => constant("Tag", &[self.unknown()]),
+            1 | 2 => constant("Nat", &[]),
+            3 => new(Node::Sort(if l.is_zero() { Level::zero() } else { self.level() })),
+            4 => constant(["True", "False"][self.r.below(2)], &[]),
+            6..=8 => {
+                let any = self.level();
+                let a = self.a_type(ctx, &any, fuel - 1);
+                ctx.push(a.clone());
+                let b = self.a_type(ctx, l, fuel - 1);
+                ctx.pop();
+                pi(a, b)
+            }
+            9 | 10 => {
+                let any = Level::num(1);
+                let a = self.a_type(ctx, &any, 0);
+                match (self.term(ctx, &a, fuel - 1), self.term(ctx, &a, fuel - 1)) {
+                    (Some(x), Some(y)) => apps(constant("Eq", &[self.unknown()]), &[a, x, y]),
+                    _ => a,
+                }
+            }
+            _ => {
+                let any = Level::num(1);
+                let a = self.a_type(ctx, &any, fuel - 1);
+                Term::app(constant("List", &[self.unknown()]), a)
+            }
+        }
+    }
+
+    /// Changes one place, which most often makes it wrong.
+    fn spoil(&mut self, t: &Term, at: &mut usize, by: &Term) -> Term {
+        if *at == 0 {
+            *at = usize::MAX;
+            return match (t.node(), self.r.below(5)) {
+                (Node::Var(i), 0..=2) => var(if self.r.chance(50) { *i as usize + 1 } else { (*i as usize).saturating_sub(1) }),
+                (Node::Sort(_), 0..=3) => new(Node::Sort(self.level())),
+                (Node::Const(c, ls), 0..=3) if !ls.is_empty() => {
+                    let ls: Vec<Level> = ls.iter().map(|_| self.level()).collect();
+                    constant(c, &ls)
+                }
+                (Node::App(f, a), 0) => Term::app(a.clone(), f.clone()),
+                (Node::App(f, _), 1) => f.clone(),
+                (Node::App(_, a), 2) => a.clone(),
+                (Node::Lam(_, a, b), 0) => pi(a.clone(), b.clone()),
+                (Node::Pi(_, a, b), 0) => lam(a.clone(), b.clone()),
+                (Node::Pi(_, _, b), 1) => b.clone(),
+                _ => by.clone(),
+            };
+        }
+        *at = at.saturating_sub(1).max((*at == usize::MAX) as usize * usize::MAX);
+        match t.node() {
+            Node::App(a, b) => Term::app(self.spoil(a, at, by), self.spoil(b, at, by)),
+            Node::Lam(_, a, b) => lam(self.spoil(a, at, by), self.spoil(b, at, by)),
+            Node::Pi(_, a, b) => pi(self.spoil(a, at, by), self.spoil(b, at, by)),
+            _ => t.clone(),
+        }
+    }
+    fn spoiled(&mut self, t: &Term) -> Term {
+        let n = size(t);
+        let (mut from, mut at) = (self.r.below(n), self.r.below(n));
+        let by = part(t, &mut from).unwrap_or(var(0));
+        self.spoil(t, &mut at, &by)
+    }
+
+    /// Changes the levels of names, which are easy to forget in a comparison.
+    fn other_levels(&mut self, t: &Term) -> Term {
+        match t.node() {
+            Node::Const(c, ls) if !ls.is_empty() && self.r.chance(40) => {
+                let ls: Vec<Level> = ls.iter().map(|_| self.level()).collect();
+                constant(c, &ls)
+            }
+            Node::App(a, b) => Term::app(self.other_levels(a), self.other_levels(b)),
+            Node::Lam(_, a, b) => lam(self.other_levels(a), self.other_levels(b)),
+            Node::Pi(_, a, b) => pi(self.other_levels(a), self.other_levels(b)),
+            _ => t.clone(),
+        }
+    }
+
+    // ---- whole declarations
+
+    fn try_term(&mut self, name: &str) -> Option<String> {
+        let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
+        let mut ctx = vec![];
+        let (ty, value) = if self.r.chance(45) {
+            // Two terms, and the claim that they compute to the same.
+            let of = match self.r.below(8) {
+                0..=2 => constant("Bool", &[]),
+                3..=5 => constant("Nat", &[]),
+                6 => Term::app(constant("List", &[Level::zero()]), constant("Bool", &[])),
+                _ => pi(constant("Bool", &[]), constant("Bool", &[])),
+            };
+            let binders = self.r.below(3);
+            let doms: Vec<Term> = (0..binders).map(|_| self.a_type(&mut ctx, &Level::num(1), 0)).collect();
+            ctx.extend(doms.iter().cloned());
+            let one = Level::num(1);
+            let a = self.term(&mut ctx, &of, 5)?;
+            let b = if self.r.chance(15) { self.spoiled(&a) } else { self.term(&mut ctx, &of, 3)? };
+            let ty = apps(constant("Eq", &[one.clone()]), &[of.clone(), a.clone(), b.clone()]);
+            let proof = apps(constant("Eq.refl", &[one]), &[of, if self.r.chance(50) { a } else { b }]);
+            let wrap = |t: Term, make: fn(Term, Term) -> Term| doms.iter().rev().fold(t, |t, d| make(d.clone(), t));
+            (wrap(ty, pi), wrap(proof, lam))
+        } else {
+            let any = self.level();
+            let ty = self.a_type(&mut ctx, &any, 4);
+            let value = self.term(&mut ctx, &ty, 5)?;
+            (ty, value)
+        };
+        if size(&ty) + size(&value) > 400 {
+            return None;
+        }
+        let (mut ty, mut value) = match self.env.solve(&levels, &ty, Some(&value), BUDGET) {
+            Ok((t, v)) => (t, v.unwrap()),
+            Err(_) => (guess(&ty, &mut self.r), guess(&value, &mut self.r)),
+        };
+        match self.r.below(12) {
+            0 | 1 => value = self.spoiled(&value),
+            2 => ty = self.spoiled(&ty),
+            3 => value = self.other_levels(&value),
+            4 => ty = self.other_levels(&ty),
+            _ => {}
+        }
+        let kind = if self.r.chance(50) { Kind::Def } else { Kind::Theorem };
+        let word = if kind == Kind::Def { "def" } else { "theorem" };
+        let verdict = self.env.add(name, kind, &levels, &ty, Some(&value), BUDGET).map(|_| ());
+        Some(format!("{} {}", verdict_word(verdict)?, export::declaration(word, name, &levels, &ty, Some(&value))))
+    }
+
+    /// A type for a parameter, index or field of the data type `own`.
+    fn field(&mut self, ctx: &Ctx, own: &Own, fuel: usize) -> Term {
+        let of_type = |ctx: &Ctx, t: &Term| -> Vec<Term> {
+            (0..ctx.len()).filter(|i| same(&shift(&ctx[ctx.len() - 1 - i], i + 1), t)).map(var).collect()
+        };
+        match self.r.below(if fuel == 0 { 8 } else { 14 }) {
+            0 => constant("Nat", &[]),
+            1 => constant("Bool", &[]),
+            2 => new(Node::Sort(self.level())),
+            3 | 4 => {
+                // A type variable, or a family applied to something in scope.
+                let mut all = vec![];
+                for i in 0..ctx.len() {
+                    match shift(&ctx[ctx.len() - 1 - i], i + 1).node() {
+                        Node::Sort(_) => all.push(var(i)),
+                        Node::Pi(_, a, b) if matches!(b.node(), Node::Sort(_)) => {
+                            all.extend(of_type(ctx, a).into_iter().map(|x| Term::app(var(i), x)));
+                        }
+                        _ => {}
+                    }
+                }
+                if all.is_empty() { constant("Nat", &[]) } else { self.r.pick(&all).clone() }
+            }
+            5..=7 => self.own(ctx, own),
+            8..=10 => {
+                let a = self.field(ctx, own, fuel - 1);
+                let mut inner = ctx.clone();
+                inner.push(a.clone());
+                pi(a, self.field(&inner, own, fuel - 1))
+            }
+            11 => Term::app(constant("List", &[self.level()]), self.field(ctx, own, fuel - 1)),
+            12 => {
+                let i = self.r.below(ctx.len().max(1));
+                if ctx.is_empty() {
+                    return constant("True", &[]);
+                }
+                let a = shift(&ctx[ctx.len() - 1 - i], i + 1);
+                let other = self.r.pick(&of_type(ctx, &a)).clone();
+                apps(constant("Eq", &[self.level()]), &[a, var(i), other])
+            }
+            // Something that computes to a type.
+            _ => {
+                let b = self.field(ctx, own, fuel - 1);
+                let a = constant("Nat", &[]);
+                Term::app(lam(a, shift(&b, 1)), constant("Nat.zero", &[]))
+            }
+        }
+    }
+
+    /// The type itself, most often with the right parameters.
+    fn own(&mut self, ctx: &Ctx, own: &Own) -> Term {
+        let Some((name, params, indices)) = own else { return constant("Nat", &[]) };
+        let mut args: Vec<Term> = (0..*params).map(|i| var(ctx.len() - 1 - i)).collect();
+        for want in indices {
+            let want = fill(want, &args);
+            let mut all: Vec<Term> =
+                (0..ctx.len()).filter(|i| same(&shift(&ctx[ctx.len() - 1 - i], i + 1), &want)).map(var).collect();
+            if same(&want, &constant("Nat", &[])) {
+                all.push(constant("Nat.zero", &[]));
+                if let Some(x) = all.first().cloned() {
+                    all.push(Term::app(constant("Nat.succ", &[]), x));
+                }
+            }
+            args.push(if all.is_empty() { var(0) } else { self.r.pick(&all).clone() });
+        }
+        if *params > 0 && self.r.chance(6) {
+            // Another term of the parameter's type, which is wrong in any place.
+            let i = self.r.below(*params);
+            let want = shift(&ctx[i], ctx.len() - i);
+            let small = constant("Nat", &[]);
+            args[i] = match want.node() {
+                Node::Sort(_) => [pi(args[i].clone(), shift(&args[i], 1)), small][self.r.below(2)].clone(),
+                _ if same(&want, &small) => Term::app(constant("Nat.succ", &[]), args[i].clone()),
+                _ => args[i].clone(),
+            };
+        }
+        let mut levels = vec![Level::param("u"), Level::param("v")];
+        if self.r.chance(2) {
+            levels.swap(0, 1);
+        }
+        apps(constant(name, &levels), &args)
+    }
+
+    fn try_data(&mut self, name: &str) -> Option<String> {
+        let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
+        let (params, count) = (self.r.below(3), self.r.below(3));
+        let mut ctx: Ctx = vec![];
+        for _ in 0..params + count {
+            let family = self.r.chance(25) && !ctx.is_empty();
+            let t = if family {
+                let i = self.r.below(ctx.len());
+                let a = if matches!(ctx[ctx.len() - 1 - i], ref t if matches!(t.node(), Node::Sort(_))) { var(i) } else { constant("Nat", &[]) };
+                pi(a, new(Node::Sort(self.level())))
+            } else if self.r.chance(60) {
+                new(Node::Sort(self.level()))
+            } else {
+                self.field(&ctx, &None, 1)
+            };
+            ctx.push(t);
+        }
+        let telescope = |end: Term, doms: &[Term]| doms.iter().rev().fold(end, |t, d| pi(d.clone(), t));
+        let sort = match self.r.below(4) {
+            0 => Level::zero(),
+            1 => Level::num(1),
+            _ => self.level(),
+        };
+        let mut ty = telescope(new(Node::Sort(sort)), &ctx);
+        let own = Some((name.to_string(), params, ctx[params..].to_vec()));
+        let mut constructors = vec![];
+        for i in 0..self.r.below(4) {
+            let mut inside = ctx[..params].to_vec();
+            for _ in 0..self.r.below(4) {
+                let f = self.field(&inside, &own, 2);
+                inside.push(f);
+            }
+            let end = if self.r.chance(97) { self.own(&inside, &own) } else { constant("Nat", &[]) };
+            constructors.push((Rc::from(format!("{name}.c{i}")), telescope(end, &inside)));
+        }
+        if self.r.chance(6) {
+            ty = self.spoiled(&ty);
+        }
+        if self.r.chance(12) && !constructors.is_empty() {
+            let i = self.r.below(constructors.len());
+            constructors[i].1 = self.spoiled(&constructors[i].1);
+        }
+        let d = DataDecl { name, levels: &levels, params, ty: &ty, constructors: &constructors };
+        let verdict = self.env.add_data(&d, BUDGET).map(|_| ());
+        let word = verdict_word(verdict)?;
+        if word != "yes" {
+            return Some(format!("{word} {}", export::data_head(name, &levels, params, &ty, &constructors)));
+        }
+        // From now on, terms are built with it too.
+        let names: Vec<Rc<str>> = constructors.iter().map(|(n, _)| n.clone()).collect();
+        let rec: Rc<str> = format!("{name}.rec").into();
+        for n in names.iter().cloned().chain([name.into(), rec]) {
+            let count = self.env.get(&n).unwrap().levels.len();
+            self.pool.push((n, count));
+        }
+        Some(format!("yes {}", export::data(&self.env, name, params, &names).unwrap()))
+    }
+}
+
+/// Name, number of parameters, and types of the indices.
+type Own = Option<(String, usize, Vec<Term>)>;
+
+fn verdict_word(v: Result<(), Failure>) -> Option<String> {
+    match v {
+        Ok(()) => Some("yes".into()),
+        Err(Failure::Rejected(r)) => Some(format!("no:{}", r.code)),
+        Err(Failure::Limit) => Some("no:limit".into()),
+        Err(Failure::Incomplete(_)) => None,
+    }
+}
+
+fn part(t: &Term, at: &mut usize) -> Option<Term> {
+    if *at == 0 {
+        return Some(t.clone());
+    }
+    *at -= 1;
+    match t.node() {
+        Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => part(a, at).or_else(|| part(b, at)),
+        _ => None,
+    }
+}
+
+fn change_levels(t: &Term, f: &mut impl FnMut(&Level) -> Level) -> Term {
+    match t.node() {
+        Node::Sort(l) => new(Node::Sort(f(l))),
+        Node::Const(c, ls) => new(Node::Const(c.clone(), ls.iter().map(f).collect())),
+        Node::App(a, b) => Term::app(change_levels(a, f), change_levels(b, f)),
+        Node::Lam(_, a, b) => lam(change_levels(a, f), change_levels(b, f)),
+        Node::Pi(_, a, b) => pi(change_levels(a, f), change_levels(b, f)),
+        _ => t.clone(),
+    }
+}
+fn with_levels(t: &Term, names: &[Rc<str>], levels: &[Level]) -> Term {
+    use lunna::kernel::Shape::Param;
+    let new = |s: &_| if let Param(p) = s { names.iter().position(|n| n == p).map(|i| levels[i].clone()) } else { None };
+    change_levels(t, &mut |l| l.replace(&new))
+}
+fn guess(t: &Term, r: &mut Rng) -> Term {
+    use lunna::kernel::Shape::Meta;
+    change_levels(t, &mut |l| {
+        let n = r.below(2) as u32;
+        l.replace(&|s| matches!(s, Meta(_)).then(|| Level::num(n)))
+    })
+}
+
+/// Puts arguments for the variables of a telescope, given from the outside in.
+fn fill(t: &Term, args: &[Term]) -> Term {
+    let n = args.len();
+    map(t, 0, &|i, d| {
+        if i < d {
+            var(i)
+        } else if i - d < n {
+            shift(&args[n - 1 - (i - d)], d)
+        } else {
+            var(i - n)
+        }
+    })
+}
+
+fn same(a: &Term, b: &Term) -> bool {
+    matches(a, b, 0, 0, &mut vec![])
+}
+
+/// Is `t` an instance of `pattern`, whose variables from `depth` to
+/// `depth + n` stand for anything? Levels are left for the solver.
+fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Option<Term>>) -> bool {
+    match (pattern.node(), t.node()) {
+        (Node::Var(i), _) if (depth..depth + n).contains(&(*i as usize)) => {
+            if depth > 0 {
+                return false; // under a binder: not needed here
+            }
+            let slot = &mut found[*i as usize];
+            match slot {
+                Some(old) => same(&old.clone(), t),
+                None => {
+                    *slot = Some(t.clone());
+                    true
+                }
+            }
+        }
+        (Node::Var(i), Node::Var(j)) => (if *i as usize >= depth + n { *i as usize - n } else { *i as usize }) == *j as usize,
+        (Node::Sort(_), Node::Sort(_)) => true,
+        (Node::Const(a, _), Node::Const(b, _)) => a == b,
+        (Node::App(a, b), Node::App(c, d)) => matches(a, c, n, depth, found) && matches(b, d, n, depth, found),
+        (Node::Lam(_, a, b), Node::Lam(_, c, d)) | (Node::Pi(_, a, b), Node::Pi(_, c, d)) => {
+            matches(a, c, n, depth, found) && matches(b, d, n, depth + 1, found)
+        }
+        _ => false,
+    }
+}
+
+fn main() {
+    std::thread::Builder::new().stack_size(1 << 30).spawn(run).unwrap().join().unwrap();
+}
+
+fn run() {
+    let arg = |i: usize, or: u64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
+    let (seed, count) = (arg(1, 1), arg(2, 1000));
+    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], unknowns: 0 };
+    // The same declarations go through the engine for the text and through `env`.
+    let mut engine = Engine::default();
+    for (_, source) in syntax::split(START) {
+        let input = [("op", "declare".into()), ("source", source.as_str().into()), ("budget", DEFAULT_BUDGET.into())];
+        let r = engine.apply(&obj(input)).unwrap();
+        assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
+        let p = syntax::parse(&source).ok().unwrap();
+        let env = &mut g.env;
+        let known = |n: &str| env.get(n).map(|d| d.levels.len());
+        if p.keyword == "data" {
+            let r = p.resolve_data(&known).ok().unwrap();
+            env.add_data(&r.decl(&p), DEFAULT_BUDGET).ok().unwrap();
+            g.pool.extend(p.data_names().into_iter().map(|n| (n.clone(), env.get(&n).unwrap().levels.len())));
+        } else {
+            let (ty, value) = p.resolve(&known).ok().unwrap();
+            let (ty, value) = env.solve(&p.levels, &ty, value.as_ref(), DEFAULT_BUDGET).ok().unwrap();
+            let kind = if p.keyword == "def" { Kind::Def } else if p.has_value { Kind::Theorem } else { Kind::Axiom };
+            env.add(&p.name, kind, &p.levels, &ty, value.as_ref(), DEFAULT_BUDGET).ok().unwrap();
+            g.pool.push((p.name.as_str().into(), p.levels.len()));
+        }
+    }
+    for line in engine.export().unwrap() {
+        println!("yes {line}");
+    }
+    let mut made = 0;
+    while made < count {
+        let name = format!("t{made}");
+        let line = if g.r.chance(30) { g.try_data(&name) } else { g.try_term(&name) };
+        if let Some(line) = line {
+            println!("{line}");
+            made += 1;
+        }
+    }
+}

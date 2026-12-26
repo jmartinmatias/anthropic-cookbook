@@ -13,6 +13,7 @@ lunna approve NAME  check the signature on it and record the approval
 lunna seal          freeze the policy: no new assumption or goal after this
 lunna status        goals, evidence and failures so far (exit 0 when done)
 lunna replay        re-judge the whole history from its inputs
+lunna export        print what is in force, for a second checker (see referee/)
 
 --ledger PATH   the history file (default: lunna.ledger)
 --actor NAME    who is acting (default: unknown; recorded, not authenticated)
@@ -70,6 +71,10 @@ fn run() -> i32 {
                 return Err("the history does not contain the anchor, so it is not the one you sealed".into());
             }
             println!("{}", obj([("verdict", "replayed".into()), ("records", l.engine.seq().into()), ("head", l.head().into())]));
+            Ok(0)
+        }),
+        ["export"] => open_fresh(&path, false, &actor).and_then(|l| {
+            l.engine.export()?.iter().for_each(|line| println!("{line}"));
             Ok(0)
         }),
         _ => return usage("expected a command"),
