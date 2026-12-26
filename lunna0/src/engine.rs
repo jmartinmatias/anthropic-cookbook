@@ -40,6 +40,11 @@ struct Evidence {
     command: String,
     /// Path and SHA-256 of each pinned file, as it was when declared.
     pins: Vec<(String, String)>,
+    /// The files that it is about, and how they were when it passed.
+    about: Vec<String>,
+    stamp: Vec<(String, String)>,
+    /// The file whose change ended the last pass.
+    expired: Option<String>,
     failed_runs: u64,
     last_run: Option<Json>,
 }
@@ -74,6 +79,21 @@ impl Engine {
         self.names.get(name).and_then(|n| n.evidence.as_ref()).map_or(&[], |e| &e.pins)
     }
 
+    pub fn about(&self, name: &str) -> &[String] {
+        self.names.get(name).and_then(|n| n.evidence.as_ref()).map_or(&[], |e| &e.about)
+    }
+
+    /// Every fact in force that a change of files can end, with those files.
+    pub fn perishable(&self) -> Vec<(String, Vec<(String, String)>)> {
+        let live = |n: &&Name| n.admitted.is_some();
+        self.names
+            .iter()
+            .filter(|(_, n)| live(n))
+            .filter_map(|(name, n)| Some((name.clone(), n.evidence.as_ref()?.stamp.clone())))
+            .filter(|(_, stamp)| !stamp.is_empty())
+            .collect()
+    }
+
     /// Is this exact declaration already in force? Then there is nothing to record.
     pub fn in_force(&self, source: &str) -> Option<String> {
         let name = syntax::parse(source).ok()?.name;
@@ -94,13 +114,19 @@ impl Engine {
                 if budget < 1 || budget as u64 > MAX_BUDGET {
                     return Err(format!("the budget must be from 1 to {MAX_BUDGET}"));
                 }
-                Ok(self.declare(need("source")?, budget as u64, &hashes(input)))
+                Ok(self.declare(need("source")?, budget as u64, &hashes(input, "files")))
             }
             "run" => {
                 let exit = input.num("exit").ok_or("the input has no `exit`")?;
                 need("log_sha256")?;
-                Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?, &hashes(input)))
+                let seen = Seen {
+                    pins: hashes(input, "files"),
+                    before: hashes(input, "about"),
+                    after: hashes(input, "about_after"),
+                };
+                Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?, seen))
             }
+            "expire" => Ok(self.expire(need("name")?, &hashes(input, "about"))),
             "seal" => {
                 self.sealed = true;
                 Ok(obj([("verdict", "sealed".into())]))
@@ -111,7 +137,7 @@ impl Engine {
 
     // ---- runs
 
-    fn run(&mut self, name: &str, command: &str, exit: i64, log: &str, files: &[(String, String)]) -> Json {
+    fn run(&mut self, name: &str, command: &str, exit: i64, log: &str, seen: Seen) -> Json {
         let seq = self.seq;
         let Some(ev) = self.names.get_mut(name).and_then(|n| n.evidence.as_mut()) else {
             return refuse(name, "unknown-evidence", "no such evidence is declared", "Declare it before the seal.");
@@ -124,7 +150,7 @@ impl Engine {
         }
         // Before the exit code: a changed test says nothing, passed or not.
         for (path, pinned) in &ev.pins {
-            let now = files.iter().find(|(p, _)| p == path).map_or("", |(_, h)| h.as_str());
+            let now = hash_of(&seen.pins, path);
             if now != pinned {
                 let what = if now.is_empty() { "is gone" } else { "has changed" };
                 return refuse(
@@ -138,6 +164,15 @@ impl Engine {
                 .with("found", now);
             }
         }
+        for path in &ev.about {
+            let (before, after) = (hash_of(&seen.before, path), hash_of(&seen.after, path));
+            if before.is_empty() {
+                return refuse(name, "subject-missing", format!("`{path}` can't be read, and this evidence is about it"), "Check the path. It counts from the ledger's folder.");
+            }
+            if before != after {
+                return refuse(name, "subject-changed", format!("`{path}` changed during the run, so it is unclear what was tested"), "Run it again while nothing else edits the file. If the command itself writes there, let it write elsewhere.");
+            }
+        }
         if exit != 0 {
             ev.failed_runs += 1;
             ev.last_run = Some(obj([("record", seq.into()), ("exit", exit.into()), ("log_tail", log.into())]));
@@ -149,6 +184,8 @@ impl Engine {
         }
         let ty = ev.ty.clone();
         let failed = ev.failed_runs;
+        ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(&seen.after, p).into())).collect();
+        ev.expired = None;
         if self.env.add(name, Kind::Attested, &ty, None, MAX_BUDGET).is_err() {
             return refuse(name, "internal", "the declared statement no longer checks", "Report this as a bug in Lunna.");
         }
@@ -158,6 +195,35 @@ impl Engine {
         verdict("attested", name)
             .with("statement", syntax::show(&ty, &vec![]))
             .with("failed_runs", failed)
+    }
+
+    /// Ends a pass whose subject has changed, and all that was built on it.
+    fn expire(&mut self, name: &str, now: &[(String, String)]) -> Json {
+        let live = self.env.get(name).is_some();
+        let ev = self.names.get_mut(name).and_then(|n| n.evidence.as_mut()).filter(|_| live);
+        let changed = ev.and_then(|ev| {
+            let (path, _) = ev.stamp.iter().find(|(p, h)| hash_of(now, p) != h)?.clone();
+            ev.stamp.clear();
+            ev.last_run = None;
+            ev.expired = Some(path.clone());
+            Some(path)
+        });
+        let Some(path) = changed else {
+            return refuse(name, "still-valid", "nothing that this evidence is about has changed", "Go on.");
+        };
+        let gone = self.env.revoke(name);
+        for g in &gone {
+            let n = self.names.get_mut(&**g).unwrap();
+            n.admitted = None;
+            n.last_failure = Some((self.seq, "expired".into()));
+        }
+        self.generation += 1;
+        let others = gone.iter().filter(|g| &***g != name).map(|g| (&**g).into());
+        verdict("expired", name)
+            .with("message", format!("`{path}` has changed since this passed"))
+            .with("file_changed", path)
+            .with("taken_back", others.collect::<Vec<Json>>())
+            .with("next", format!("Run `lunna run {name}`, and then check the proofs again."))
     }
 
     // ---- declarations
@@ -222,12 +288,16 @@ impl Engine {
         if let Some(goal) = &goal {
             self.env.check_same(&ty, goal, budget).map_err(fail)?;
         }
+        // The policy must outlive any single run, so it can't be built on one.
+        if !proof && self.env.uses_evidence(&ty) {
+            return Err(refuse(name, "policy-rests-on-evidence", "an axiom, evidence or goal can't mention a fact that may expire", "State it for any proof instead: (t : Tested b) -> ..."));
+        }
         let mut pins = vec![];
         for path in &p.files {
             match files.iter().find(|(f, h)| f == path && !h.is_empty()) {
                 Some(pin) => pins.push(pin.clone()),
                 None => {
-                    return Err(refuse(name, "pinned-file-missing", format!("`{path}` can't be read, so it can't be pinned"), "Check the path. It counts from the folder that lunna runs in."));
+                    return Err(refuse(name, "pinned-file-missing", format!("`{path}` can't be read, so it can't be pinned"), "Check the path. It counts from the ledger's folder."));
                 }
             }
         }
@@ -245,7 +315,16 @@ impl Engine {
                 match &p.command {
                     Some(c) => {
                         n.evidence =
-                            Some(Evidence { ty, command: c.clone(), pins, failed_runs: 0, last_run: None })
+                            Some(Evidence {
+                                ty,
+                                command: c.clone(),
+                                pins,
+                                about: p.about.clone(),
+                                stamp: vec![],
+                                expired: None,
+                                failed_runs: 0,
+                                last_run: None,
+                            })
                     }
                     None => n.goal = Some(ty),
                 }
@@ -294,7 +373,10 @@ impl Engine {
             return at(refuse(
                 name,
                 "evidence-missing",
-                format!("`{missing}` needs a passing run of its command first"),
+                match &ev.expired {
+                    Some(f) => format!("`{missing}` needs a new passing run, since `{f}` has changed"),
+                    None => format!("`{missing}` needs a passing run of its command first"),
+                },
                 &format!("Run `lunna run {missing}`."),
             ))
             .with("command", ev.command.as_str())
@@ -343,6 +425,7 @@ impl Engine {
                     ("statement", syntax::show(&ev.ty, &vec![]).into()),
                     ("command", ev.command.as_str().into()),
                     ("pins", ev.pins.iter().map(|(p, _)| p.as_str().into()).collect::<Vec<Json>>().into()),
+                    ("about", ev.about.iter().map(|p| p.as_str().into()).collect::<Vec<Json>>().into()),
                     ("passed", n.admitted.is_some().into()),
                     ("failed_runs", ev.failed_runs.into()),
                 ]));
@@ -363,11 +446,22 @@ impl Engine {
 }
 
 /// The files of an input, as path and SHA-256. An unreadable file has no hash.
-fn hashes(input: &Json) -> Vec<(String, String)> {
-    let Some(Json::List(l)) = input.get("files") else { return vec![] };
+fn hashes(input: &Json, key: &str) -> Vec<(String, String)> {
+    let Some(Json::List(l)) = input.get(key) else { return vec![] };
     l.iter()
         .map(|f| (f.str("path").unwrap_or("").into(), f.str("sha256").unwrap_or("").into()))
         .collect()
+}
+
+fn hash_of<'a>(files: &'a [(String, String)], path: &str) -> &'a str {
+    files.iter().find(|(p, _)| p == path).map_or("", |(_, h)| h)
+}
+
+/// The files around a run, as path and SHA-256.
+struct Seen {
+    pins: Vec<(String, String)>,
+    before: Vec<(String, String)>,
+    after: Vec<(String, String)>,
 }
 
 fn second_word(source: &str) -> String {

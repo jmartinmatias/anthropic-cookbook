@@ -47,3 +47,7 @@ $lunna check "$here/agent_attempt.lunna0" --actor agent
 say "9. Anyone can replay the history against the sealed policy"
 $lunna status
 $lunna replay --anchor "$anchor"
+
+say "10. Someone breaks the program afterwards: the approval is taken back"
+echo 'echo "helo"' > build42/app.sh
+$lunna status

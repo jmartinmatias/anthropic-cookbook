@@ -30,7 +30,7 @@ change a goal. An agent can only prove things and run the declared commands.
 
 ```
 axiom release_rule : (b : Build) -> TestsPass b -> SizeOk b -> Releasable b
-evidence tests42 : TestsPass build42 by "sh build42/test.sh" using "build42/test.sh"
+evidence tests42 : TestsPass build42 by "sh build42/test.sh" using "build42/test.sh" about "build42/app.sh"
 goal ship42 : Releasable build42
 ```
 
@@ -45,7 +45,8 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `def N : T := t` | define it; it can be unfolded |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
-| `... using "file" "file"` | and these files are pinned: if one changes, the run does not count |
+| `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
+| `... about "path" "path"` | and it expires when one of these changes after the pass |
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
@@ -62,6 +63,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 | `incomplete` | right so far: `goals` lists what each hole needs and what is at hand |
 | `limit` | out of steps, which says nothing about right or wrong |
 | `run-failed` | the command failed |
+| `expired` | what a pass was about has changed: `taken_back` lists the proofs that fell with it |
 
 `blocked` with a `root` means that the cause is in another declaration. `repeat_of`
 means that the same text has failed before and nothing was admitted since. `line` counts from the declaration, and
@@ -87,14 +89,23 @@ The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, l
 universes and definitions. So far there are no data types, no induction and no
 universe variables. That is why it can't read Mathlib yet.
 
+## Files and folders
+
+Commands run in the ledger's folder, and paths count from there. A path can be a folder,
+which covers everything in it, except that links inside are not followed. Leave out the
+folder that holds the ledger itself, since each record changes it.
+
 ## What it does not promise
 
 - **A passing command is not a proof.** Pin the files that decide the result with `using`,
   or an agent can make the test pass by editing it. Only the files you list are pinned,
   not the helpers they load or the tools they call. They are compared before and after
   the run, so a file that is swapped and put back while it runs goes unseen.
-- **Evidence does not expire.** It holds for the moment of the run. Name what was tested,
-  such as `build42`, and don't change it afterwards.
+- **Evidence expires only for what you list.** With `about`, a changed file ends the pass
+  and takes back every proof that rests on it. Without it, a pass counts forever. `check`,
+  `run` and `status` look at the files when they are called, and nothing watches them in
+  between, so ask `status` right before you act on an answer. `replay` judges the
+  history only, and doesn't look at the files.
 - **The ledger shows edits, but does not prevent a rewrite.** Someone who can write the
   file can build a new history. Keep the `anchor` that `seal` prints somewhere else, and
   check with `lunna replay --anchor HASH`.

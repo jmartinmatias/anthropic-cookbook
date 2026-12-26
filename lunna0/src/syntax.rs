@@ -371,6 +371,8 @@ pub struct Parsed {
     pub command: Option<String>,
     /// The files that this evidence pins.
     pub files: Vec<String>,
+    /// What it is about: when these change, the evidence expires.
+    pub about: Vec<String>,
 }
 
 pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
@@ -391,7 +393,8 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     let name = p.name()?;
     p.expect(":")?;
     let ty = p.expr()?;
-    let (mut value, mut command, mut files) = (None, None, vec![]);
+    let (mut value, mut command) = (None, None);
+    let (mut files, mut about) = (vec![], vec![]);
     match keyword.as_str() {
         "def" | "theorem" => {
             p.expect(":=")?;
@@ -404,14 +407,17 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
                 Tok::Str(s) if !s.trim().is_empty() => command = Some(s),
                 _ => return error(pos, "expected a command, such as \"cargo test\""),
             }
-            if p.is("using") {
+            for (word, list) in [("using", &mut files), ("about", &mut about)] {
+                if !p.is(word) {
+                    continue;
+                }
                 p.next();
                 while let Tok::Str(f) = p.peek().clone() {
                     p.next();
-                    files.push(f);
+                    list.push(f);
                 }
-                if files.is_empty() {
-                    return error(p.pos(), "expected a file to pin, such as \"tests/run.sh\"");
+                if list.is_empty() {
+                    return error(p.pos(), "expected a file or folder, such as \"tests/run.sh\"");
                 }
             }
         }
@@ -420,7 +426,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     if *p.peek() != Tok::End {
         return error(p.pos(), format!("unexpected {}", describe(p.peek())));
     }
-    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, files })
+    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, files, about })
 }
 
 impl Parsed {

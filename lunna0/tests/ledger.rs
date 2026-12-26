@@ -201,3 +201,80 @@ fn a_command_cannot_change_its_own_pinned_file() {
     d.check("axiom Ok : Prop\nevidence e : Ok by \"sh t.sh\" using \"t.sh\"");
     assert_eq!(d.lunna(&["run", "e"]).1[0].str("code"), Some("pinned-file-changed"));
 }
+
+#[test]
+fn changing_the_app_takes_back_what_was_built_on_its_test() {
+    let d = Dir::new("about");
+    let app = d.0.join("app");
+    std::fs::create_dir(&app).unwrap();
+    let put = |s: &str| std::fs::write(app.join("main"), s).unwrap();
+    put("good");
+    d.check(
+        "axiom Ok : Prop\naxiom Fine : Prop\naxiom Safe : Prop\naxiom r : Ok -> Safe\n\
+         evidence e : Ok by \"grep -q good app/main\" about \"app\"\n\
+         evidence other : Fine by \"true\"\ngoal safe : Safe",
+    );
+    d.lunna(&["seal"]);
+    let proofs = "theorem lemma : Ok := e\ntheorem safe : Safe := r lemma\ntheorem apart : Fine := other";
+    let run = |n: &str| d.lunna(&["run", n]).0;
+    assert_eq!((run("e"), run("other"), d.check(proofs).0, d.lunna(&["status"]).0), (0, 0, 0, 0));
+    let quiet = d.ledger();
+    d.lunna(&["status"]);
+    assert_eq!(d.ledger(), quiet); // unchanged files cost no records
+
+    put("good, but edited"); // it would still pass, yet nobody has tested it
+    let (code, r) = d.lunna(&["status"]);
+    assert_eq!((code, r[0].str("verdict")), (1, Some("expired")));
+    assert_eq!(r[0].get("taken_back").unwrap().to_string(), r#"["lemma","safe"]"#);
+    let (_, r) = d.check(proofs);
+    let codes: Vec<_> = r.iter().map(|r| r.str("code").or(r.str("verdict")).unwrap()).collect();
+    assert_eq!(codes, ["evidence-missing", "blocked", "unchanged"]);
+    assert!(r[0].str("message").unwrap().contains("`app` has changed"));
+
+    assert_eq!((run("e"), d.check(proofs).0, d.lunna(&["status"]).0), (0, 0, 0));
+    // A new file in the folder counts as a change. `check` and `run` notice too.
+    std::fs::write(app.join("extra"), "").unwrap();
+    assert_eq!(d.check("theorem more : Ok := e").1[0].str("verdict"), Some("expired"));
+    put("bad");
+    assert_eq!((run("e"), d.lunna(&["replay"]).0), (1, 0));
+}
+
+#[test]
+fn a_run_that_changes_or_lacks_its_subject_does_not_count() {
+    let d = Dir::new("subject");
+    d.check(
+        "axiom Ok : Prop\nevidence e : Ok by \"echo >> app\" about \"app\"\n\
+         evidence f : Ok by \"true\" about \"none\"",
+    );
+    std::fs::write(d.0.join("app"), "x").unwrap();
+    assert_eq!(d.lunna(&["run", "e"]).1[0].str("code"), Some("subject-changed"));
+    assert_eq!(d.lunna(&["run", "f"]).1[0].str("code"), Some("subject-missing"));
+}
+
+#[test]
+fn the_policy_cannot_rest_on_a_run() {
+    let d = Dir::new("policy");
+    d.check("axiom Ok : Prop\naxiom Q : Ok -> Prop\nevidence e : Ok by \"true\"");
+    d.lunna(&["run", "e"]);
+    for t in ["axiom a : Q e", "goal g : Q e", "evidence x : Q e by \"true\""] {
+        assert_eq!(d.check(t).1[0].str("code"), Some("policy-rests-on-evidence"), "{t}");
+    }
+    d.check("def q : Prop := Q e");
+    assert_eq!(d.check("axiom a : q").1[0].str("code"), Some("policy-rests-on-evidence"));
+}
+
+#[test]
+fn the_folder_it_is_called_from_does_not_matter() {
+    let d = Dir::new("cwd");
+    std::fs::write(d.0.join("app"), "x").unwrap();
+    d.check("axiom Ok : Prop\nevidence e : Ok by \"test -e app\" using \"app\" about \"app\"\ngoal g : Ok");
+    d.lunna(&["seal"]);
+    let ledger = d.0.join("lunna.ledger");
+    let away = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lunna"));
+        c.args(args).arg("--ledger").arg(&ledger).current_dir("/").output().unwrap().status.code()
+    };
+    assert_eq!(away(&["run", "e"]), Some(0));
+    d.check("theorem g : Ok := e");
+    assert_eq!(away(&["status"]), Some(0));
+}

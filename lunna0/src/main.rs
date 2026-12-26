@@ -2,6 +2,7 @@ use lunna::engine::{DEFAULT_BUDGET, MAX_BUDGET, tail};
 use lunna::json::{Json, obj};
 use lunna::ledger::Ledger;
 use lunna::{sha256, syntax};
+use std::path::Path;
 use std::process::{Command, exit};
 
 const USAGE: &str = "\
@@ -55,7 +56,7 @@ fn run() -> i32 {
             println!("{}", l.append(&actor, obj([("op", "seal".into())]))?.with("anchor", l.head()));
             Ok(0)
         }),
-        ["status"] => Ledger::open(&path, false).map(|l| {
+        ["status"] => open_fresh(&path, false, &actor).map(|l| {
             let s = l.engine.status();
             println!("{s}");
             (s.get("done") != Some(&Json::Bool(true))) as i32
@@ -85,7 +86,7 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
         Ok(t) => t,
         Err(e) => return Ok(usage(&format!("{file}: {e}"))),
     };
-    let mut ledger = Ledger::open(path, true)?;
+    let mut ledger = open_fresh(path, true, actor)?;
     let mut code = 0;
     for (line, source) in syntax::split(&text) {
         if let Some(name) = ledger.engine.in_force(&source) {
@@ -99,7 +100,7 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
             ("budget", budget.into()),
         ]);
         if !files.is_empty() {
-            input = input.with("files", fingerprints(files.iter()));
+            input = input.with("files", fingerprints(path, files.iter()));
         }
         let r = ledger.append(actor, input)?;
         // Positions in a record count from its declaration. This gives the file's.
@@ -115,26 +116,46 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
     Ok(code)
 }
 
+/// Opens the ledger and first ends every pass whose files have changed since.
+fn open_fresh(path: &str, create: bool, actor: &str) -> Result<Ledger, String> {
+    let mut ledger = Ledger::open(path, create)?;
+    for (name, stamp) in ledger.engine.perishable() {
+        let now = fingerprints(path, stamp.iter().map(|(p, _)| p));
+        if now != as_json(&stamp) {
+            let input =
+                obj([("op", "expire".into()), ("name", name.into()), ("about", now)]);
+            println!("{}", ledger.append(actor, input)?);
+        }
+    }
+    Ok(ledger)
+}
+
 fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
     // The lock is not held during the command, so other agents can go on.
-    let (command, pins) = {
-        let l = Ledger::open(path, false)?;
-        (l.engine.command(name).map(String::from), l.engine.pins(name).to_vec())
+    let (command, pins, about) = {
+        let l = open_fresh(path, false, actor)?;
+        let e = &l.engine;
+        (e.command(name).map(String::from), e.pins(name).to_vec(), e.about(name).to_vec())
     };
     let Some(command) = command else {
         return Ok(usage(&format!("no evidence `{name}` is declared")));
     };
-    let pinned = fingerprints(pins.iter().map(|(p, _)| p));
-    let wanted: Vec<Json> = pins.iter().map(|(p, h)| fingerprint(p, h)).collect();
+    let read_pins = || fingerprints(path, pins.iter().map(|(p, _)| p));
+    let read_about = || fingerprints(path, about.iter());
+    let (pinned, before) = (read_pins(), read_about());
     // A changed test is not even run. The engine refuses it and names the file.
-    let (exit, log, files) = if pinned != Json::List(wanted) {
-        (-1, vec![], pinned)
+    let (exit, log, pinned, after) = if pinned != as_json(&pins) {
+        (-1, vec![], pinned, before.clone())
     } else {
-        let out = Command::new("sh").args(["-c", &command]).output().map_err(|e| e.to_string())?;
+        let out = Command::new("sh")
+            .args(["-c", &command])
+            .current_dir(folder(path))
+            .output()
+            .map_err(|e| e.to_string())?;
         // No code means killed by a signal, and surely no pass. The files are
         // read again, in case the command or another agent changed them.
-        let after = fingerprints(pins.iter().map(|(p, _)| p));
-        (out.status.code().unwrap_or(-1) as i64, [out.stdout, out.stderr].concat(), after)
+        let exit = out.status.code().unwrap_or(-1) as i64;
+        (exit, [out.stdout, out.stderr].concat(), read_pins(), read_about())
     };
     let input = obj([
         ("op", "run".into()),
@@ -143,18 +164,53 @@ fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
         ("exit", exit.into()),
         ("log_sha256", sha256::hex(&log).into()),
         ("log_tail", tail(&String::from_utf8_lossy(&log)).into()),
-        ("files", files),
+        ("files", pinned),
+        ("about", before),
+        ("about_after", after),
     ]);
     let r = Ledger::open(path, false)?.append(actor, input)?;
     println!("{r}");
     Ok((r.str("verdict") != Some("attested")) as i32)
 }
 
-fn fingerprint(path: &str, hash: &str) -> Json {
-    obj([("path", path.into()), ("sha256", hash.into())])
+/// Commands and file names count from the ledger's folder, so that lunna gives
+/// the same answer wherever it is called from.
+fn folder(ledger: &str) -> &Path {
+    match Path::new(ledger).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
 }
 
-fn fingerprints<'a>(paths: impl Iterator<Item = &'a String>) -> Json {
-    let read = |p: &String| std::fs::read(p).map(|b| sha256::hex(&b)).unwrap_or_default();
-    Json::List(paths.map(|p| fingerprint(p, &read(p))).collect())
+fn as_json(files: &[(String, String)]) -> Json {
+    let one = |(p, h): &(String, String)| {
+        obj([("path", p.as_str().into()), ("sha256", h.as_str().into())])
+    };
+    Json::List(files.iter().map(one).collect())
+}
+
+fn fingerprints<'a>(ledger: &str, paths: impl Iterator<Item = &'a String>) -> Json {
+    let read = |p: &String| fingerprint(&folder(ledger).join(p)).unwrap_or_default();
+    as_json(&paths.map(|p| (p.clone(), read(p))).collect::<Vec<_>>())
+}
+
+/// Of a file, its SHA-256. Of a folder, that of a list of all names and
+/// fingerprints in it, so a new or removed file shows too.
+fn fingerprint(path: &Path) -> std::io::Result<String> {
+    if !path.is_dir() {
+        return Ok(sha256::hex(&std::fs::read(path)?));
+    }
+    let mut rows = vec![];
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let print = if entry.file_type()?.is_symlink() {
+            // Not followed, since links can form a loop.
+            format!("link to {}", std::fs::read_link(entry.path())?.display())
+        } else {
+            fingerprint(&entry.path())?
+        };
+        rows.push((entry.file_name().to_string_lossy().into_owned(), print));
+    }
+    rows.sort();
+    Ok(sha256::hex(as_json(&rows).to_string().as_bytes()))
 }

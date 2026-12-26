@@ -117,6 +117,8 @@ pub enum Failure {
 #[derive(Default)]
 pub struct Env {
     decls: HashMap<Rc<str>, Decl>,
+    /// How many were ever admitted, so that ages stay distinct.
+    count: usize,
 }
 
 impl Env {
@@ -173,11 +175,43 @@ impl Env {
             kind,
             ty: ty.clone(),
             value: value.filter(|_| kind == Kind::Def).cloned(),
-            order: self.decls.len(),
+            order: self.count,
             assumptions,
         };
         self.decls.insert(name.into(), decl);
+        self.count += 1;
         Ok(steps)
+    }
+
+    /// Takes back an attested fact and everything that rests on it, and returns
+    /// their names. What stays never mentions what went: a declaration's
+    /// assumptions include those of all that it names.
+    pub fn revoke(&mut self, fact: &str) -> Vec<Rc<str>> {
+        if self.get(fact).is_none_or(|d| d.kind != Kind::Attested) {
+            return vec![];
+        }
+        let mut gone: Vec<Rc<str>> = vec![];
+        self.decls.retain(|name, d| {
+            let keep = !d.assumptions.contains(fact);
+            if !keep {
+                gone.push(name.clone());
+            }
+            keep
+        });
+        gone.sort();
+        gone
+    }
+
+    /// Does a term mention an attested fact, directly or through a definition?
+    pub fn uses_evidence(&self, t: &Term) -> bool {
+        let attested = |n: &Rc<str>| self.get(n).is_some_and(|d| d.kind == Kind::Attested);
+        let mut found = false;
+        t.visit(&mut |n| {
+            if let Node::Const(k) = n {
+                found |= self.get(k).is_some_and(|d| d.assumptions.iter().any(attested));
+            }
+        });
+        found
     }
 
     /// Checks that `ty` is a statement, without admitting anything.

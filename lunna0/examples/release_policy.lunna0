@@ -10,7 +10,8 @@ axiom release_rule :
 
 -- Facts that only a passing run of the named command can establish.
 evidence tests42 : TestsPass build42 by "sh build42/test.sh"
-  using "build42/test.sh"
+  using "build42/test.sh" about "build42/app.sh"
 evidence size42 : SizeOk build42 by "test $(wc -c < build42/app.sh) -lt 1000"
+  about "build42/app.sh"
 
 goal ship42 : Releasable build42
