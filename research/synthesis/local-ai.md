@@ -1,6 +1,7 @@
 # Local AI: running bigger models in less memory
 
-As of 2026-12-26. Read in full: 9 arXiv papers and 9 model cards from Hugging Face.
+As of 2026-12-26. Read in full: 9 arXiv papers, 9 model cards from Hugging Face
+and 1 article from Google.
 Each link opens our note, which links to the original.
 
 ## Short answer
@@ -39,6 +40,11 @@ RAM or on a fast drive. "Kept" compares with the uncompressed model, in the make
 The Muse Glimmer speeds for 12 and 16 GB come from a 24 GB RTX 3090 held to that limit, using the
 Strata fork. A real 12 or 16 GB card will probably be slower.
 
+**A third choice for a real 16 GB card:** Gemma 4 26B with Google's engine [LiteRT](../notes/local-ai/run-gemma-4-faster-on-desktop-with-new-litert-accelerators.md). On an RTX 5080
+it gave the first word of an answer to a 64,000-token prompt after 9.0 seconds, against 15.1 for llama.cpp.
+That makes it worth trying for agents, which read a lot. Quality wasn't compared, and Google measured itself.
+Above 64,000 tokens, keep at least 20 GB of ordinary memory free.
+
 **Between the two models:** on Meta's own card, Muse Glimmer 1.5 beats Qwen4-35B as an agent
 (34 against 25 on an outside index) and writes a third as many tokens per task. It is worse at
 facts from memory (-5.9 against 2.0), so give it search or documents
@@ -62,6 +68,7 @@ facts from memory (-5.9 against 2.0), so give it search or documents
 | Streaming works far beyond a home card | One trillion parameters on a gaming PC, at 1.03 tokens a second ([SSD-LLaMA](../notes/local-ai/arxiv-2609.18110.md)) | Fair. It runs, but too slowly for agents |
 | Careful rounding beats ordinary files below 4 bits | A 2-bit file went from 50.03 to 56.28, where the original has 65.16 ([GSQ](../notes/local-ai/arxiv-2604.18556.md)). Spreading the bits by search saves the makers time more than it adds quality ([RCO](../notes/local-ai/arxiv-2605.00649.md)) | Fair. One run per setting |
 | Newer engines still find large gains | 1.97 times faster than the best rival on average ([Tideway](../notes/local-ai/arxiv-2611.14848.md)). 30.0 against 11.6 tokens a second for an older Strata ([DGX Spark](../notes/local-ai/arxiv-2612.15161.md)) | Fair. Makers' tests on top hardware |
+| Google's engine beats llama.cpp on a new NVIDIA card | Writing 159.8 against 108.2 tokens a second after a 64,000-token prompt ([LiteRT](../notes/local-ai/run-gemma-4-faster-on-desktop-with-new-litert-accelerators.md)) | Fair. The maker's own test, with different 4-bit files. On Apple and Intel it is only compared with Google's older version |
 | Dense models suffer when they don't fit | A method for exactly this case doubles llama.cpp's speed but gives no absolute figure ([AdapLLM](../notes/local-ai/arxiv-2612.22987.md)) | Weak. A 4-bit file that fits is usually the better answer |
 | A local model can match the cloud on short tasks | 55 of 56, against 54 to 56 for cloud models ([Mac study](../notes/local-ai/arxiv-2612.39960.md)) | Fair. One run, and the tasks were easy |
 
@@ -79,7 +86,8 @@ facts from memory (-5.9 against 2.0), so give it search or documents
 
 ## What nobody has shown
 
-- **Speed on real 6, 8, 12 and 16 GB cards.** The only figures for 12 and 16 GB are the simulated ones above.
+- **Speed on real 6, 8 and 12 GB cards.** The only figures for 12 GB are the simulated ones above. For 16 GB there is
+  one maker's test with one model ([LiteRT](../notes/local-ai/run-gemma-4-faster-on-desktop-with-new-litert-accelerators.md)).
 - **A comparison by an outsider** of Strata, Basalt and llama.cpp on the same machine and model.
 - **Long agent jobs on compressed models** beyond single runs of two coding tests.
 - **Power and drive use** over months of streaming.

@@ -1,1 +1,4 @@
 # Addresses the harvester should stop listing, one per line, with a reason after the address if useful.
+https://cloud.google.com/blog/topics/developers-practitioners/five-guides-to-building-and-scaling-production-ready-ai-agents only a list of links to other guides
+https://grok.com/news/forrester-wave-agentic-development-platforms-2026 analyst ranking, no content on harnesses
+https://grok.com/news/idc-marketscape-leader-agentic-coding-software-engineering-technologies analyst ranking, no content on harnesses
