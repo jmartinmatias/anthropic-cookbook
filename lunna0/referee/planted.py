@@ -13,7 +13,7 @@ import concurrent.futures, os, pathlib, queue, re, shutil, subprocess, sys, temp
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
 NUMBER, RECORD, QUOTIENT, FILL = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs", "src/kernel/fill.rs"
-TEXT = "src/kernel/text.rs"
+TEXT, SHORTCUT = "src/kernel/text.rs", "src/kernel/shortcut.rs"
 STEPS, AUTO, SIMPLER = "src/kernel/steps.rs", "src/kernel/steps/auto.rs", "src/kernel/steps/simpler.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
@@ -35,14 +35,19 @@ BUGS = [
     ("alarm", "a letter has 16 bits", TEXT, "Number::small(c as u64)", "Number::small(c as u16 as u64)"),
     ("alarm", "texts of one length are equal", KERNEL, "(Node::Text(s), Node::Text(t)) => s == t,", "(Node::Text(s), Node::Text(t)) => s.len() == t.len(),"),
     ("alarm", "a text fits any type", KERNEL, "Node::Text(_) => self.infer_text(),", 'Node::Text(_) => Ok(Term::new(Node::Const("False".into(), [].into()))),'),
-    ("alarm", "a licence may rest on an axiom", NUMBER, " || !d.assumptions.is_empty()", ""),
-    ("alarm", "a licence may be about any relation", NUMBER, " && Checker::new(self, &[], MATCH_BUDGET).is_equality(eq).unwrap_or(false)", ""),
-    ("alarm", "a licence may have a condition", NUMBER, " || !over.iter().all(is_nat)", ""),
-    ("alarm", "a licence may be for q = r only", NUMBER, "q == r || ", ""),
-    ("alarm", "a licence may be for q = s only", NUMBER, "q == s || ", ""),
-    ("alarm", "a licence may be for r = s only", NUMBER, " || r == s", ""),
-    ("alarm", "whatever is no quotient is the rest", NUMBER, "else if answer == r { Op::Rest } else { return None }", "else { Op::Rest }"),
-    ("alarm", "a licence counts for 0 as well", NUMBER, "None => return Ok(None),\n            },", "None => Some(Number(vec![])),\n            },"),
+    ("alarm", "a shortcut may rest on an axiom", SHORTCUT, "if !d.assumptions.is_empty() {", "if false {"),
+    ("alarm", "a shortcut may be about any relation", SHORTCUT, "Checker::new(self, &[], MATCH_BUDGET).is_equality(eq).unwrap_or(false)", "{ let _ = eq; true }"),
+    ("alarm", "a shortcut may have a condition", SHORTCUT, "if !matches!(self.role(t), Some(Role::Type { .. })) {\n                return None;", "if !matches!(self.role(t), Some(Role::Type { .. })) && &**t != \"False\" {\n                return None;"),
+    ("alarm", "a shortcut may have its inputs in any order", SHORTCUT, "variable(a) == Some(i as u32)", "variable(a).is_some_and(|v| v != u32::MAX || i > 9)"),
+    ("alarm", "a shortcut gets its numbers in the wrong order", SHORTCUT, "let body = self.instantiate(&way.body", "let mut numbers = numbers;\n        numbers.reverse();\n        let body = self.instantiate(&way.body"),
+    # A proof is right for every number, so without these a shortcut is of no use, but not wrong.
+    ("harmless", "a shortcut may go round in circles", SHORTCUT, "after.contains(&None)", "after.is_empty()"),
+    ("harmless", "a shortcut may have level parameters", SHORTCUT, "filter(|_| d.levels.is_empty())", "filter(|_| d.levels.len() < 9)"),
+    ("alarm", "division may be for q = r only", SHORTCUT, "q == r || ", ""),
+    ("alarm", "division may be for q = s only", SHORTCUT, "q == s || ", ""),
+    ("alarm", "division may be for r = s only", SHORTCUT, " || r == s", ""),
+    ("alarm", "whatever is no quotient is the rest", SHORTCUT, "else if answer == r { Some(Op::Rest) } else { None }", "else { Some(Op::Rest) }"),
+    ("alarm", "the proof about division counts for 0 as well", NUMBER, "None => return Ok(None),\n            },", "None => Some(Number(vec![])),\n            },"),
     ("alarm", "a division gives one too many", NUMBER, "right.then_some((times, rest))", "right.then_some((times.add(&Number::small(1))?, rest))"),
     # Dividing is checked by multiplying, so with this one it only takes longer.
     ("harmless", "a digit that is too large stays", NUMBER, "while borrow < 0 {", "while borrow < -9 {"),
@@ -104,8 +109,10 @@ BUGS = [
     ("harmless", "rewrite goes the wrong way", STEPS, "        let (from, to) = if back { (b, a) } else { (a, b) };\n        let mut found", "        let (from, to) = if back { (a, b) } else { (b, a) };\n        let mut found"),
     ("harmless", "split loses a goal", STEPS, "                new.push(g);\n                minor", "                let _ = g;\n                minor"),
     ("harmless", "use takes any type", STEPS, "                if self.agree(|c| c.equal(&ty, goal))? {", "                if self.agree(|c| c.equal(&ty, &ty))? {"),
-    ("harmless", "a goal shows less than it asks for", SIMPLER, "        let done = self.within(SIMPLER_BUDGET, |c| c.simplify(&t))?;", "        let done = Some(match t.node() { Node::Pi(_, _, b) if b.loose() == 0 => b.clone(), _ => t.clone() });"),
+    ("harmless", "a goal shows less than it asks for", SIMPLER, "        let done = self.within(SIMPLER_BUDGET, |c| c.simplify(&t, short))?;", "        let done = Some(match t.node() { Node::Pi(_, _, b) if b.loose() == 0 => b.clone(), _ if short => t.clone(), _ => t.clone() });"),
 ]
+# How a shortcut notices that a function gives something else than before.
+TRIAL = "before.iter().zip(&after).any(|(a, b)| a.is_some() && a != b)"
 
 
 def plant(bug, lean, folders):
@@ -124,7 +131,12 @@ def plant_in(folder, bug, lean):
             shutil.copytree(ROOT / part, folder / part, copy_function=shutil.copy, dirs_exist_ok=True)
         else:
             shutil.copy(ROOT / part, folder / part)
+    # A shortcut is tried with small numbers, which would hide what else is wrong.
+    trial = (folder / SHORTCUT).read_text()
+    assert trial.count(TRIAL) == 1
+    (folder / SHORTCUT).write_text(trial.replace(TRIAL, "false"))
     text = (folder / file).read_text()
+    assert old in text, bug[1]
     (folder / file).write_text(text.replace(old, new))
     by_steps = file.startswith("src/kernel/steps")
     what = ["--bin", "lunna"] if by_steps else ["--example", "fuzz"]

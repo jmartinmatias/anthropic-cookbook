@@ -10,7 +10,7 @@ use std::rc::Rc;
 const START: &str = include_str!("start.lunna0");
 /// The proofs in here are read after `START`, from the first that `START` doesn't have.
 const DIVISION: &str = include_str!("../examples/division.lunna0");
-const LICENCES: &str = include_str!("licences.lunna0");
+const SHORTCUTS: &str = include_str!("shortcuts.lunna0");
 const BUDGET: u64 = 100_000;
 
 struct Rng(u64);
@@ -143,6 +143,8 @@ struct Gen {
     families: Vec<(Rc<str>, usize)>,
     recursors: Vec<Rc<str>>,
     divisions: Vec<Rc<str>>,
+    /// The other functions that have a shortcut, or something like it.
+    ways: Vec<Rc<str>>,
     unknowns: u32,
     /// Makes simple choices, so that more of what comes out is right.
     neat: bool,
@@ -565,8 +567,26 @@ impl Gen {
         Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &[], &ty, Some(&proof))))
     }
 
+    /// `f 5 2 = 3`, for an f that has a shortcut, or a theorem that must not be one.
+    fn about_a_shortcut(&mut self) -> Option<(Term, Term)> {
+        let one = Level::num(1);
+        let f = self.r.pick(&self.ways.clone()).clone();
+        let (m, n) = (self.r.below(7) as u64, self.r.below(5) as u64);
+        let (of, answer) = if *f == *"way.is_zero" {
+            ("Bool", constant(if self.r.chance(50) { "Bool.yes" } else { "Bool.no" }, &[]))
+        } else {
+            let answers = [m, n, n, m + n, m.saturating_sub(n), n.saturating_sub(m), m.pow(n as u32), n.pow(m as u32), m + 1];
+            ("Nat", number(Number::small(*self.r.pick(&answers))))
+        };
+        let of = constant(of, &[]);
+        let num = |n: u64| number(Number::small(n));
+        let left = apps(constant(&f, &[]), &[num(m), num(n)]);
+        let proof = apps(constant("Eq.refl", &[one.clone()]), &[of.clone(), answer.clone()]);
+        Some((apps(constant("Eq", &[one]), &[of, left, answer]), proof))
+    }
+
     /// `f 7 2 = 3`, for an f that is division or looks like it in one way or another.
-    fn about_a_licence(&mut self) -> Option<(Term, Term)> {
+    fn about_a_division(&mut self) -> Option<(Term, Term)> {
         let (nat, one) = (constant("Nat", &[]), Level::num(1));
         let f = self.r.pick(&self.divisions.clone()).clone();
         let (m, n) = (self.r.below(60) as u64, self.r.below(9) as u64);
@@ -586,18 +606,25 @@ impl Gen {
     }
 
     /// `let a := m; let b := n; (h : Eq b k)`, where a proof counts on what b stands for.
-    /// It is right if k is n, and if b were taken for a, it would be right if k is m.
+    /// It is right if k is n, and if b were taken for a, it would be right if k is m. If
+    /// b stands for a variable, and that were read as the one next to it, it would be a.
+    /// The statement may say `Eq k k`, since a kernel that takes b for k takes that as well.
     fn about_two_names(&mut self) -> Option<(Term, Term)> {
         let (nat, one) = (constant("Nat", &[]), Level::num(1));
         let mut ctx = vec![nat.clone()];
-        let (m, n) = (self.term(&mut ctx, &nat, 1)?, self.term(&mut ctx, &nat, 1)?);
+        let (m, n) = if self.r.chance(30) {
+            (number(Number::small(self.r.below(3) as u64)), var(0))
+        } else {
+            (self.term(&mut ctx, &nat, 1)?, self.term(&mut ctx, &nat, 1)?)
+        };
         let eq = |a: Term, b: Term| apps(constant("Eq", &[one.clone()]), &[nat.clone(), a, b]);
         let (last, k) = (self.r.chance(50), if self.r.chance(50) { &m } else { &n });
         let inside = shift(k, 2);
         let refl = apps(constant("Eq.refl", &[one.clone()]), &[nat.clone(), inside.clone()]);
         let proof = Term::app(lam(eq(var(if last { 0 } else { 1 }), inside), var(0)), refl);
         let named = let_in(nat.clone(), m.clone(), let_in(nat.clone(), shift(&n, 1), proof));
-        Some((pi(nat.clone(), eq(if last { n.clone() } else { m.clone() }, k.clone())), lam(nat.clone(), named)))
+        let left = if self.r.chance(50) { k } else if last { &n } else { &m };
+        Some((pi(nat.clone(), eq(left.clone(), k.clone())), lam(nat.clone(), named)))
     }
 
     /// For any z, `(fun x => let y := ..x..; ..x..y..) m` is what one gets by putting m
@@ -707,9 +734,10 @@ impl Gen {
         let eq = |l: &Level, t: &Term, a: Term, b: Term| apps(constant("Eq", &[l.clone()]), &[t.clone(), a, b]);
         let refl = |l: &Level, t: &Term, a: Term| apps(constant("Eq.refl", &[l.clone()]), &[t.clone(), a]);
         let one = Level::num(1);
-        let (ty, value) = match self.r.below(27) {
+        let (ty, value) = match self.r.below(29) {
+            27 | 28 => self.about_a_shortcut()?,
             26 => self.about_two_names()?,
-            24 | 25 => self.about_a_licence()?,
+            24 | 25 => self.about_a_division()?,
             23 => self.about_a_name()?,
             20..=22 => self.about_a_text()?,
             14..=19 => self.about_a_rule()?,
@@ -1482,15 +1510,23 @@ fn main() {
 fn run() -> bool {
     let arg = |i: usize, or: u64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (seed, count) = (arg(1, 1), arg(2, 1000));
-    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], families: vec![], recursors: vec![], divisions: vec![], unknowns: 0, neat: false, lets: 0, no_lets: 0 };
+    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], families: vec![], recursors: vec![], divisions: vec![], ways: vec![], unknowns: 0, neat: false, lets: 0, no_lets: 0 };
     // The same declarations go through the engine for the text and through `env`.
     let (mut engine, mut all_good) = (Engine::default(), true);
+    // From here on, some shortcuts are refused.
     let proofs = DIVISION.find("theorem chain").and_then(|a| DIVISION[a..].split("-- These need").next()).unwrap();
-    let all = [START, proofs, LICENCES].map(syntax::split);
+    let all = [START, proofs, SHORTCUTS].map(syntax::split);
     let start = all[0].len();
-    for (i, (_, source)) in all.into_iter().flatten().enumerate() {
-        let input = [("op", "declare".into()), ("source", source.as_str().into()), ("budget", DEFAULT_BUDGET.into())];
-        let r = engine.apply(&obj(input)).unwrap();
+    for (i, (_, mut source)) in all.into_iter().flatten().enumerate() {
+        let mut declare = |source: &str| {
+            engine.apply(&obj([("op", "declare".into()), ("source", source.into()), ("budget", DEFAULT_BUDGET.into())])).unwrap()
+        };
+        let mut r = declare(&source);
+        // What must not be a shortcut is still true.
+        if matches!(r.str("code"), Some("not-a-shortcut" | "shortcut-on-trust" | "shortcut-too-slow")) {
+            source = source.replacen("shortcut", "theorem", 1);
+            r = declare(&source);
+        }
         // Only with a planted bug. The comparison should still get to see that one.
         if r.str("verdict") != Some("admitted") {
             eprintln!("{r}");
@@ -1512,10 +1548,17 @@ fn run() -> bool {
             let (ty, value) = p.resolve(&known).ok().unwrap();
             let (ty, value) = engine.solve(&p, &ty, value.as_ref(), DEFAULT_BUDGET).ok().unwrap();
             let kind = if p.keyword == "def" { Kind::Def } else if p.has_value { Kind::Theorem } else { Kind::Axiom };
-            env.add(&p.name, kind, &p.levels, &ty, value.as_ref(), DEFAULT_BUDGET).ok().unwrap();
-            // The names for division are kept for claims about division.
+            match &value {
+                Some(proof) if p.keyword == "shortcut" => env.add_shortcut(&p.name, &p.levels, &ty, proof, DEFAULT_BUDGET),
+                _ => env.add(&p.name, kind, &p.levels, &ty, value.as_ref(), DEFAULT_BUDGET),
+            }
+            .ok()
+            .unwrap();
+            // These names are kept for claims about them.
             if i < start {
                 g.pool.push((p.name.as_str().into(), p.levels.len()));
+            } else if kind == Kind::Def && p.name.starts_with("way.") {
+                g.ways.push(p.name.as_str().into());
             } else if kind == Kind::Def && p.name != "rounds" {
                 g.divisions.push(p.name.as_str().into());
             }

@@ -10,7 +10,7 @@ pub fn declare(e: &mut Engine, source: &str, budget: u64) -> Json {
 /// Judges a text and returns the last result, with the stack that `main.rs` reserves.
 pub fn last(text: &str) -> Json {
     let text = text.to_string();
-    std::thread::Builder::new().stack_size(1 << 30).spawn(move || judge(&text)).unwrap().join().unwrap()
+    with_stack(move || judge(&text))
 }
 
 fn judge(text: &str) -> Json {
@@ -30,4 +30,9 @@ pub fn accept(text: &str) {
 pub fn reject(code: &str, text: &str) {
     let r = last(text);
     assert_eq!((r.str("verdict"), r.str("code")), (Some("rejected"), Some(code)), "{r}");
+}
+
+/// Runs this with the stack that `main.rs` reserves, for what may go up to the limit.
+pub fn with_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
 }

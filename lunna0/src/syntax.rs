@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
-pub const KEYWORDS: [&str; 8] =
-    ["axiom", "def", "theorem", "data", "quotient", "evidence", "approval", "goal"];
+pub const KEYWORDS: [&str; 9] =
+    ["axiom", "def", "theorem", "shortcut", "data", "quotient", "evidence", "approval", "goal"];
 /// What a step of a proof can start with, next to `| name`. See `steps.rs`.
 pub const STEPS: [&str; 7] = ["take", "use", "split", "rewrite", "have", "let", "auto"];
 /// What others call these steps.
@@ -1130,7 +1130,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     let (mut value, mut command, mut key) = (None, None, None);
     let (mut files, mut about) = (vec![], vec![]);
     match keyword.as_str() {
-        "def" | "theorem" => {
+        "def" | "theorem" | "shortcut" => {
             p.expect(":=")?;
             p.in_value = true;
             value = Some(fold(start, binders.clone(), p.expr()?, ExprKind::Lam));

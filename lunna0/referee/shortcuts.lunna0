@@ -1,0 +1,102 @@
+-- What may be a shortcut, and what must not be one. `fuzz` reads this after `start.lunna0`
+-- and the proofs in `examples/division.lunna0`. A shortcut that is refused is still true, so
+-- it is declared as a theorem then.
+
+-- 1. Division.
+
+-- `Referee.lean` gives these two to Lean under the names that it computes fast.
+def big.div : Nat -> Nat -> Nat := div
+shortcut big.div_shortcut (q r s : Nat) :
+    Eq (big.div (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := div_is_division q r s
+def big.rest : Nat -> Nat -> Nat := rest
+shortcut big.rest_shortcut (q r s : Nat) :
+    Eq (big.rest (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) r := rest_is_rest q r s
+
+-- A real division, but 7 where one divides by 0. The shortcut says nothing about that.
+def div_or_7 (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 7 (fun k _ => rounds k m 0 k) n
+shortcut div_or_7_shortcut (q r s : Nat) :
+    Eq (div_or_7 (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := div_is_division q r s
+
+-- These are true and look alike, but their functions are no division.
+def by_axiom (m n : Nat) : Nat := m
+shortcut by_axiom_cheat (q r s : Nat) :
+    Eq (by_axiom (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := all_same _ _
+
+data Any {u} {A : Sort u} (a : A) : A -> Prop
+| any : (b : A) -> Any a b
+def by_relation (m n : Nat) : Nat := m
+shortcut by_relation_cheat (q r s : Nat) :
+    Any (by_relation (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := Any.any q
+
+def by_condition (m n : Nat) : Nat := m
+shortcut by_condition_cheat (never : False) (q r s : Nat) :
+    Eq (by_condition (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := by split never
+
+-- The same number in two places: only some divisions are right.
+def only_q_r (m n : Nat) : Nat := rest m n
+shortcut only_q_r_cheat (q r s : Nat) :
+    Eq (only_q_r (add (mul (Nat.succ (add q s)) q) q) (Nat.succ (add q s))) q := rest_is_rest q q s
+
+def only_r_s (m n : Nat) : Nat := div (add m (rest m n)) n
+shortcut only_r_s_cheat (q r s : Nat) :
+    Eq (only_r_s (add (mul (Nat.succ (add r r)) q) r) (Nat.succ (add r r))) q := by
+  let d := Nat.succ (add r r)
+  have a : Eq (rest (add (mul d q) r) d) r
+  | a use rest_is_rest
+  have b : Eq (div (add (add (mul d q) r) r) d) q
+  | b
+    rewrite add_assoc
+    use div_is_division q (add r r) 0
+  have c : Eq (only_r_s (add (mul d q) r) d) (div (add (add (mul d q) r) (rest (add (mul d q) r) d)) d)
+  | c auto
+  use chain c
+  rewrite a
+  use b
+
+-- How many more would fit in the last round. This is s, which is no answer to ask for.
+def spare (m n : Nat) : Nat := sub (pred n) (rest m n)
+shortcut spare_cheat (q r s : Nat) :
+    Eq (spare (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) s := by
+  let d := Nat.succ (add r s)
+  have a : Eq (rest (add (mul d q) r) d) r
+  | a use rest_is_rest
+  have b : Eq (spare (add (mul d q) r) d) (sub (add r s) (rest (add (mul d q) r) d))
+  | b auto
+  use chain b
+  rewrite a
+  use sub_of_sum
+def only_q_s (m n : Nat) : Nat := spare m n
+shortcut only_q_s_cheat (q r s : Nat) :
+    Eq (only_q_s (add (mul (Nat.succ (add r q)) q) r) (Nat.succ (add r q))) q := spare_cheat q r q
+
+-- 2. Any other function. Again the honest ones first.
+def way.less (m n : Nat) : Nat := sub n m
+shortcut way.less_shortcut (m n : Nat) : Eq (way.less m n) (sub n m) := Eq.refl
+def way.power (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ r => mul r m) n
+shortcut way.power_shortcut (m n : Nat) :
+    Eq (way.power m n) (Nat.rec (fun _ => Nat) 1 (fun k _ => mul (way.power m k) m) n) := by split n auto auto
+def way.is_zero (m n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.yes (fun _ _ => Bool.no) (sub m n)
+shortcut way.is_zero_shortcut (m n : Nat) :
+    Eq (way.is_zero m n) (Nat.rec (fun _ => Bool) Bool.yes (fun _ _ => Bool.no) (way.less n m)) := Eq.refl
+
+-- These are true, but don't say what the function gives for each m and n.
+def way.by_axiom (m n : Nat) : Nat := m
+shortcut way.by_axiom_cheat (m n : Nat) : Eq (way.by_axiom m n) n := all_same _ _
+def way.by_relation (m n : Nat) : Nat := m
+shortcut way.by_relation_cheat (m n : Nat) : Any (way.by_relation m n) n := Any.any n
+def way.turned (m n : Nat) : Nat := sub (add 0 m) n
+shortcut way.turned_cheat (m n : Nat) : Eq (way.turned n m) (sub (add 0 n) m) := Eq.refl
+def way.same_twice (m n : Nat) : Nat := m
+shortcut way.same_twice_cheat (m n : Nat) : Eq (way.same_twice n n) n := Eq.refl
+def way.one_more (m n : Nat) : Nat := m
+shortcut way.one_more_cheat (m n : Nat) : Eq (way.one_more (Nat.succ m) n) (Nat.succ m) := Eq.refl
+-- This one never ends.
+def way.circle (m n : Nat) : Nat := add (add 0 m) n
+shortcut way.circle_cheat (m n : Nat) : Eq (way.circle m n) (way.circle n m) := by
+  have plain : (a b : Nat) -> Eq (way.circle a b) (add a b)
+  | plain
+    take a b
+    use congr (fun x => add x b) (zero_add a)
+  rewrite plain m n
+  rewrite plain n m
+  use add_comm

@@ -3,7 +3,7 @@
 //! replay a history and get the same verdicts, failures included.
 use crate::export;
 use crate::json::{Json, obj};
-use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Path, SHOWN_GOALS, Term};
+use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Local, Node, Path, SHOWN_GOALS, Term};
 use crate::signature;
 use crate::syntax::{self, Known, LeftOut, Parsed, Reader, SyntaxError};
 use std::collections::BTreeMap;
@@ -181,7 +181,11 @@ impl Engine {
             }
             let (ty, value) = p.resolve(&known).ok()?;
             let (ty, value) = self.solve(&p, &ty, value.as_ref(), MAX_BUDGET).ok()?;
-            let word = if p.has_value { p.keyword.as_str() } else { "axiom" };
+            let word = match p.keyword.as_str() {
+                "shortcut" => "theorem",
+                word if p.has_value => word,
+                _ => "axiom",
+            };
             Some(export::declaration(word, &p.name, &p.levels, &ty, value.as_ref()))
         };
         all.iter()
@@ -486,7 +490,7 @@ impl Engine {
         let kind = match p.keyword.as_str() {
             "axiom" => Kind::Axiom,
             "def" => Kind::Def,
-            "theorem" => Kind::Theorem,
+            "theorem" | "shortcut" => Kind::Theorem,
             // Goals and evidence state something without making it usable yet.
             _ => {
                 let by = match (&p.command, &p.key) {
@@ -519,7 +523,11 @@ impl Engine {
                 return Ok(verdict("declared", name).with("kind", p.keyword.as_str()).with("statement", shown));
             }
         };
-        let steps = self.env.add(name, kind, levels, &ty, value.as_ref(), budget).map_err(|f| self.report(p, f, budget))?;
+        let steps = match &value {
+            Some(proof) if p.keyword == "shortcut" => self.env.add_shortcut(name, levels, &ty, proof, budget),
+            _ => self.env.add(name, kind, levels, &ty, value.as_ref(), budget),
+        };
+        let steps = steps.map_err(|f| self.report(p, f, budget))?;
         let seq = self.seq;
         self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
         self.left_out.extend(left_out);
@@ -527,13 +535,25 @@ impl Engine {
         if let Some(op) = self.env.get(name).and_then(|d| d.fast()) {
             result = result.with("computes_as", op);
         }
-        if let Some((of, op)) = self.env.get(name).and_then(|d| d.licence()) {
-            result = result.with("from_now_on", obj([("name", of.into()), ("computes_as", op.into())]));
+        if let Some(of) = self.env.get(name).and_then(|d| d.shortcut_for()) {
+            let way = self.env.get(of).and_then(|d| d.fast()).map_or_else(|| self.right_side(&ty), String::from);
+            result = result.with("from_now_on", obj([("name", of.into()), ("computes_as", way.into())]));
         }
         Ok(result
             .with("closes_goal", goal.is_some())
             .with("steps", steps)
             .with("rests_on", self.rests_on(name)))
+    }
+
+    /// b, for the statement `(x : A) -> Eq a b`.
+    fn right_side(&self, statement: &Term) -> String {
+        let (mut t, mut ctx) = (statement, vec![]);
+        while let Node::Pi(x, a, b) = t.node() {
+            ctx.push(Local { name: x.clone(), ty: a.clone(), value: None });
+            t = b;
+        }
+        let Node::App(_, right) = t.node() else { return String::new() };
+        syntax::show(right, &ctx, &|n| self.known(n))
     }
 
     /// What a declaration takes on trust. An attested fact names its record.
@@ -815,6 +835,10 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "cannot-rewrite" => ("after this rewriting the goal would make no sense, since the type of something in it depends on what is replaced", "Rewrite before such a value comes in, or use `Eq.rec` and write its motive."),
         "no-such-goal" => ("no goal of this name is open", "`open_goals` has the names. A goal is named after the constructor or the input that it is for."),
         "nothing-left" => ("no goal is left, so there is nothing for this step to do", "Remove this step and what comes after it. If it is for a `_` in an earlier step, write `?name` there, since only that becomes a goal."),
+        "not-a-shortcut" => ("this is no way to compute", "State `Eq (f x y) b` for all numbers x and y, where `def` declares f, and b is a number or a value such as yes or no. For division, use the statement in the manual. Anything else that is true can be a `theorem`."),
+        "shortcut-on-trust" => ("this rests on an axiom or on evidence, and the kernel only computes with what is proved", "Prove it without them, or declare it as a `theorem`."),
+        "shortcut-too-slow" => ("with this shortcut, small numbers already take too many steps", "It may lead back to where it starts, as `Eq (f x y) (f y x)` does. The right side has to be quicker to compute than the left one."),
+        "already-fast" => ("the kernel computes this function at once already", "Leave the shortcut out, or declare it as a `theorem`."),
         "goes-in-circles" => ("this would prove the goal by itself", "Give another proof."),
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),

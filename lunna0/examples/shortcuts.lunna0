@@ -1,0 +1,127 @@
+-- Shortcuts: say in the plainest way what is meant, then prove that a quicker way gives the
+-- same. Read this after `division.lunna0`.
+data Bool : Type
+| no : Bool
+| yes : Bool
+
+-- 1. Is m at most n? Take one off both, until one of them is used up.
+def atMost (m n : Nat) : Bool :=
+  Nat.rec (fun _ => Nat -> Bool)
+    (fun n => Bool.yes)
+    (fun _ less n => Nat.rec (fun _ => Bool) Bool.no (fun k _ => less k) n)
+    m n
+def isZero (n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.yes (fun _ _ => Bool.no) n
+
+theorem nothing_minus (n : Nat) : Eq (sub 0 n) 0 := by
+  split n auto auto
+theorem at_most (m : Nat) : (n : Nat) -> Eq (atMost m n) (isZero (sub m n)) := by
+  split m
+  | zero
+    take n
+    rewrite nothing_minus
+    auto
+  | succ m ih
+    take n
+    split n
+    | zero auto
+    | succ n
+      rewrite sub_succ
+      use ih
+shortcut at_most_quickly (m n : Nat) : Eq (atMost m n) (isZero (sub m n)) := at_most m n
+
+theorem in_the_budget : Eq (atMost 123456789 5000000000) Bool.yes := Eq.refl
+
+-- 2. All numbers from 1 to n together. The story goes that young Gauss had to add up 1 to
+-- 100 at school, and saw that it is half of 100 times 101.
+def sum (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k r => add r (Nat.succ k)) n
+
+theorem swap (a b c : Nat) : Eq (add (add a b) c) (add (add a c) b) := by
+  rewrite add_assoc
+  rewrite add_comm b c
+  auto add_assoc
+theorem double (n : Nat) : Eq (mul 2 n) (add n n) := by
+  split n auto auto succ_add
+theorem one_more_time (m n : Nat) : Eq (mul (Nat.succ m) n) (add (mul m n) n) := by
+  split n
+  | zero auto
+  | succ n ih
+    rewrite ih
+    rewrite swap
+    auto
+theorem in_pairs (a b : Nat) : Eq (add (add a b) (add a b)) (add (add (add a a) b) b) := by
+  rewrite <- add_assoc
+  rewrite swap a b a
+  auto
+theorem sum_twice (n : Nat) : Eq (add (sum n) (sum n)) (mul n (Nat.succ n)) := by
+  split n
+  | zero auto
+  | succ k ih
+    rewrite one_more_time
+    use chain (in_pairs (sum k) (Nat.succ k))
+    rewrite ih
+    auto succ_add
+shortcut gauss (n : Nat) : Eq (sum n) (div (mul n (Nat.succ n)) 2) := by
+  rewrite <- sum_twice
+  rewrite <- double
+  have half : Eq (div (mul 2 (sum n)) 2) (sum n)
+  | half use div_is_division (sum n) 0 1
+  rewrite half
+  auto
+
+theorem at_school : Eq (sum 100) 5050 := Eq.refl
+theorem up_to_a_million : Eq (sum 1000000) 500000500000 := Eq.refl
+
+-- 3. Powers. Instead of multiplying by m again and again, take the power for half of n, and
+-- multiply it by itself. A shortcut may lead back to its own function, with smaller numbers.
+def pow (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ r => mul r m) n
+def square (n : Nat) : Nat := mul n n
+def fromHalf (m n : Nat) : Nat :=
+  let half := square (pow m (div n 2));
+  Nat.rec (fun _ => Nat) half (fun _ _ => mul half m) (rest n 2)
+def byHalves (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ _ => fromHalf m n) n
+
+theorem mul_add (a b c : Nat) : Eq (mul a (add b c)) (add (mul a b) (mul a c)) := by
+  split c auto auto add_assoc
+theorem mul_assoc (a b c : Nat) : Eq (mul (mul a b) c) (mul a (mul b c)) := by
+  split c auto auto mul_add
+theorem pow_add (m a b : Nat) : Eq (pow m (add a b)) (mul (pow m a) (pow m b)) := by
+  split b
+  | zero auto zero_add
+  | succ b ih auto mul_assoc
+
+data Halved : Nat -> Prop
+| even : (q : Nat) -> Halved (mul 2 q)
+| odd : (q : Nat) -> Halved (Nat.succ (mul 2 q))
+theorem halved (n : Nat) : Halved n := by
+  split n
+  | zero use Halved.even 0
+  | succ n ih
+    split ih
+    | even q use Halved.odd q
+    | odd q use Halved.even (Nat.succ q)
+
+theorem from_parts (m n q r : Nat) (d : Eq (div n 2) q) (e : Eq (rest n 2) r) :
+    Eq (fromHalf m n) (Nat.rec (fun _ => Nat) (square (pow m q)) (fun _ _ => mul (square (pow m q)) m) r) := by
+  rewrite <- d
+  rewrite <- e
+  auto
+theorem from_half (m n : Nat) : Eq (pow m n) (fromHalf m n) := by
+  split halved n
+  | even q
+    have half : Eq (fromHalf m (mul 2 q)) (square (pow m q))
+    | half use from_parts m _ q 0 (div_is_division q 0 1) (rest_is_rest q 0 1)
+    rewrite half
+    rewrite double
+    use pow_add
+  | odd q
+    have half : Eq (fromHalf m (Nat.succ (mul 2 q))) (mul (square (pow m q)) m)
+    | half use from_parts m _ q 1 (div_is_division q 1 0) (rest_is_rest q 1 0)
+    rewrite half
+    rewrite double
+    rewrite pow_add
+    auto
+shortcut pow_by_halves (m n : Nat) : Eq (pow m n) (byHalves m n) := by
+  split n auto auto from_half
+
+theorem on_a_chessboard : Eq (pow 2 64) 18446744073709551616 := Eq.refl
+theorem last_digits : Eq (rest (pow 7 2001) 1000) 7 := Eq.refl

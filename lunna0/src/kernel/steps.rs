@@ -734,9 +734,11 @@ impl<'e> Checker<'e> {
         let Some((eq, of, a, b)) = eq else { return Err(self.reject("not-an-equation", None, Some(ty.clone()))) };
         let (from, to) = if back { (b, a) } else { (a, b) };
         let mut found = self.find(goal, from, 0)?.map(|at| (goal.clone(), at));
-        if found.is_none() {
-            let simple = self.simpler(goal)?;
-            found = self.find(&simple, from, 0)?.map(|at| (simple, at));
+        for form in [Self::simpler, Self::opened_form] {
+            if found.is_none() {
+                let goal = form(self, goal)?;
+                found = self.find(&goal, from, 0)?.map(|at| (goal, at));
+            }
         }
         let Some((goal, at)) = found else {
             let from = self.settled(from)?;

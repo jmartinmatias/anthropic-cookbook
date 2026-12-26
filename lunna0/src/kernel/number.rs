@@ -8,11 +8,11 @@
 //! that decides everything else. Only if they are equal may it skip the counting.
 //!
 //! Division can be written in too many ways for that. There, the kernel asks for a
-//! proof: a theorem that says what division is, and rests on nothing. See `licence`.
+//! proof: see `shortcut.rs`.
 use super::*;
 
 /// Lowest part first, with no zeros at the end.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Number(Vec<u32>);
 
 /// About 2,400 decimal digits.
@@ -169,10 +169,10 @@ pub(super) enum Role {
     Type { zero: Rc<str>, succ: Rc<str> },
     Zero(Rc<str>),
     Succ(Rc<str>),
-    /// A definition that is equal to the textbook one, or that has a licence.
+    /// A definition that is equal to the textbook one, or proved to be division.
     Fast(Op, Rc<str>),
-    /// A theorem that is the licence for a definition.
-    Licence(Op, Rc<str>),
+    /// A theorem that is a shortcut for this definition.
+    Shortcut(Rc<str>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -199,9 +199,6 @@ impl Op {
 impl Role {
     pub(super) fn operation(&self) -> Option<&'static str> {
         if let Role::Fast(op, _) = self { Some(op.name()) } else { None }
-    }
-    pub(super) fn licence(&self) -> Option<(&str, &'static str)> {
-        if let Role::Licence(op, of) = self { Some((of, op.name())) } else { None }
     }
 }
 
@@ -280,72 +277,6 @@ impl Env {
         })?;
         Some(Role::Fast(op, t.clone()))
     }
-
-    /// Does a theorem say what division is? It has to be, for a definition f,
-    /// `(q r s : T) -> Eq (f (add (mul (succ (add r s)) q) r) (succ (add r s))) q`,
-    /// or the same with r at the end, for the remainder. `r + s + 1` is any divisor but
-    /// 0, with any r below it, so this leaves one choice only for each f a b.
-    ///
-    /// Then f a b is that number, whether or not anybody has counted it out, and the
-    /// kernel may say so at once. If the theorem rested on an axiom, that could be false.
-    pub(super) fn licence(&self, ty: &Term) -> Option<(Op, Rc<str>, Rc<str>)> {
-        let mut inside = ty;
-        let mut over = vec![];
-        while let Node::Pi(_, a, b) = inside.node() {
-            over.push(a);
-            inside = b;
-        }
-        let (head, args) = inside.spine();
-        let (Node::Const(eq, levels), [t, left, right]) = (head.node(), &args[..]) else { return None };
-        let Node::Const(nat, _) = t.node() else { return None };
-        let is_nat = |t: &&Term| matches!(t.node(), Node::Const(c, _) if c == nat);
-        // With anything else there, such as a proof, it would hold under a condition only.
-        if !matches!(self.role(nat), Some(Role::Type { .. })) || !over.iter().all(is_nat) {
-            return None;
-        }
-        let two = |t: &Term, op: Op| match t.spine() {
-            (f, args) if args.len() == 2 => match f.node() {
-                Node::Const(c, _) if self.role(c) == Some(&Role::Fast(op, nat.clone())) => {
-                    Some((args[0].clone(), args[1].clone()))
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        let any = |t: &Term| if let Node::Var(i) = t.node() { Some(*i) } else { None };
-        // `succ (add r s)`, as r and s.
-        let divisor = |t: &Term| {
-            let Node::App(f, sum) = t.node() else { return None };
-            let Node::Const(c, _) = f.node() else { return None };
-            let (r, s) = two(sum, Op::Add).filter(|_| self.role(c) == Some(&Role::Succ(nat.clone())))?;
-            Some((any(&r)?, any(&s)?))
-        };
-        let (f, args) = left.spine();
-        let (Node::Const(f, _), [a, b]) = (f.node(), &args[..]) else { return None };
-        let (r, s) = divisor(b)?;
-        let (rounds, left_over) = two(a, Op::Add)?;
-        let (round, q) = two(&rounds, Op::Mul)?;
-        let q = any(&q)?;
-        if any(&left_over)? != r || divisor(&round)? != (r, s) || q == r || q == s || r == s {
-            return None;
-        }
-        let answer = any(right)?;
-        let op = if answer == q { Op::Div } else if answer == r { Op::Rest } else { return None };
-        let free = self.get(f).is_some_and(|d| d.kind == Kind::Def && d.levels.is_empty() && d.role.is_none());
-        let equal = levels[..] == [Level::num(1)] && Checker::new(self, &[], MATCH_BUDGET).is_equality(eq).unwrap_or(false);
-        (free && equal).then(|| (op, f.clone(), nat.clone()))
-    }
-
-    /// Lets the kernel compute what a theorem is a licence for.
-    pub(super) fn grant(&mut self, theorem: &str) {
-        let d = &self.decls[theorem];
-        if d.kind != Kind::Theorem || !d.assumptions.is_empty() {
-            return;
-        }
-        let Some((op, f, nat)) = self.licence(&d.ty) else { return };
-        self.decls.get_mut(&f).unwrap().role = Some(Role::Fast(op, nat));
-        self.decls.get_mut(theorem).unwrap().role = Some(Role::Licence(op, f));
-    }
 }
 
 impl Checker<'_> {
@@ -381,7 +312,7 @@ impl Checker<'_> {
     }
 
     /// Computes `t` as far as needed to see whether it is a fixed number.
-    fn number(&mut self, t: &Term) -> Res<Option<Number>> {
+    pub(super) fn number(&mut self, t: &Term) -> Res<Option<Number>> {
         let (mut t, mut above) = (self.whnf(t)?, 0);
         loop {
             self.tick()?;
@@ -401,12 +332,24 @@ impl Checker<'_> {
         }
     }
 
-    /// Computes `add 2 3` and the like at once.
+    /// Computes `add 2 3` and the like at once, and takes a shortcut where there is one.
     pub(super) fn fast(&mut self, t: &Term) -> Res<Option<Term>> {
+        let mut head = t;
+        while let Node::App(f, _) = head.node() {
+            head = f;
+        }
+        let Node::Const(name, _) = head.node() else { return Ok(None) };
+        let env = self.env;
+        let Some(d) = env.get(name) else { return Ok(None) };
+        if let Some(way) = &d.shortcut {
+            return self.take_shortcut(name, way, t);
+        }
+        let Some(Role::Fast(op, ty)) = &d.role else { return Ok(None) };
         let Node::App(f, b) = t.node() else { return Ok(None) };
         let Node::App(f, a) = f.node() else { return Ok(None) };
-        let Node::Const(name, _) = f.node() else { return Ok(None) };
-        let Some(Role::Fast(op, ty)) = self.env.role(name) else { return Ok(None) };
+        if !matches!(f.node(), Node::Const(..)) {
+            return Ok(None);
+        }
         let Some(b) = self.number(b)? else { return Ok(None) };
         let Some(a) = self.number(a)? else { return Ok(None) };
         self.steps += match op {
@@ -416,7 +359,7 @@ impl Checker<'_> {
         };
         self.tick()?;
         let n = match op {
-            // The licence says nothing about 0, so that is left to the definition.
+            // The proof says nothing about 0, so that is left to the definition.
             Op::Div | Op::Rest => match a.divide(&b) {
                 Some((times, rest)) => Some(if *op == Op::Div { times } else { rest }),
                 None => return Ok(None),

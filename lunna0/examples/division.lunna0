@@ -66,7 +66,7 @@ theorem many_rounds (r s q : Nat) :
 
 -- q rounds of r + s + 1 coins, and r more. That is every number there is, for every divisor
 -- but 0, so there is no way to be wrong about any of them.
-theorem div_is_division (q r s : Nat) :
+shortcut div_is_division (q r s : Nat) :
     Eq (div (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := by
   have full_rounds : Eq (rounds (add r s) (mul (Nat.succ (add r s)) q) 0 s) q
   | full_rounds use chain (many_rounds r s q 0) (zero_add q)
@@ -85,7 +85,7 @@ theorem sub_of_sum (m n : Nat) : Eq (sub (add m n) m) n := by
   | succ k ih
     rewrite succ_add
     use chain (sub_succ _ k) ih
-theorem rest_is_rest (q r s : Nat) :
+shortcut rest_is_rest (q r s : Nat) :
     Eq (rest (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) r := by
   let d := Nat.succ (add r s)
   have what : Eq (rest (add (mul d q) r) d) (sub (add (mul d q) r) (mul d (div (add (mul d q) r) d)))

@@ -1,6 +1,6 @@
 //! Numbers, fast arithmetic, and what a failed calculation reports.
 mod common;
-use common::{accept, declare, last, reject};
+use common::{accept, declare, last, reject, with_stack};
 use lunna::engine::{DEFAULT_BUDGET, Engine};
 use lunna::json::{Json, obj};
 use lunna::syntax;
@@ -113,30 +113,39 @@ fn a_failed_calculation_shows_the_part_that_is_off() {
 }
 
 const DIVISION: &str = include_str!("../examples/division.lunna0");
-const LICENCES: &str = include_str!("../referee/licences.lunna0");
+const SHORTCUTS: &str = include_str!("../referee/shortcuts.lunna0");
+const EXAMPLE: &str = include_str!("../examples/shortcuts.lunna0");
 
 /// The numbers and proofs of the division example.
 fn proofs() -> &'static str {
     &DIVISION[DIVISION.find("theorem chain").unwrap()..DIVISION.find("-- These need").unwrap()]
 }
 
-/// A theorem that says what division is, and rests on nothing, is a licence. All
-/// others in `licences.lunna0` are true, and look like one.
+/// What `shortcuts.lunna0` calls a cheat is true, but no way to compute. All others count.
 #[test]
-fn only_a_proof_gives_a_licence() {
+fn only_a_proof_makes_a_shortcut() {
     let mut e = Engine::default();
-    let mut given = vec![];
-    for (_, s) in syntax::split(&format!("{START}\n{}\n{LICENCES}", proofs())) {
-        let r = declare(&mut e, &s, DEFAULT_BUDGET);
+    let (mut given, mut refused) = (vec![], vec![]);
+    for (_, s) in syntax::split(&format!("{START}\n{}\n{SHORTCUTS}", proofs())) {
+        let mut r = declare(&mut e, &s, DEFAULT_BUDGET);
+        if r.str("verdict") == Some("rejected") {
+            refused.push(format!("{}: {}", r.str("name").unwrap(), r.str("code").unwrap()));
+            r = declare(&mut e, &s.replacen("shortcut", "theorem", 1), DEFAULT_BUDGET);
+        }
         assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
         if let Some(l) = r.get("from_now_on") {
-            given.push(format!("{}: {} is {}", r.str("name").unwrap(), l.str("name").unwrap(), l.str("computes_as").unwrap()));
+            given.push(format!("{} is {}", l.str("name").unwrap(), l.str("computes_as").unwrap()));
         }
     }
+    assert_eq!(given[..5], ["div is division", "rest is remainder", "big.div is division", "big.rest is remainder", "div_or_7 is division"]);
+    assert_eq!(given[5], "way.less is sub n m");
+    assert!(given[6].starts_with("way.power is Nat.rec") && given[7].starts_with("way.is_zero is Nat.rec") && given.len() == 8, "{given:?}");
     assert_eq!(
-        given,
-        ["div_is_division: div is division", "rest_is_rest: rest is remainder", "big.div_licence: big.div is division",
-         "big.rest_licence: big.rest is remainder", "div_or_7_licence: div_or_7 is division"]
+        refused,
+        ["by_axiom_cheat: shortcut-on-trust", "by_relation_cheat: not-a-shortcut", "by_condition_cheat: not-a-shortcut",
+         "only_q_r_cheat: not-a-shortcut", "only_r_s_cheat: not-a-shortcut", "spare_cheat: not-a-shortcut", "only_q_s_cheat: not-a-shortcut",
+         "way.by_axiom_cheat: shortcut-on-trust", "way.by_relation_cheat: not-a-shortcut", "way.turned_cheat: not-a-shortcut",
+         "way.same_twice_cheat: not-a-shortcut", "way.one_more_cheat: not-a-shortcut", "way.circle_cheat: shortcut-too-slow"]
     );
     let mut tries = 0;
     let mut is = |claim: &str| {
@@ -152,6 +161,62 @@ fn only_a_proof_gives_a_licence() {
     assert!(!is("Eq (only_q_s 7 2) 3"));
     assert!(!is("Eq (div_or_7 5 0) 0"));
     assert!(is("Eq (div_or_7 5 0) 7"));
+    assert!(is("Eq (way.less 2 5) 3") && !is("Eq (way.less 5 2) 3"));
+    assert!(is("Eq (way.power 3 4) 81") && !is("Eq (way.power 4 3) 81"));
+    assert!(is("Eq (way.is_zero 2 5) Bool.yes") && is("Eq (way.is_zero 5 2) Bool.no"));
+    assert!(is("Eq (way.turned 5 2) 3") && !is("Eq (way.turned 5 2) 0"));
+    assert!(!is("Eq (way.by_axiom 5 2) 2") && !is("Eq (way.same_twice 5 2) 2") && is("Eq (way.circle 5 2) 7"));
+}
+
+/// The example, and what it is like without the shortcuts.
+#[test]
+fn shortcuts_save_the_way() {
+    // The result for each name, with all shortcuts or with those for division only.
+    let run = |all: bool| with_stack(move || {
+        let mut e = Engine::default();
+        let texts = syntax::split(DIVISION).into_iter().map(|t| (true, t)).chain(syntax::split(EXAMPLE).into_iter().map(|t| (all, t)));
+        texts.map(|(keep, (_, s))| declare(&mut e, &if keep { s } else { s.replacen("shortcut", "theorem", 1) }, DEFAULT_BUDGET)).collect::<Vec<_>>()
+    });
+    let (with, without) = (run(true), run(false));
+    assert!(with.iter().all(|r| r.str("verdict") == Some("admitted")), "{with:?}");
+    let left: Vec<_> = without.iter().filter(|r| r.str("verdict") != Some("admitted")).map(|r| (r.str("name").unwrap(), r.str("verdict").unwrap())).collect();
+    assert_eq!(left, [("in_the_budget", "limit"), ("up_to_a_million", "limit")]);
+    let steps = |all: &[Json]| all.last().unwrap().get("steps").unwrap().to_string().parse::<u64>().unwrap();
+    assert!(steps(&with) * 20 < steps(&without));
+}
+
+/// Where the way to one value leads to another one twice, it is computed once.
+#[test]
+fn values_are_computed_once() {
+    let mut e = Engine::default();
+    let mut yes = |s: &str| assert_eq!(declare(&mut e, s, DEFAULT_BUDGET).str("verdict"), Some("admitted"), "{s}");
+    syntax::split(START).iter().for_each(|(_, s)| yes(s));
+    yes("def two (n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ r => add r r) n");
+    yes("shortcut t (n : Nat) : Eq (two n) (Nat.rec (fun _ => Nat) 1 (fun k _ => add (two k) (two k)) n) := by split n auto auto");
+    yes("theorem u : Eq (two 100) 1267650600228229401496703205376 := Eq.refl");
+}
+
+/// What can't be a shortcut, and that the answer says why. Nothing is left behind then.
+#[test]
+fn a_refused_shortcut_says_why() {
+    let mut e = Engine::default();
+    let mut check = |source: &str, code: &str| {
+        let r = declare(&mut e, source, DEFAULT_BUDGET);
+        assert_eq!(r.str("code").or(r.str("verdict")), Some(code), "{r}");
+        r
+    };
+    syntax::split(START).iter().for_each(|(_, s)| drop(check(s, "admitted")));
+    check("def twice (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ r => Nat.succ (Nat.succ r)) n", "admitted");
+    // Known before anything else is looked at.
+    check("shortcut t (m n : Nat) : Eq (add m n) (add2 n m) := Eq.refl", "already-fast");
+    check("shortcut t (n : Nat) : Eq (Nat.succ n) (add n 1) := Eq.refl", "not-a-shortcut");
+    // The right side may not have levels of its own, or be a function or a type.
+    check("shortcut t {u} (n : Nat) : Eq (twice n) ((fun (x : @Tag{u}) => twice n) @Tag.mk{u}) := Eq.refl", "not-a-shortcut");
+    check("def Change : Type := Nat -> Nat", "admitted");
+    check("def adds (n : Nat) : Change := fun m => add m (twice n)", "admitted");
+    check("shortcut t (n : Nat) : Eq (adds n) (fun m => add m (twice n)) := Eq.refl", "not-a-shortcut");
+    check("shortcut t (n : Nat) (never : False) : Eq (twice n) n := by split never", "not-a-shortcut");
+    check("shortcut t (n : Nat) : Eq (twice n) (twice (add 0 n)) := by rewrite zero_add auto", "shortcut-too-slow");
 }
 
 #[test]
@@ -164,9 +229,9 @@ fn division_is_fast_once_it_is_proved() {
     }
     let r = declare(&mut e, "theorem t : Split 1999999 24 83333 8 := Split.rule Eq.refl Eq.refl", DEFAULT_BUDGET);
     assert_eq!(r.get("differs_at").map(Json::to_string).unwrap(), r#"{"expected":"7","found":"8"}"#);
-    // The same without the licence.
+    // The same without the shortcut.
     let mut e = Engine::default();
-    let before = &DIVISION[..DIVISION.find("theorem div_is_division").unwrap()];
+    let before = &DIVISION[..DIVISION.find("shortcut div_is_division").unwrap()];
     syntax::split(before).iter().for_each(|(_, s)| drop(declare(&mut e, s, DEFAULT_BUDGET)));
     for (_, s) in &syntax::split(claims)[..3] {
         let r = declare(&mut e, s, DEFAULT_BUDGET);
@@ -174,9 +239,9 @@ fn division_is_fast_once_it_is_proved() {
     }
 }
 
-/// What a run has shown may turn out false later, so that is no licence either.
+/// What a run has shown may turn out false later, so that is no shortcut either.
 #[test]
-fn evidence_gives_no_licence() {
+fn evidence_makes_no_shortcut() {
     let mut e = Engine::default();
     let says = "Eq (almost_mul (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q";
     syntax::split(START).iter().for_each(|(_, s)| drop(declare(&mut e, s, DEFAULT_BUDGET)));
@@ -184,6 +249,8 @@ fn evidence_gives_no_licence() {
     let run = [("op", "run".into()), ("name", "tested".into()), ("command", "true".into()), ("exit", 0u64.into()), ("log_tail", "".into()), ("log_sha256", "".into())];
     let r = e.apply(&obj(run)).unwrap();
     assert_eq!(r.str("verdict"), Some("attested"), "{r}");
+    let r = declare(&mut e, &format!("shortcut t (q r s : Nat) : {says} := tested q r s"), DEFAULT_BUDGET);
+    assert_eq!(r.str("code"), Some("shortcut-on-trust"), "{r}");
     let r = declare(&mut e, &format!("theorem t (q r s : Nat) : {says} := tested q r s"), DEFAULT_BUDGET);
     assert_eq!((r.str("verdict"), r.get("from_now_on")), (Some("admitted"), None), "{r}");
     let r = declare(&mut e, "theorem u : Eq (almost_mul 7 2) 3 := Eq.refl", DEFAULT_BUDGET);

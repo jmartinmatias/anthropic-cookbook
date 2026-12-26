@@ -13,6 +13,7 @@ mod level;
 mod number;
 mod quotient;
 mod record;
+mod shortcut;
 mod steps;
 mod text;
 pub use data::{Added, DataDecl, DataType, Rule};
@@ -215,6 +216,7 @@ pub struct Decl {
     recursor: Option<Rc<data::Recursor>>,
     family: Option<Rc<data::Family>>,
     role: Option<number::Role>,
+    shortcut: Option<Rc<shortcut::Shortcut>>,
     record: Option<Rc<record::Record>>,
     order: usize,
     /// Every axiom and attested fact this rests on, at any depth.
@@ -368,7 +370,6 @@ impl Env {
         let value = value.filter(|_| kind == Kind::Def).cloned();
         let role = value.as_ref().and_then(|v| self.recognize(ty, v));
         self.insert(name, Decl { value, assumptions, role, ..Decl::new(kind, levels, ty) });
-        self.grant(name);
         Ok(steps)
     }
 
@@ -465,9 +466,9 @@ impl Decl {
         self.role.as_ref().and_then(number::Role::operation)
     }
 
-    /// The definition that is computed at once since this theorem was proved, and as what.
-    pub fn licence(&self) -> Option<(&str, &'static str)> {
-        self.role.as_ref().and_then(number::Role::licence)
+    /// The definition that this theorem is a shortcut for.
+    pub fn shortcut_for(&self) -> Option<&str> {
+        if let Some(number::Role::Shortcut(f)) = &self.role { Some(f) } else { None }
     }
 
     /// If this is a recursor, how it computes: one rule for each constructor.
@@ -484,6 +485,7 @@ impl Decl {
             recursor: None,
             family: None,
             role: None,
+            shortcut: None,
             record: None,
             order: 0,
             assumptions: BTreeSet::new(),
@@ -507,6 +509,8 @@ struct Checker<'e> {
     /// Results of `whnf` and `proof_type`, by the address of the term and the
     /// context it stands in. The term is kept, so that the address stays its own.
     seen: HashMap<Place, (Term, Term)>,
+    /// What shortcuts gave, by function and inputs.
+    values: HashMap<(Rc<str>, Vec<Rc<Number>>), Term>,
     proofs: HashMap<Place, (Term, Option<Term>)>,
     ctx: Context,
     /// A number for each context that was entered, to tell them apart.
@@ -534,6 +538,7 @@ impl<'e> Checker<'e> {
             author: None,
             frees: vec![],
             seen: HashMap::new(),
+            values: HashMap::new(),
             proofs: HashMap::new(),
             ctx: vec![],
             ctx_id: 0,
