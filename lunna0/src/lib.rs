@@ -4,7 +4,8 @@ pub mod json;
 pub mod kernel;
 pub mod ledger;
 pub mod sha256;
+pub mod signature;
 pub mod syntax;
 
 /// Goes into every record. Raise it whenever a verdict or message can change.
-pub const VERSION: &str = "lunna-0.3.0";
+pub const VERSION: &str = "lunna-0.4.0";

@@ -1,10 +1,12 @@
 //! Text to kernel terms and back. Not trusted for soundness, but it decides
 //! what a statement says, so read printed statements rather than comments.
 use crate::kernel::{Context, Node, Path, Term};
+use crate::signature;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-pub const KEYWORDS: [&str; 5] = ["axiom", "def", "theorem", "evidence", "goal"];
+pub const KEYWORDS: [&str; 6] =
+    ["axiom", "def", "theorem", "evidence", "approval", "goal"];
 const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
 
@@ -369,10 +371,24 @@ pub struct Parsed {
     pub has_value: bool,
     value: Option<Expr>,
     pub command: Option<String>,
+    /// Whose signature this approval needs.
+    pub key: Option<String>,
     /// The files that this evidence pins.
     pub files: Vec<String>,
     /// What it is about: when these change, the evidence expires.
     pub about: Vec<String>,
+}
+
+fn paths(p: &mut Parser) -> Result<Vec<String>, SyntaxError> {
+    let mut list = vec![];
+    while let Tok::Str(f) = p.peek().clone() {
+        p.next();
+        list.push(f);
+    }
+    if list.is_empty() {
+        return error(p.pos(), "expected a file or folder in quotes, such as \"tests/run.sh\"");
+    }
+    Ok(list)
 }
 
 pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
@@ -393,12 +409,26 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     let name = p.name()?;
     p.expect(":")?;
     let ty = p.expr()?;
-    let (mut value, mut command) = (None, None);
+    let (mut value, mut command, mut key) = (None, None, None);
     let (mut files, mut about) = (vec![], vec![]);
     match keyword.as_str() {
         "def" | "theorem" => {
             p.expect(":=")?;
             value = Some(p.expr()?);
+        }
+        "approval" => {
+            p.expect("by")?;
+            let pos = p.pos();
+            let Tok::Str(s) = p.next() else {
+                return error(pos, "expected a public key in quotes, such as \"ssh-ed25519 AAAA...\"");
+            };
+            key = signature::public_key(&s);
+            if key.is_none() {
+                return error(pos, "this is not a public key: paste the line of a .pub file, such as ~/.ssh/id_ed25519.pub");
+            }
+            // Approving nothing in particular would be a signed blank page.
+            p.expect("about")?;
+            about = paths(&mut p)?;
         }
         "evidence" => {
             p.expect("by")?;
@@ -408,16 +438,9 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
                 _ => return error(pos, "expected a command, such as \"cargo test\""),
             }
             for (word, list) in [("using", &mut files), ("about", &mut about)] {
-                if !p.is(word) {
-                    continue;
-                }
-                p.next();
-                while let Tok::Str(f) = p.peek().clone() {
+                if p.is(word) {
                     p.next();
-                    list.push(f);
-                }
-                if list.is_empty() {
-                    return error(p.pos(), "expected a file or folder, such as \"tests/run.sh\"");
+                    *list = paths(&mut p)?;
                 }
             }
         }
@@ -426,7 +449,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     if *p.peek() != Tok::End {
         return error(p.pos(), format!("unexpected {}", describe(p.peek())));
     }
-    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, files, about })
+    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, key, files, about })
 }
 
 impl Parsed {

@@ -3,6 +3,7 @@
 //! replay a history and get the same verdicts, failures included.
 use crate::json::{Json, obj};
 use crate::kernel::{Context, Env, Failure, Kind, Path, Term};
+use crate::signature;
 use crate::syntax::{self, Parsed, SyntaxError};
 use std::collections::BTreeMap;
 
@@ -15,6 +16,9 @@ const LOG_TAIL: usize = 4_000;
 pub struct Engine {
     env: Env,
     sealed: bool,
+    /// The hash of the seal's record, set by the ledger. Signatures name it, so
+    /// they count under this policy only.
+    pub(crate) policy: String,
     /// Goes up when something is admitted: a retry can then end differently.
     generation: u64,
     seq: u64,
@@ -37,7 +41,8 @@ struct Name {
 
 struct Evidence {
     ty: Term,
-    command: String,
+    /// What establishes it: a passing run, or the signature of a key's holder.
+    source: Source,
     /// Path and SHA-256 of each pinned file, as it was when declared.
     pins: Vec<(String, String)>,
     /// The files that it is about, and how they were when it passed.
@@ -45,8 +50,16 @@ struct Evidence {
     stamp: Vec<(String, String)>,
     /// The file whose change ended the last pass.
     expired: Option<String>,
+    /// How often it has expired. In the signed text, so that an old signature
+    /// can't bring back an old version.
+    round: u64,
     failed_runs: u64,
     last_run: Option<Json>,
+}
+
+enum Source {
+    Command(String),
+    Key(String),
 }
 
 /// Cuts a log to its end, where errors usually are.
@@ -72,7 +85,39 @@ impl Engine {
     }
 
     pub fn command(&self, name: &str) -> Option<&str> {
-        Some(&self.names.get(name)?.evidence.as_ref()?.command)
+        match &self.names.get(name)?.evidence.as_ref()?.source {
+            Source::Command(c) => Some(c),
+            Source::Key(_) => None,
+        }
+    }
+
+    /// The text that the holder of the key signs. It says what is approved, under
+    /// which policy, and for which exact files.
+    pub fn request(&self, name: &str, about: &[(String, String)]) -> Result<String, Json> {
+        let ev = self.names.get(name).and_then(|n| n.evidence.as_ref());
+        let Some(ev) = ev.filter(|e| matches!(e.source, Source::Key(_))) else {
+            return Err(refuse(name, "unknown-approval", "no such approval is declared", "Declare it before the seal."));
+        };
+        if !self.sealed {
+            return Err(refuse(name, "not-sealed", "the policy can still change, so there is nothing firm to approve", "Seal it first."));
+        }
+        if self.env.get(name).is_some() {
+            return Err(refuse(name, "already-established", "it is approved already", "Use the fact by its name."));
+        }
+        let mut text = format!(
+            "Lunna 0 approval\npolicy: {}\nname: {name}\nstatement: {}\nround: {}\n",
+            self.policy,
+            syntax::show(&ev.ty, &vec![]),
+            ev.round,
+        );
+        for path in &ev.about {
+            let hash = hash_of(about, path);
+            if hash.is_empty() {
+                return Err(subject_missing(name, path));
+            }
+            text += &format!("file: {hash} {path}\n");
+        }
+        Ok(text)
     }
 
     pub fn pins(&self, name: &str) -> &[(String, String)] {
@@ -126,6 +171,7 @@ impl Engine {
                 };
                 Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?, seen))
             }
+            "approve" => self.approve(need("name")?, &hashes(input, "about"), need("signature")?),
             "expire" => Ok(self.expire(need("name")?, &hashes(input, "about"))),
             "seal" => {
                 self.sealed = true;
@@ -142,7 +188,7 @@ impl Engine {
         let Some(ev) = self.names.get_mut(name).and_then(|n| n.evidence.as_mut()) else {
             return refuse(name, "unknown-evidence", "no such evidence is declared", "Declare it before the seal.");
         };
-        if ev.command != command {
+        if !matches!(&ev.source, Source::Command(c) if c == command) {
             return refuse(name, "wrong-command", "this is not the declared command", "Use `lunna run NAME`.");
         }
         if self.env.get(name).is_some() {
@@ -167,7 +213,7 @@ impl Engine {
         for path in &ev.about {
             let (before, after) = (hash_of(&seen.before, path), hash_of(&seen.after, path));
             if before.is_empty() {
-                return refuse(name, "subject-missing", format!("`{path}` can't be read, and this evidence is about it"), "Check the path. It counts from the ledger's folder.");
+                return subject_missing(name, path);
             }
             if before != after {
                 return refuse(name, "subject-changed", format!("`{path}` changed during the run, so it is unclear what was tested"), "Run it again while nothing else edits the file. If the command itself writes there, let it write elsewhere.");
@@ -182,19 +228,49 @@ impl Engine {
                 .with("failed_runs", ev.failed_runs)
                 .with("next", "Read the log and fix its cause. The fact stays unavailable until a run passes.");
         }
-        let ty = ev.ty.clone();
         let failed = ev.failed_runs;
-        ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(&seen.after, p).into())).collect();
-        ev.expired = None;
-        if self.env.add(name, Kind::Attested, &ty, None, MAX_BUDGET).is_err() {
+        self.establish(name, &seen.after, "attested").with("failed_runs", failed)
+    }
+
+    /// Makes a declared fact usable, for these files as they are.
+    fn establish(&mut self, name: &str, about: &[(String, String)], word: &str) -> Json {
+        let n = self.names.get_mut(name).unwrap();
+        let ev = n.evidence.as_mut().unwrap();
+        if self.env.add(name, Kind::Attested, &ev.ty, None, MAX_BUDGET).is_err() {
             return refuse(name, "internal", "the declared statement no longer checks", "Report this as a bug in Lunna.");
         }
+        ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(about, p).into())).collect();
+        ev.expired = None;
+        n.admitted = Some((self.seq, n.declared.clone().unwrap_or_default()));
         self.generation += 1;
-        let n = self.names.get_mut(name).unwrap();
-        n.admitted = Some((seq, n.declared.clone().unwrap_or_default()));
-        verdict("attested", name)
-            .with("statement", syntax::show(&ty, &vec![]))
-            .with("failed_runs", failed)
+        verdict(word, name).with("statement", syntax::show(&ev.ty, &vec![]))
+    }
+
+    /// The signature is checked here, so every replay checks it again.
+    fn approve(&mut self, name: &str, about: &[(String, String)], sig: &str) -> Result<Json, String> {
+        let text = match self.request(name, about) {
+            Ok(t) => t,
+            Err(refusal) => return Ok(refusal),
+        };
+        let Some(Source::Key(key)) = self.names[name].evidence.as_ref().map(|e| &e.source) else {
+            unreachable!("`request` has checked this");
+        };
+        if !signature::verify(key, &text, sig)? {
+            return Ok(refuse(
+                name,
+                "bad-signature",
+                "this is not the key holder's signature on the current request",
+                &format!("The files, policy or round may have changed since it was signed. Make a new one with `lunna request {name}`."),
+            ));
+        }
+        Ok(self.establish(name, about, "approved"))
+    }
+
+    fn how_to_get(&self, name: &str) -> String {
+        match self.command(name) {
+            Some(_) => format!("Run `lunna run {name}`"),
+            None => format!("Run `lunna request {name}`, have the key's holder sign it, and run `lunna approve {name}`"),
+        }
     }
 
     /// Ends a pass whose subject has changed, and all that was built on it.
@@ -205,6 +281,7 @@ impl Engine {
             let (path, _) = ev.stamp.iter().find(|(p, h)| hash_of(now, p) != h)?.clone();
             ev.stamp.clear();
             ev.last_run = None;
+            ev.round += 1;
             ev.expired = Some(path.clone());
             Some(path)
         });
@@ -220,10 +297,10 @@ impl Engine {
         self.generation += 1;
         let others = gone.iter().filter(|g| &***g != name).map(|g| (&**g).into());
         verdict("expired", name)
-            .with("message", format!("`{path}` has changed since this passed"))
+            .with("message", format!("`{path}` has changed since this was established"))
             .with("file_changed", path)
             .with("taken_back", others.collect::<Vec<Json>>())
-            .with("next", format!("Run `lunna run {name}`, and then check the proofs again."))
+            .with("next", format!("{}, and then check the proofs again.", self.how_to_get(name)))
     }
 
     // ---- declarations
@@ -308,20 +385,26 @@ impl Engine {
             "theorem" => Kind::Theorem,
             // Goals and evidence state something without making it usable yet.
             _ => {
-                let prop_only = p.command.is_some();
+                let by = match (&p.command, &p.key) {
+                    (Some(c), _) => Some(Source::Command(c.clone())),
+                    (_, Some(k)) => Some(Source::Key(k.clone())),
+                    _ => None,
+                };
+                let prop_only = by.is_some();
                 self.env.check_statement(&ty, prop_only, budget).map_err(fail)?;
                 let n = self.names.entry(name.into()).or_default();
                 n.declared = Some(source.into());
-                match &p.command {
-                    Some(c) => {
+                match by {
+                    Some(source) => {
                         n.evidence =
                             Some(Evidence {
                                 ty,
-                                command: c.clone(),
+                                source,
                                 pins,
                                 about: p.about.clone(),
                                 stamp: vec![],
                                 expired: None,
+                                round: 0,
                                 failed_runs: 0,
                                 last_run: None,
                             })
@@ -348,7 +431,11 @@ impl Engine {
         for a in self.env.get(name).iter().flat_map(|d| &d.assumptions) {
             if self.env.get(a).is_some_and(|d| d.kind == Kind::Attested) {
                 let record = self.names[&**a].admitted.as_ref().unwrap().0;
-                attested.push(obj([("name", (&**a).into()), ("record", record.into())]));
+                let mut j = obj([("name", (&**a).into()), ("record", record.into())]);
+                if self.command(a).is_none() {
+                    j = j.with("signed", true);
+                }
+                attested.push(j);
             } else {
                 assumed.push((&**a).into());
             }
@@ -370,6 +457,14 @@ impl Engine {
             return at(refuse(name, "unknown-name", e.message, "Check the spelling, or declare it earlier in the file."));
         };
         if let Some(ev) = &n.evidence {
+            let how = format!("{}.", self.how_to_get(missing));
+            let Source::Command(command) = &ev.source else {
+                let why = match &ev.expired {
+                    Some(f) => format!("`{missing}` needs a new signature, since `{f}` has changed"),
+                    None => format!("`{missing}` needs its key holder's signature first"),
+                };
+                return at(refuse(name, "approval-missing", why, &how));
+            };
             return at(refuse(
                 name,
                 "evidence-missing",
@@ -377,9 +472,9 @@ impl Engine {
                     Some(f) => format!("`{missing}` needs a new passing run, since `{f}` has changed"),
                     None => format!("`{missing}` needs a passing run of its command first"),
                 },
-                &format!("Run `lunna run {missing}`."),
+                &how,
             ))
-            .with("command", ev.command.as_str())
+            .with("command", command.as_str())
             .with("last_run", ev.last_run.clone().unwrap_or(Json::Null));
         }
         if let Some((record, code)) = &n.last_failure {
@@ -420,10 +515,14 @@ impl Engine {
                 }
                 goals.push(failure(j));
             } else if let Some(ev) = &n.evidence {
+                let (kind, source) = match &ev.source {
+                    Source::Command(c) => ("command", c),
+                    Source::Key(k) => ("signed_by", k),
+                };
                 evidence.push(obj([
                     ("name", name.as_str().into()),
                     ("statement", syntax::show(&ev.ty, &vec![]).into()),
-                    ("command", ev.command.as_str().into()),
+                    (kind, source.as_str().into()),
                     ("pins", ev.pins.iter().map(|(p, _)| p.as_str().into()).collect::<Vec<Json>>().into()),
                     ("about", ev.about.iter().map(|p| p.as_str().into()).collect::<Vec<Json>>().into()),
                     ("passed", n.admitted.is_some().into()),
@@ -451,6 +550,10 @@ fn hashes(input: &Json, key: &str) -> Vec<(String, String)> {
     l.iter()
         .map(|f| (f.str("path").unwrap_or("").into(), f.str("sha256").unwrap_or("").into()))
         .collect()
+}
+
+fn subject_missing(name: &str, path: &str) -> Json {
+    refuse(name, "subject-missing", format!("`{path}` can't be read, and this is about it"), "Check the path. It counts from the ledger's folder.")
 }
 
 fn hash_of<'a>(files: &'a [(String, String)], path: &str) -> &'a str {

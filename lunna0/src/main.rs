@@ -1,14 +1,16 @@
 use lunna::engine::{DEFAULT_BUDGET, MAX_BUDGET, tail};
 use lunna::json::{Json, obj};
 use lunna::ledger::Ledger;
-use lunna::{sha256, syntax};
+use lunna::{sha256, signature, syntax};
 use std::path::Path;
 use std::process::{Command, exit};
 
 const USAGE: &str = "\
 lunna check FILE    judge every declaration of FILE and record the results
 lunna run NAME      run the command of a declared evidence and record its outcome
-lunna seal          freeze the policy: no new axiom, evidence or goal after this
+lunna request NAME  write the text that an approval's key holder has to sign
+lunna approve NAME  check the signature on it and record the approval
+lunna seal          freeze the policy: no new assumption or goal after this
 lunna status        goals, evidence and failures so far (exit 0 when done)
 lunna replay        re-judge the whole history from its inputs
 
@@ -52,6 +54,8 @@ fn run() -> i32 {
     let done = match words[..] {
         ["check", file] => check(file, &path, &actor, budget),
         ["run", name] => run_evidence(name, &path, &actor),
+        ["request", name] => request(name, &path, &actor),
+        ["approve", name] => approve(name, &path, &actor),
         ["seal"] => Ledger::open(&path, false).and_then(|mut l| {
             println!("{}", l.append(&actor, obj([("op", "seal".into())]))?.with("anchor", l.head()));
             Ok(0)
@@ -138,7 +142,7 @@ fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
         (e.command(name).map(String::from), e.pins(name).to_vec(), e.about(name).to_vec())
     };
     let Some(command) = command else {
-        return Ok(usage(&format!("no evidence `{name}` is declared")));
+        return Ok(usage(&format!("no evidence `{name}` with a command is declared")));
     };
     let read_pins = || fingerprints(path, pins.iter().map(|(p, _)| p));
     let read_about = || fingerprints(path, about.iter());
@@ -173,6 +177,52 @@ fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
     Ok((r.str("verdict") != Some("attested")) as i32)
 }
 
+fn read_about(ledger: &Ledger, name: &str, path: &str) -> Json {
+    fingerprints(path, ledger.engine.about(name).iter())
+}
+
+fn request(name: &str, path: &str, actor: &str) -> Result<i32, String> {
+    let ledger = open_fresh(path, false, actor)?;
+    let text = match ledger.engine.request(name, &from_json(&read_about(&ledger, name, path))) {
+        Ok(t) => t,
+        Err(refusal) => {
+            println!("{refusal}");
+            return Ok(1);
+        }
+    };
+    let file = folder(path).join(format!("{name}.request"));
+    std::fs::write(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let file = file.display().to_string();
+    println!("{}", obj([
+        ("verdict", "requested".into()),
+        ("name", name.into()),
+        ("text", text.into()),
+        ("sign_with", format!("ssh-keygen -Y sign -n {} -f YOUR_KEY '{file}'", signature::PURPOSE).into()),
+        ("next", format!("Put the signature at {file}.sig, and run `lunna approve {name}`.").into()),
+    ]));
+    Ok(0)
+}
+
+fn approve(name: &str, path: &str, actor: &str) -> Result<i32, String> {
+    let file = folder(path).join(format!("{name}.request.sig"));
+    let sig = match std::fs::read_to_string(&file) {
+        Ok(s) if s.len() <= 20_000 => s,
+        Ok(_) => return Ok(usage(&format!("{}: too long for a signature", file.display()))),
+        Err(e) => return Ok(usage(&format!("{}: {e}", file.display()))),
+    };
+    let mut ledger = open_fresh(path, false, actor)?;
+    let about = read_about(&ledger, name, path);
+    let input = obj([
+        ("op", "approve".into()),
+        ("name", name.into()),
+        ("about", about),
+        ("signature", sig.into()),
+    ]);
+    let r = ledger.append(actor, input)?;
+    println!("{r}");
+    Ok((r.str("verdict") != Some("approved")) as i32)
+}
+
 /// Commands and file names count from the ledger's folder, so that lunna gives
 /// the same answer wherever it is called from.
 fn folder(ledger: &str) -> &Path {
@@ -187,6 +237,12 @@ fn as_json(files: &[(String, String)]) -> Json {
         obj([("path", p.as_str().into()), ("sha256", h.as_str().into())])
     };
     Json::List(files.iter().map(one).collect())
+}
+
+fn from_json(files: &Json) -> Vec<(String, String)> {
+    let Json::List(l) = files else { return vec![] };
+    let get = |f: &Json, k: &str| f.str(k).unwrap_or("").to_string();
+    l.iter().map(|f| (get(f, "path"), get(f, "sha256"))).collect()
 }
 
 fn fingerprints<'a>(ledger: &str, paths: impl Iterator<Item = &'a String>) -> Json {

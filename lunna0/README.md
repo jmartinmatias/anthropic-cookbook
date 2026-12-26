@@ -5,10 +5,12 @@ record that can be replayed, and a claim is accepted only with a proof that name
 what it rests on.
 
 It is written from scratch in Rust with no dependencies: the kernel, the parser,
-the JSON and the SHA-256 are all here to read. It is version 0, an experiment.
+the JSON and the SHA-256 are all here to read. The one exception is on purpose: signatures
+are checked by OpenSSH's `ssh-keygen`. It is version 0, an experiment.
 
 ```sh
 cargo build --release
+sh examples/approval_demo.sh   # an agent tries to sign as the boss
 sh examples/demo.sh      # an agent tries to ship a build whose tests fail
 cargo test
 ```
@@ -47,6 +49,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
 | `... about "path" "path"` | and it expires when one of these changes after the pass |
+| `approval N : T by "public key" about "path"` | true once the key's holder signs it, for these exact files |
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
@@ -58,7 +61,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 
 | Verdict | Meaning |
 |---|---|
-| `admitted`, `declared`, `attested`, `sealed`, `unchanged` | go on |
+| `admitted`, `declared`, `attested`, `approved`, `sealed`, `unchanged` | go on |
 | `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next` |
 | `incomplete` | right so far: `goals` lists what each hole needs and what is at hand |
 | `limit` | out of steps, which says nothing about right or wrong |
@@ -79,6 +82,7 @@ it can serve as an agent's finish condition.
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
+| `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
 | `src/ledger.rs` | the hash chain; replays it on each opening | the history |
 
 Start with `infer` in the kernel: it is the whole logic, one rule for each kind of term.
@@ -88,6 +92,21 @@ types compute to the same thing.
 The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, layered
 universes and definitions. So far there are no data types, no induction and no
 universe variables. That is why it can't read Mathlib yet.
+
+## Approvals
+
+1. `lunna request NAME` writes `NAME.request`: the policy, the statement and the
+   fingerprints of the files.
+2. The key's holder reads it and signs it: `ssh-keygen -Y sign -n lunna0 -f KEY NAME.request`.
+3. `lunna approve NAME` checks `NAME.request.sig` and records it.
+
+A signature counts for one policy, one version of the files, and once: after a change, going
+back to the old version needs a new one. Every replay checks it again.
+
+A signature is worth as much as its key is safe. Keep the key where the agent can't use it:
+on another machine, or on a hardware key that needs a touch. An `ssh-agent` that the agent
+can reach will sign for it. The holder approves fingerprints, so they should run
+`lunna request` on their own copy of the files, the one they have read, and compare.
 
 ## Files and folders
 
@@ -109,7 +128,9 @@ folder that holds the ledger itself, since each record changes it.
 - **The ledger shows edits, but does not prevent a rewrite.** Someone who can write the
   file can build a new history. Keep the `anchor` that `seal` prints somewhere else, and
   check with `lunna replay --anchor HASH`.
-- **`--actor` is a label**, not a login.
+- **`--actor` is a label**, not a login. Use `approval` where it matters who said yes.
+- **An agent that can replace the `lunna` program can make it say anything.** Before you act
+  on an answer, get it from a copy that the agent can't write to.
 - **Logs are stored as they are**, up to 4,000 characters, secrets included.
 - **The kernel is new.** It has been tested, including against false proofs, but it has
   been neither proved correct nor compared with Lean's kernel on the same input.

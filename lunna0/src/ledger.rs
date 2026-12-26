@@ -49,13 +49,22 @@ impl Ledger {
         if result != get("result")? {
             return Err("replaying it gives another result than the one recorded".into());
         }
+        let is_seal = result.str("verdict") == Some("sealed");
         let (text, hash) = self.seal_record(actor, input, result);
         // Compares the whole line, so nothing can hide in extra fields.
         if text != line {
             return Err("its text, order or hash does not fit the chain".into());
         }
-        self.hashes.push(hash);
+        self.push(hash, is_seal);
         Ok(())
+    }
+
+    fn push(&mut self, hash: String, is_seal: bool) {
+        // The first seal is the policy's name. Sealing again changes nothing.
+        if is_seal && self.engine.policy.is_empty() {
+            self.engine.policy = hash.clone();
+        }
+        self.hashes.push(hash);
     }
 
     fn seal_record(&self, actor: &str, input: Json, result: Json) -> (String, String) {
@@ -79,7 +88,7 @@ impl Ledger {
             .write_all(format!("{line}\n").as_bytes())
             .and_then(|_| self.file.sync_data())
             .map_err(|e| format!("could not write the ledger: {e}"))?;
-        self.hashes.push(hash);
+        self.push(hash, result.str("verdict") == Some("sealed"));
         Ok(result.with("record", self.engine.seq()))
     }
 }
