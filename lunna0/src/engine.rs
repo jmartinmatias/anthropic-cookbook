@@ -5,7 +5,7 @@ use crate::export;
 use crate::json::{Json, obj};
 use crate::kernel::{Added, Context, DataDecl, Env, Failure, Kind, Path, Term};
 use crate::signature;
-use crate::syntax::{self, Parsed, SyntaxError};
+use crate::syntax::{self, Known, LeftOut, Parsed, SyntaxError};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -27,6 +27,8 @@ pub struct Engine {
     names: BTreeMap<String, Name>,
     /// For a type that came by `with`: the first type of that declaration.
     first: BTreeMap<String, String>,
+    /// The arguments that are left out where a name is used.
+    left_out: BTreeMap<Rc<str>, LeftOut>,
     /// Source of each failed try, with its generation and record number.
     tried: BTreeMap<String, (u64, u64)>,
 }
@@ -88,6 +90,22 @@ impl Engine {
         self.seq
     }
 
+    /// What the text has to know about a name in force.
+    pub fn known(&self, name: &str) -> Option<Known> {
+        let levels = self.env.get(name)?.levels.len();
+        Some(Known { levels, left_out: self.left_out.get(name).cloned().unwrap_or_default() })
+    }
+
+    /// The statement of a name, with braces around what is left out for it.
+    fn statement(&self, name: &str, ty: &Term) -> String {
+        let left_out = self.left_out.get(name).cloned().unwrap_or_default();
+        syntax::show_type(ty, &vec![], &left_out, &|n| self.known(n))
+    }
+    /// In an explanation, where what a term says counts more than its wording.
+    fn show_in(&self, t: &Term, ctx: &Context) -> String {
+        syntax::show(&self.env.tidy(t), ctx, &|n| self.known(n))
+    }
+
     pub fn command(&self, name: &str) -> Option<&str> {
         match &self.names.get(name)?.evidence.as_ref()?.source {
             Source::Command(c) => Some(c),
@@ -111,7 +129,7 @@ impl Engine {
         let mut text = format!(
             "Lunna 0 approval\npolicy: {}\nname: {name}\nstatement: {}\nround: {}\n",
             self.policy,
-            syntax::show(&ev.ty, &vec![]),
+            self.statement(name, &ev.ty),
             ev.round,
         );
         for path in &ev.about {
@@ -152,8 +170,8 @@ impl Engine {
             .collect();
         all.sort();
         let line = |source: &str| -> Option<String> {
-            let p = syntax::parse(source).ok()?;
-            let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
+            let mut p = syntax::parse(source).ok()?;
+            let known = |n: &str| self.known(n);
             if let Some((eq, _)) = p.equality() {
                 return export::quotient(&self.env, &p.name, eq);
             }
@@ -275,7 +293,7 @@ impl Engine {
         ev.expired = None;
         n.admitted = Some((self.seq, n.declared.clone().unwrap_or_default()));
         self.generation += 1;
-        verdict(word, name).with("statement", syntax::show(&ev.ty, &vec![]))
+        verdict(word, name).with("statement", self.statement(name, &self.env.get(name).unwrap().ty))
     }
 
     /// The signature is checked here, so every replay checks it again.
@@ -348,7 +366,7 @@ impl Engine {
         };
         let mut result = match parsed {
             Err(e) => self.syntax_error(&name, e),
-            Ok(p) => self.judge(&p, source, budget, files).unwrap_or_else(|failure| failure),
+            Ok(mut p) => self.judge(&mut p, source, budget, files).unwrap_or_else(|failure| failure),
         };
         let v = result.str("verdict").unwrap_or("").to_string();
         if matches!(v.as_str(), "admitted" | "declared") {
@@ -370,12 +388,12 @@ impl Engine {
 
     fn judge(
         &mut self,
-        p: &Parsed,
+        p: &mut Parsed,
         source: &str,
         budget: u64,
         files: &[(String, String)],
     ) -> Result<Json, Json> {
-        let name = p.name.as_str();
+        let name = &*p.name.clone();
         let entry = self.names.get(name);
         let proof = p.has_value;
         // These assume nothing, so they are as harmless as a definition.
@@ -403,22 +421,21 @@ impl Engine {
             return Err(refuse(name, "name-taken", format!("`{name}` is already declared"), "Choose another name. Records are never replaced."));
         }
 
-        let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
-        let fail = |f| report(p, f, budget);
         if brings {
             let added = if let Some((eq, pos)) = p.equality() {
-                if known(eq).is_none() {
+                if self.known(eq).is_none() {
                     return Err(self.syntax_error(name, SyntaxError::unknown(eq, pos)));
                 }
                 self.env.add_quotient(name, eq, budget)
             } else {
-                let types = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
+                let types = p.resolve_data(&|n| self.known(n)).map_err(|e| self.syntax_error(name, e))?;
                 self.env.add_data(&DataDecl { levels: &p.levels, params: p.params, types: &types }, budget)
             };
-            let Added { steps, names } = added.map_err(fail)?;
+            let Added { steps, names } = added.map_err(|f| self.report(p, f, budget))?;
             let seq = self.seq;
             self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
-            let show = |n: &str| syntax::show(&self.env.get(n).unwrap().ty, &vec![]);
+            self.left_out.extend(p.brings_left_out());
+            let show = |n: &str| self.statement(n, &self.env.get(n).unwrap().ty);
             let part = |n: &Rc<str>| -> Json {
                 let levels = &self.env.get(n).unwrap().levels;
                 let levels = if levels.is_empty() { String::new() } else { format!(" {{{}}}", levels.join(", ")) };
@@ -431,7 +448,9 @@ impl Engine {
                 .with("steps", steps)
                 .with("rests_on", self.rests_on(name)));
         }
-        let (ty, value) = p.resolve(&known).map_err(|e| self.syntax_error(name, e))?;
+        let (ty, value) = p.resolve(&|n| self.known(n)).map_err(|e| self.syntax_error(name, e))?;
+        let p = &*p;
+        let fail = |f| self.report(p, f, budget);
         let levels = &p.levels;
         // Its result is only a proposal. All that follows checks it.
         let (ty, value) = self.env.solve(levels, &ty, value.as_ref(), budget).map_err(fail)?;
@@ -456,7 +475,8 @@ impl Engine {
                 }
             }
         }
-        let shown = syntax::show(&ty, &vec![]);
+        let left_out = p.brings_left_out();
+        let shown = syntax::show_type(&ty, &vec![], &left_out[0].1, &|n| self.known(n));
         let kind = match p.keyword.as_str() {
             "axiom" => Kind::Axiom,
             "def" => Kind::Def,
@@ -472,6 +492,7 @@ impl Engine {
                 self.env.check_statement(levels, &ty, prop_only, budget).map_err(fail)?;
                 let n = self.names.entry(name.into()).or_default();
                 n.declared = Some(source.into());
+                self.left_out.extend(left_out);
                 match by {
                     Some(source) => {
                         n.evidence =
@@ -492,9 +513,10 @@ impl Engine {
                 return Ok(verdict("declared", name).with("kind", p.keyword.as_str()).with("statement", shown));
             }
         };
-        let steps = self.env.add(name, kind, levels, &ty, value.as_ref(), budget).map_err(fail)?;
+        let steps = self.env.add(name, kind, levels, &ty, value.as_ref(), budget).map_err(|f| self.report(p, f, budget))?;
         let seq = self.seq;
         self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
+        self.left_out.extend(left_out);
         let mut result = verdict("admitted", name).with("kind", p.keyword.as_str()).with("statement", shown);
         if let Some(op) = self.env.get(name).and_then(|d| d.fast()) {
             result = result.with("computes_as", op);
@@ -597,7 +619,7 @@ impl Engine {
                 done &= closed;
                 let mut j = obj([
                     ("name", name.as_str().into()),
-                    ("statement", syntax::show(goal, &vec![]).into()),
+                    ("statement", self.statement(name, goal).into()),
                     ("closed", closed.into()),
                 ]);
                 if closed {
@@ -611,7 +633,7 @@ impl Engine {
                 };
                 evidence.push(obj([
                     ("name", name.as_str().into()),
-                    ("statement", syntax::show(&ev.ty, &vec![]).into()),
+                    ("statement", self.statement(name, &ev.ty).into()),
                     (kind, source.as_str().into()),
                     ("pins", ev.pins.iter().map(|(p, _)| p.as_str().into()).collect::<Vec<Json>>().into()),
                     ("about", ev.about.iter().map(|p| p.as_str().into()).collect::<Vec<Json>>().into()),
@@ -666,57 +688,66 @@ fn second_word(source: &str) -> String {
 
 // ------------------------------------------------------ kernel failures
 
-fn report(p: &Parsed, failure: Failure, budget: u64) -> Json {
-    let name = p.name.as_str();
-    match failure {
-        Failure::Limit => verdict("limit", name)
-            .with("code", "budget-spent")
-            .with("budget", budget)
-            .with("message", "the check ran out of steps, which says nothing about whether the text is right")
-            .with("next", "Split it into smaller theorems, whose proofs are never unfolded. If this used a small --budget, raise it."),
-        Failure::Incomplete(goals) => {
-            let goals: Vec<Json> = goals
-                .into_iter()
-                .map(|g| {
+impl Engine {
+    fn report(&self, p: &Parsed, failure: Failure, budget: u64) -> Json {
+        let name = p.name.as_str();
+        match failure {
+            Failure::Limit => verdict("limit", name)
+                .with("code", "budget-spent")
+                .with("budget", budget)
+                .with("message", "the check ran out of steps, which says nothing about whether the text is right")
+                .with("next", "Split it into smaller theorems, whose proofs are never unfolded. If this used a small --budget, raise it."),
+            Failure::Incomplete(goals) => {
+                let left_out = goals.iter().any(|g| g.left_out);
+                let mut all: Vec<Json> = vec![];
+                for g in goals {
+                    let kind = if g.left_out { "left_out" } else { "hole" };
                     let j = obj([
-                        ("hole", (&*g.name).into()),
-                        ("wanted", syntax::show(&g.ty, &g.context).into()),
-                        ("have", context(&g.context)),
+                        (kind, (&*g.name).into()),
+                        ("wanted", self.show_in(&g.ty, &g.context).into()),
+                        ("have", self.context(&g.context)),
                     ]);
-                    place(j, &g.path, p)
-                })
-                .collect();
-            verdict("incomplete", name)
-                .with("goals", goals)
-                .with("next", "Replace each hole by a term of the wanted type.")
-        }
-        Failure::Rejected(r) => {
-            let (message, next) = explain(r.code);
-            let mut j = refuse(name, r.code, message, next);
-            if let Some(t) = &r.expected {
-                j = j.with("expected", syntax::show(t, &r.context));
+                    let j = place(j, &g.path, p);
+                    // What was worked out may repeat a hole.
+                    if !all.contains(&j) {
+                        all.push(j);
+                    }
+                }
+                let next = if left_out {
+                    "The rest doesn't say what `left_out` is. Write it: the type of a variable as in `fun (x : A) => ...`, and an argument after `@`, which lets you write all arguments of a name, as in `@f A x`. A `_` there is worked out."
+                } else {
+                    "Replace each hole by a term of the wanted type."
+                };
+                verdict("incomplete", name).with("goals", all).with("next", next)
             }
-            if let Some(t) = &r.found {
-                j = j.with("found", syntax::show(t, &r.context));
+            Failure::Rejected(r) => {
+                let (message, next) = explain(r.code);
+                let mut j = refuse(name, r.code, message, next);
+                if let Some(t) = &r.expected {
+                    j = j.with("expected", self.show_in(t, &r.context));
+                }
+                if let Some(t) = &r.found {
+                    j = j.with("found", self.show_in(t, &r.context));
+                }
+                if let Some((want, got)) = &r.inside {
+                    j = j
+                        .with("differs_at", obj([
+                            ("expected", self.show_in(want, &r.context).into()),
+                            ("found", self.show_in(got, &r.context).into()),
+                        ]));
+                }
+                place(j.with("have", self.context(&r.context)), &r.path, p)
             }
-            if let Some((want, got)) = &r.inside {
-                j = j
-                    .with("differs_at", obj([
-                        ("expected", syntax::show(want, &r.context).into()),
-                        ("found", syntax::show(got, &r.context).into()),
-                    ]));
-            }
-            place(j.with("have", context(&r.context)), &r.path, p)
         }
     }
-}
 
-fn context(ctx: &Context) -> Json {
-    let names = syntax::context_names(ctx);
-    let row = |i: usize| -> Json {
-        format!("{} : {}", names[i], syntax::show(&ctx[i].1, &ctx[..i].to_vec())).into()
-    };
-    Json::List((0..ctx.len()).map(row).collect())
+    fn context(&self, ctx: &Context) -> Json {
+        let names = syntax::context_names(ctx);
+        let row = |i: usize| -> Json {
+            format!("{} : {}", names[i], self.show_in(&ctx[i].1, &ctx[..i].to_vec())).into()
+        };
+        Json::List((0..ctx.len()).map(row).collect())
+    }
 }
 
 fn place(j: Json, path: &Path, p: &Parsed) -> Json {

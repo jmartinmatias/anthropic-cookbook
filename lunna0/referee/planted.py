@@ -4,7 +4,7 @@
 
 `alarm`: Lean refused something that the broken kernel accepted.
 `gap`: it refused something as mistyped that Lean accepted.
-`start`: the broken kernel fails on the start file already.
+`start`: it refused a part of the start file, or crashed, and there was no alarm.
 `harmless`: another check in the kernel stops the bug, so nothing false gets in.
 Exits with 0 if each bug ends as listed here.
 """
@@ -12,7 +12,7 @@ import concurrent.futures, os, pathlib, queue, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
-NUMBER, RECORD, QUOTIENT = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs"
+NUMBER, RECORD, QUOTIENT, FILL = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs", "src/kernel/fill.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
     ("alarm", "a type may take itself as input", DATA, "if self.mentions(&input, block.own)? {", "if false {"),
@@ -32,7 +32,7 @@ BUGS = [
     ("alarm", "numbers fit any data type", NUMBER, "_ => Err(self.reject(\"no-numbers\", None, None)),", "_ => Ok(constant(t)),"),
     ("alarm", "any two things of one type are equal", KERNEL, "if level.never_zero() {\n            return Ok(Some(false));", "if level.never_zero() {\n            return Ok(Some(true));"),
     ("alarm", "what may be a proof counts as one", KERNEL, "self.spending(|fuel| level.same(&Level::zero(), fuel)).map(Some)", "Ok(Some(true))"),
-    ("alarm", "a cast goes between different types", DATA, "self.equal(&proves, &ty)?.then_some(proof)", "{ let _ = proves; Some(proof) }"),
+    ("alarm", "a cast goes between different types", DATA, "c.equal(&proves, &ty)?.then_some(proof)", "{ let _ = proves; Some(proof) }"),
     ("alarm", "what a variable is gets mixed up", KERNEL, "if t.loose() == 0 { 0 } else { self.ctx_id }", "0"),
     ("alarm", "a proof gives out its witness", RECORD, "if of_proof && (j == i", "if false && of_proof && (j == i"),
     ("alarm", "a later part forgets which record it is from", RECORD, "if j == i {\n                return Ok(dom.clone());", "if j == i || !self.uses(cod, 0)? {\n                return Ok(dom.clone());"),
@@ -40,10 +40,10 @@ BUGS = [
     ("alarm", "records are equal by their first part", RECORD, "[r.params..].iter().enumerate()", "[r.params..].iter().enumerate().take(1)"),
     ("alarm", "records with one part are all equal", RECORD, "r.of == *c && r.fields == 0 && !r.recursive", "r.of == *c && r.fields <= 1 && !r.recursive"),
     ("alarm", "a record may hold itself", RECORD, "if r.recursive || !self.same_type", "if !self.same_type"),
-    ("alarm", "a recursor takes proofs apart", RECORD, "if self.is_prop(&ty)? == Some(true) {", "if false && self.is_prop(&ty)? == Some(true) {"),
-    ("start", "substitution captures", KERNEL, "Some(arg) => return self.shift(arg, depth, 0),", "Some(arg) => return Ok(arg.clone()),"),
+    ("alarm", "a recursor takes proofs apart", RECORD, "None | Some(Some(true))) {", "None) {"),
+    ("alarm", "substitution captures", KERNEL, "Some(arg) => return self.shift(arg, depth, 0),", "Some(arg) => return Ok(arg.clone()),"),
     ("alarm", "the wrong case is computed", DATA, "rule.constructor == *made_by && rule.params", "rule.params"),
-    ("start", "level arguments are swapped", KERNEL, "names.iter().position(|n| n == p)", "names.iter().rev().position(|n| n == p)"),
+    ("alarm", "level arguments are swapped", KERNEL, "names.iter().position(|n| n == p)", "names.iter().rev().position(|n| n == p)"),
     ("alarm", "a constructor may return an equal parameter", DATA, "if !self.identical(arg, p)? {", "if !self.equal(arg, p)? {"),
     ("alarm", "a constructor may hide its form", DATA, "match self.is_member(block, k, &rest)? {", "let rest = self.whnf(&rest)?;\n        match self.is_member(block, k, &rest)? {"),
     ("alarm", "a constructor may change the parameters", DATA, "if !self.identical(arg, p)? {", "if false && !self.identical(arg, p)? {"),
@@ -63,10 +63,15 @@ BUGS = [
     ("harmless", "the shared start of a recursor is not compared", DATA, "if Rc::ptr_eq(&dom.0, &wanted.0) => next,", "if dom.loose() == dom.loose() && wanted.loose() < u32::MAX => next,"),
     ("alarm", "an index counts as no index", DATA, "[only] if m.indices.is_empty() =>", "[only] =>"),
     ("harmless", "proofs of different statements are equal", KERNEL, "self.equal(&p, &q)\n", "{ let _ = (p, q); Ok(true) }\n"),
-    ("start", "a quotient may be used without a proof", QUOTIENT, "Term::app(var(3), var(1))]);", "Term::app(var(3), var(2))]);"),
+    ("alarm", "a quotient may be used without a proof", QUOTIENT, "Term::app(var(3), var(1))]);", "Term::app(var(3), var(2))]);"),
     ("alarm", "a quotient makes data out of claims", QUOTIENT, "ind.push((\"B\", pi(\"_\", quot(var(1), var(0)), prop())));", "ind.push((\"B\", pi(\"_\", quot(var(1), var(0)), sort(Level::param(&u)))));"),
     ("start", "a quotient computes to the wrong value", QUOTIENT, "[var(4), Term::app(var(2), var(0)), var(3)],", "[var(4), var(0), var(3)],"),
     ("harmless", "a constructor may leave out indices", DATA, "args.len() != params.len() + member.indices.len()", "args.len() < params.len()"),
+    # What the search comes up with is checked, so no bug in it can raise an alarm.
+    ("harmless", "what was left out may be missing in the end", KERNEL, "t.has_hole() || t.has_unknown();", "t.has_hole();"),
+    ("start", "the search agrees to everything", FILL, "c.compare(a, b))? {\n            return Ok(r);", "c.compare(a, b))? {\n            return Ok(r || true);"),
+    ("harmless", "the search forgets what is in scope", FILL, "places.get(&(i - depth)).map(|p| var(*p))", "Some(places.get(&(i - depth)).map_or(t.clone(), |p| var(*p)))"),
+    ("harmless", "the search takes answers of the wrong type", FILL, "if agree == Some(false) {\n            self.undo(before);\n        }\n        Ok(agree != Some(false))", "let _ = (agree, before);\n        Ok(true)"),
 ]
 
 
@@ -96,12 +101,12 @@ def plant_in(folder, bug, lean):
         with cases.open("w") as out:
             fuzz = [folder / "target/release/examples/fuzz", str(seed), "4000"]
             if subprocess.run(fuzz, stdout=out, stderr=subprocess.DEVNULL).returncode:
-                return "start"
+                found = "start"
         result = subprocess.run([lean, "--run", "referee/Referee.lean", cases], cwd=folder, capture_output=True, text=True)
         assert result.returncode in (0, 1), result.stderr
         if result.returncode == 1:
             return "alarm"
-        if "gap no:type-mismatch" in result.stdout:
+        if found == "harmless" and "gap no:type-mismatch" in result.stdout:
             found = "gap"
     return found
 

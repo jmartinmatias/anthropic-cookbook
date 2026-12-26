@@ -63,7 +63,7 @@ impl<'e> Checker<'e> {
         Err(self.reject("internal", None, None))
     }
 
-    fn uses(&mut self, t: &Term, i: u32) -> Res<bool> {
+    pub(super) fn uses(&mut self, t: &Term, i: u32) -> Res<bool> {
         if t.loose() <= i {
             return Ok(false);
         }
@@ -100,8 +100,11 @@ impl<'e> Checker<'e> {
         if whole.has_hole() {
             return Ok(None);
         }
-        let ty = self.type_of(whole)?;
-        if self.is_prop(&ty)? == Some(true) {
+        let proof = self.look(|c| {
+            let ty = c.type_of(whole)?;
+            c.is_prop(&ty)
+        });
+        if matches!(proof?, None | Some(Some(true))) {
             return Ok(None);
         }
         Ok(Some((0..r.fields as u32).map(|i| part(&r.of, i, whole)).collect()))

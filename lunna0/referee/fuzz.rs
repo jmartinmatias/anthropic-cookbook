@@ -528,8 +528,7 @@ impl Gen {
             }
         };
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
-        let (ty, value) = self.env.solve(&levels, &ty, Some(&value), BUDGET).ok().map(|(t, v)| (t, v.unwrap()))
-            .unwrap_or_else(|| (guess(&ty, &mut self.r), guess(&value, &mut self.r)));
+        let (ty, value) = self.solved(&levels, &ty, &value);
         let verdict = self.env.add(name, Kind::Def, &levels, &ty, Some(&value), BUDGET).map(|_| ());
         Some(format!("{} {}", verdict_word(verdict)?, export::declaration("def", name, &levels, &ty, Some(&value))))
     }
@@ -650,6 +649,38 @@ impl Gen {
         Some((pi(of.clone(), pi(of.clone(), claim)), lam(of.clone(), lam(of, proof))))
     }
 
+    /// Finds the levels, and what was left out in some of the texts. Whatever the
+    /// search comes up with is judged like any other term.
+    fn solved(&mut self, levels: &[Rc<str>], ty: &Term, value: &Term) -> (Term, Term) {
+        if self.r.chance(40) {
+            let mut gaps = 0;
+            let t = if self.r.chance(30) { self.with_gaps(ty, 0, &mut gaps) } else { ty.clone() };
+            let v = self.with_gaps(value, 0, &mut gaps);
+            if let Ok((t, Some(v))) = self.env.solve(levels, &t, Some(&v), BUDGET) {
+                return (t, v);
+            }
+        }
+        match self.env.solve(levels, ty, Some(value), BUDGET) {
+            Ok((t, v)) => (t, v.unwrap()),
+            Err(_) => (guess(ty, &mut self.r), guess(value, &mut self.r)),
+        }
+    }
+
+    fn with_gaps(&mut self, t: &Term, depth: usize, gaps: &mut u32) -> Term {
+        if self.r.chance(6) {
+            *gaps += 1;
+            let scope: Vec<Term> = (0..depth).rev().map(var).collect();
+            return apps(new(Node::Unknown(*gaps, "_".into())), &scope);
+        }
+        match t.node() {
+            Node::App(a, b) => Term::app(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth, gaps)),
+            Node::Lam(_, a, b) => lam(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth + 1, gaps)),
+            Node::Pi(_, a, b) => pi(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth + 1, gaps)),
+            Node::Part(of, i, a) => part_of(of, *i as usize, &self.with_gaps(a, depth, gaps)),
+            _ => t.clone(),
+        }
+    }
+
     fn try_term(&mut self, name: &str) -> Option<String> {
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
         let mut ctx = vec![];
@@ -689,10 +720,7 @@ impl Gen {
         if size(&ty) + size(&value) > 400 {
             return None;
         }
-        let (mut ty, mut value) = match self.env.solve(&levels, &ty, Some(&value), BUDGET) {
-            Ok((t, v)) => (t, v.unwrap()),
-            Err(_) => (guess(&ty, &mut self.r), guess(&value, &mut self.r)),
-        };
+        let (mut ty, mut value) = self.solved(&levels, &ty, &value);
         match self.r.below(12) {
             0 | 1 => value = self.spoiled(&value),
             2 => ty = self.spoiled(&ty),
@@ -1142,22 +1170,28 @@ fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Opt
 }
 
 fn main() {
-    std::thread::Builder::new().stack_size(1 << 30).spawn(run).unwrap().join().unwrap();
+    let all_good = std::thread::Builder::new().stack_size(1 << 30).spawn(run).unwrap().join().unwrap();
+    std::process::exit(if all_good { 0 } else { 1 });
 }
 
-fn run() {
+fn run() -> bool {
     let arg = |i: usize, or: u64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (seed, count) = (arg(1, 1), arg(2, 1000));
     let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], families: vec![], recursors: vec![], unknowns: 0, neat: false };
     // The same declarations go through the engine for the text and through `env`.
-    let mut engine = Engine::default();
+    let (mut engine, mut all_good) = (Engine::default(), true);
     for (_, source) in syntax::split(START) {
         let input = [("op", "declare".into()), ("source", source.as_str().into()), ("budget", DEFAULT_BUDGET.into())];
         let r = engine.apply(&obj(input)).unwrap();
-        assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
-        let p = syntax::parse(&source).ok().unwrap();
+        // Only with a planted bug. The comparison should still get to see that one.
+        if r.str("verdict") != Some("admitted") {
+            eprintln!("{r}");
+            all_good = false;
+            continue;
+        }
+        let mut p = syntax::parse(&source).ok().unwrap();
         let env = &mut g.env;
-        let known = |n: &str| env.get(n).map(|d| d.levels.len());
+        let known = |n: &str| engine.known(n);
         if let Some((eq, _)) = p.equality() {
             let names = env.add_quotient(&p.name, eq, DEFAULT_BUDGET).ok().unwrap().names;
             g.know(names);
@@ -1191,4 +1225,5 @@ fn run() {
             made += 1;
         }
     }
+    all_good
 }

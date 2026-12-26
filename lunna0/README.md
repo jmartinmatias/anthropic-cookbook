@@ -47,7 +47,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `def N : T := t` | define it; it can be unfolded |
 | `data N : T` and lines `\| c : T` | a data type with its constructors `N.c` and its recursor `N.rec` |
 | `with M : T` and lines `\| c : T` | after `data`: another type that holds the first one or is held by it |
-| `quotient Q by Eq` | brings `Q A r`: the type A, where what the relation r connects counts as the same |
+| `quotient Q by Eq` | brings `Q r`: the type of what the relation r compares, where what the relation r connects counts as the same |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
@@ -55,12 +55,25 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `approval N : T by "public key" about "path"` | true once the key's holder signs it, for these exact files |
 | `goal N : T` | must be proved, with exactly this statement |
 
-Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
+Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
 and so on, and `?name` for a hole. A comment starts with `--`.
 
 Arguments can stand before the colon: `def f (x : A) : B := t`. A name can take universe
-levels, as in `def id {u} (A : Sort u) (a : A) : A := a`. Where it is used, they are
-found from the context, or given: `id {1}`. `Prop` is `Sort 0`, and `Type u` is `Sort {u+1}`.
+levels, as in `def id {u} {A : Sort u} (a : A) : A := a`. `Prop` is `Sort 0`, and `Type u`
+is `Sort {u+1}`.
+
+Lunna 0 works out what the rest of the text already says:
+
+| You write | What is left out |
+|---|---|
+| `id 5` | arguments in braces, here `{A : Sort u}`, and levels |
+| `List.cons 5 List.nil` | for a constructor, all parameters of its type |
+| `fun x => t` | the type of x; `fun (x : A) => t` gives it |
+| `f _` | any one argument |
+
+`@id {1} Nat 5` is the same with nothing left out, and that is how answers are printed.
+What the text doesn't settle comes back as a goal. A statement is worked out before its
+proof is looked at, so a proof can't change what it proves.
 
 A recursor is both how to compute with a data type and how to do induction on it.
 `check` prints its type.
@@ -76,7 +89,7 @@ Then there is a recursor for each type that takes part: `Folder.rec` for folders
 `Folder.rec_1` for lists of folders. They share their cases, so one proof covers both.
 Write such a field out as `List Folder`: a form that only shows after computing is refused.
 
-A quotient treats different things as the same, like 1/2 and 2/4. `Q.mk A r a` is a, seen
+A quotient treats different things as the same, like 1/2 and 2/4. `Q.mk r a` is a, seen
 that way. `Q.lift` uses such a value through a function, and asks for a proof that the
 function gives the same for connected values. `Q.ind` proves what holds for all of them. That
 connected values are equal is an axiom, so it has to be in the policy: see `Quot.sound` in
@@ -105,7 +118,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 |---|---|
 | `admitted`, `declared`, `attested`, `approved`, `sealed`, `unchanged` | go on |
 | `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next`. `differs_at` is the computed part that is off |
-| `incomplete` | right so far: `goals` lists what each hole needs and what is at hand |
+| `incomplete` | right so far: `goals` lists what each `hole` needs, or what was `left_out` and isn't settled, and what is at hand |
 | `limit` | out of steps, which says nothing about right or wrong |
 | `run-failed` | the command failed |
 | `expired` | what a pass was about has changed: `taken_back` lists the proofs that fell with it |
@@ -127,6 +140,7 @@ it can serve as an agent's finish condition.
 | `src/kernel/quotient.rs` | quotients, which compute like recursors | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
+| `src/kernel/fill.rs` | works out what was left out | nothing: its answers are checked like any text |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
@@ -143,7 +157,7 @@ hold each other. Any two proofs of one statement are equal, so nothing can depen
 was given.
 
 Still missing, and needed to read Mathlib: a reader for its files, `let`, text in quotes
-and fast division. There are no implicit arguments and no tactics either.
+and fast division. There are no tactics either.
 
 ## The second opinion
 
@@ -158,9 +172,9 @@ Lean has one quotient, so only `quotient Quot by Eq` can be compared.
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
-`referee/planted.py` checks that silence means something. It plants 52 bugs in copies of
-the kernel: 38 raise an alarm, 7 fail at once, 6 are stopped by another check, and one
-shows because true things are refused.
+`referee/planted.py` checks that silence means something. It plants 56 bugs in copies of
+the kernel: 41 raise an alarm, 6 show because true things are refused, and 9 are stopped
+by another check. The three in `fill.rs` let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

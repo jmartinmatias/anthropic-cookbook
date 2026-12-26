@@ -198,13 +198,13 @@ fn outside_laws_hold_and_their_broken_versions_do_not() {
     assert_eq!(proved, 1 + 19); // refl, then the laws
     for wrong in [
         // constant returns its input
-        "theorem w : (A : Type) -> (c b : A) -> Eq A (constant A A c b) b := fun (A : Type) (c b : A) => refl A b",
+        "theorem w : (A : Type) -> (c b : A) -> @Eq A (constant A A c b) b := fun (A : Type) (c b : A) => refl A b",
         // flip changes nothing
-        "theorem w : (A B : Type) -> (f : A -> A -> B) -> Eq (A -> A -> B) (flip A A B f) f := fun (A B : Type) (f : A -> A -> B) => refl (A -> A -> B) f",
+        "theorem w : (A B : Type) -> (f : A -> A -> B) -> @Eq (A -> A -> B) (flip A A B f) f := fun (A B : Type) (f : A -> A -> B) => refl (A -> A -> B) f",
         // order does not matter in compose
-        "theorem w : (A : Type) -> (f g : A -> A) -> Eq (A -> A) (compose A A A f g) (compose A A A g f) := fun (A : Type) (f g : A -> A) => refl (A -> A) (compose A A A f g)",
+        "theorem w : (A : Type) -> (f g : A -> A) -> @Eq (A -> A) (compose A A A f g) (compose A A A g f) := fun (A : Type) (f g : A -> A) => refl (A -> A) (compose A A A f g)",
         // every function is the identity
-        "theorem w : (A : Type) -> (f : A -> A) -> Eq (A -> A) f (id A) := fun (A : Type) (f : A -> A) => refl (A -> A) f",
+        "theorem w : (A : Type) -> (f : A -> A) -> @Eq (A -> A) f (@id A) := fun (A : Type) (f : A -> A) => refl (A -> A) f",
     ] {
         let r = declare(&mut e, wrong, DEFAULT_BUDGET);
         assert_eq!(r.str("code"), Some("type-mismatch"), "{r}");

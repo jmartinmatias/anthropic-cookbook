@@ -10,8 +10,8 @@ def size (t : T) : Nat :=
   T.rec (fun (t : T) => Nat) (fun (l : List T) => Nat)
     (fun (l : List T) (n : Nat) => Nat.succ n)
     0 (fun (t : T) (l : List T) (m n : Nat) => add m n) t
-def leaf : T := T.node (List.nil T)
-def two (a b : T) : T := T.node (List.cons T a (List.cons T b (List.nil T)))
+def leaf : T := T.node (@List.nil T)
+def two (a b : T) : T := T.node (@List.cons T a (@List.cons T b (@List.nil T)))
 ";
 
 fn after(text: &str) -> String {
@@ -20,25 +20,25 @@ fn after(text: &str) -> String {
 
 #[test]
 fn a_type_held_by_another_computes() {
-    let same = |a: &str, b: &str| after(&format!("{TREE}theorem t : Eq Nat ({a}) {b} := Eq.refl Nat {b}"));
+    let same = |a: &str, b: &str| after(&format!("{TREE}theorem t : @Eq Nat ({a}) {b} := @Eq.refl Nat {b}"));
     accept(&same("size leaf", "1"));
     accept(&same("size (two leaf (two leaf leaf))", "5"));
     reject("type-mismatch", &same("size (two leaf (two leaf leaf))", "4"));
     // Where the list isn't known, its size stays as it is.
-    reject("type-mismatch", &after(&format!("{TREE}theorem t (l : List T) : Eq Nat (size (T.node l)) 1 := Eq.refl Nat 1")));
+    reject("type-mismatch", &after(&format!("{TREE}theorem t (l : List T) : @Eq Nat (size (T.node l)) 1 := @Eq.refl Nat 1")));
 }
 
 #[test]
 fn induction_goes_through_the_other_type() {
     // Each size is one more than something. The case for lists needs no more than True.
     let proof = |node: &str| after(&format!("{TREE}
-def is_some (n : Nat) : Prop := Exists Nat (fun (k : Nat) => Eq Nat n (Nat.succ k))
+def is_some (n : Nat) : Prop := @Exists Nat (fun (k : Nat) => @Eq Nat n (Nat.succ k))
 theorem t (t : T) : is_some (size t) :=
   T.rec (fun (t : T) => is_some (size t)) (fun (l : List T) => True)
     (fun (l : List T) (h : True) => {node})
     True.intro (fun (t : T) (l : List T) (h : is_some (size t)) (i : True) => True.intro) t"));
     let lists = "T.rec_1 (fun (t : T) => Nat) (fun (l : List T) => Nat) (fun (l : List T) (n : Nat) => Nat.succ n) 0 (fun (t : T) (l : List T) (m n : Nat) => add m n) l";
-    let node = |k: &str| proof(&format!("Exists.intro Nat (fun (k : Nat) => Eq Nat (size (T.node l)) (Nat.succ k)) ({k}) (Eq.refl Nat (size (T.node l)))"));
+    let node = |k: &str| proof(&format!("@Exists.intro Nat (fun (k : Nat) => @Eq Nat (size (T.node l)) (Nat.succ k)) ({k}) (@Eq.refl Nat (size (T.node l)))"));
     accept(&node(lists));
     reject("type-mismatch", &node("0"));
 }
@@ -46,14 +46,14 @@ theorem t (t : T) : is_some (size t) :=
 #[test]
 fn types_declared_together_prove_together() {
     // Even and Odd are in the start file. No number is both: induction on the pair.
-    let known = "theorem e2 : Even 2 := Even.next 1 (Odd.next 0 Even.zero)\n";
+    let known = "theorem e2 : Even 2 := @Even.next 1 (@Odd.next 0 Even.zero)\n";
     accept(&after(known));
-    reject("type-mismatch", &after("theorem e1 : Even 1 := Even.next 0 Even.zero"));
-    accept(&after(&format!("{known}def says (b : Bool) (n : Nat) : Prop := Eq Bool (even n) b
-theorem flip (b c : Bool) (n : Nat) (h : says b n) : Eq Bool (even (Nat.succ n)) (not b) := congr Bool Bool not (even n) b h
+    reject("type-mismatch", &after("theorem e1 : Even 1 := @Even.next 0 Even.zero"));
+    accept(&after(&format!("{known}def says (b : Bool) (n : Nat) : Prop := @Eq Bool (even n) b
+theorem flip (b c : Bool) (n : Nat) (h : says b n) : @Eq Bool (even (Nat.succ n)) (not b) := @congr Bool Bool not (even n) b h
 theorem t (n : Nat) (h : Even n) : says Bool.yes n :=
   Even.rec (fun (n : Nat) (h : Even n) => says Bool.yes n) (fun (n : Nat) (h : Odd n) => says Bool.no n)
-    (Eq.refl Bool Bool.yes)
+    (@Eq.refl Bool Bool.yes)
     (fun (n : Nat) (h : Odd n) (i : says Bool.no n) => flip Bool.no Bool.no n i)
     (fun (n : Nat) (h : Even n) (i : says Bool.yes n) => flip Bool.yes Bool.yes n i) n h")));
     // They don't say how a number is even, so they make no data.
@@ -69,7 +69,7 @@ fn no_way_around_the_ban_on_taking_itself() {
     reject("not-positive", &after("data Bad : Type\n| mk : Neg Bad2 -> Bad\nwith Bad2 : Type\n| mk : Bad -> Bad2"));
     reject("not-positive", &after("data Bad : Type\n| mk : (List Bad -> Nat) -> Bad"));
     // The types come first, and only then what is said about their values.
-    reject("not-positive", &after("data Bad : Type\n| leaf : Bad\n| mk : (b : Bad) -> At Bad b -> Bad"));
+    reject("not-positive", &after("data Bad : Type\n| leaf : Bad\n| mk : (b : Bad) -> @At Bad b -> Bad"));
     // The same shape with no value in it is fine.
     accept(&after("data Fine : Type\n| mk : (Nat -> List Fine) -> Dir Fine -> Fine"));
 }
@@ -80,7 +80,7 @@ fn what_else_is_refused() {
     reject("held-by-variable", &after("data Bad : Type\n| mk : (n : Nat) -> Sized Bad n -> Bad"));
     accept(&after("data Fine : Type\n| mk : (n : Nat) -> Vec Fine n -> Sized Fine 3 -> Fine"));
     reject("universe-mismatch", &after("data A : Type\n| mk : B -> A\nwith B : Prop\n| mk : B"));
-    reject("universe-mismatch", &after("data Bad : Type\n| mk : Eq Type Bad Nat -> Bad"));
+    reject("universe-mismatch", &after("data Bad : Type\n| mk : @Eq Type Bad Nat -> Bad"));
     // `List Bad` is only seen after computing.
     reject("not-positive", &after("data Bad : Type\n| mk : (fun (F : Type -> Type) => F Bad) (fun (A : Type) => List A) -> Bad"));
     reject("syntax", "data A (X : Type) : Type\n| mk : B X -> A X\nwith B : Type\n| mk : B");
@@ -123,10 +123,10 @@ fn what_uses_a_broken_group_points_at_its_first_type() {
 #[test]
 fn records_that_are_declared_together() {
     let two = |fields: &str| format!("data A : Type\n| mk : Nat -> A\nwith B : Type\n| mk : B\n| more : {fields} -> B\n");
-    let claim = "theorem t (a : A) : Eq A a (A.mk (A.1 a)) := Eq.refl A a";
+    let claim = "theorem t (a : A) : @Eq A a (A.mk (A.1 a)) := @Eq.refl A a";
     accept(&after(&(two("Nat") + claim)));
     reject("type-mismatch", &after(&(two("B") + claim)));
-    accept(&after(&(two("B") + "theorem t (n : Nat) : Eq Nat (A.1 (A.mk n)) n := Eq.refl Nat n")));
+    accept(&after(&(two("B") + "theorem t (n : Nat) : @Eq Nat (A.1 (A.mk n)) n := @Eq.refl Nat n")));
 }
 
 /// Written out, the type of the field has 2^40 parts.

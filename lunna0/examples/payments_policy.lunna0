@@ -13,25 +13,24 @@ data List (A : Type) : Type
 | nil : List A
 | cons : A -> List A -> List A
 
-data Eq {u} (A : Sort u) (a : A) : A -> Prop
-| refl : Eq A a a
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
 
-def add (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.succ r) n
-def sub (m n : Nat) : Nat :=
-  Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.rec (fun (t : Nat) => Nat) 0 (fun (j s : Nat) => j) r) n
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun k r => Nat.succ r) n
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun k r => Nat.rec (fun _ => Nat) 0 (fun j s => j) r) n
 
 -- Taking away stops at 0, so m is at most n exactly when m - n is 0.
-def at_most (m n : Nat) : Bool := Nat.rec (fun (t : Nat) => Bool) Bool.yes (fun (k : Nat) (b : Bool) => Bool.no) (sub m n)
-def both (a b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.no b a
+def at_most (m n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.yes (fun k b => Bool.no) (sub m n)
+def both (a b : Bool) : Bool := Bool.rec (fun _ => Bool) Bool.no b a
 
-def total (l : List Nat) : Nat := List.rec Nat (fun (t : List Nat) => Nat) 0 (fun (p : Nat) (t : List Nat) (sum : Nat) => add p sum) l
-def count (l : List Nat) : Nat := List.rec Nat (fun (t : List Nat) => Nat) 0 (fun (p : Nat) (t : List Nat) (n : Nat) => Nat.succ n) l
+def total (l : List Nat) : Nat := List.rec Nat (fun _ => Nat) 0 (fun p rest sum => add p sum) l
+def count (l : List Nat) : Nat := List.rec Nat (fun _ => Nat) 0 (fun p rest n => Nat.succ n) l
 def each_at_most (limit : Nat) (l : List Nat) : Bool :=
-  List.rec Nat (fun (t : List Nat) => Bool) Bool.yes (fun (p : Nat) (t : List Nat) (rest : Bool) => both (at_most p limit) rest) l
+  List.rec Nat (fun _ => Bool) Bool.yes (fun p rest ok => both (at_most p limit) ok) l
 
-def Yes (b : Bool) : Prop := Eq Bool b Bool.yes
+def Yes (b : Bool) : Prop := Eq b Bool.yes
 
 data Plan (bill : Nat) : Prop
-| of : (l : List Nat) -> Yes (each_at_most 100 l) -> Yes (at_most (count l) 3) -> Eq Nat (total l) bill -> Plan bill
+| of (l : List Nat) : Yes (each_at_most 100 l) -> Yes (at_most (count l) 3) -> Eq (total l) bill -> Plan bill
 
 goal pay_the_bill : Plan 240

@@ -850,14 +850,17 @@ impl Checker<'_> {
         if !r.one_proof || major.has_hole() {
             return Ok(None);
         }
-        let ty = self.type_of(major)?;
-        let ty = self.whnf(&ty)?;
-        let (head, args) = ty.spine();
-        let Node::Const(_, levels) = head.node() else { return Ok(None) };
-        let constructor = Term::new(Node::Const(r.rules[0].constructor.clone(), levels.clone()));
-        let proof = constructor.apps(args[..r.params].iter().copied());
-        let proves = self.type_of(&proof)?;
-        Ok(self.equal(&proves, &ty)?.then_some(proof))
+        let proof = self.look(|c| {
+            let ty = c.type_of(major)?;
+            let ty = c.whnf(&ty)?;
+            let (head, args) = ty.spine();
+            let Node::Const(_, levels) = head.node() else { return Ok(None) };
+            let constructor = Term::new(Node::Const(r.rules[0].constructor.clone(), levels.clone()));
+            let proof = constructor.apps(args[..r.params].iter().copied());
+            let proves = c.type_of(&proof)?;
+            Ok(c.equal(&proves, &ty)?.then_some(proof))
+        });
+        Ok(proof?.flatten())
     }
 
     /// Which rule fits a value, and the fields that the rule gets.

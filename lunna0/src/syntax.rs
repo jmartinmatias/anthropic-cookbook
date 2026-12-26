@@ -11,6 +11,9 @@ const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
 /// The type that numbers in the text have.
 const NUMBERS: &str = "Nat";
+/// How many places the arguments that were left out may take: each is a function of
+/// all variables in scope.
+const MAX_LEFT_OUT: u32 = 200_000;
 /// How much all the universe levels of one declaration may add up to.
 const MAX_LEVELS: u32 = 2_000;
 
@@ -100,6 +103,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 ',' => (Tok::Sym(","), 1),
                 '+' => (Tok::Sym("+"), 1),
                 '|' => (Tok::Sym("|"), 1),
+                '@' => (Tok::Sym("@"), 1),
                 'λ' => (Tok::Ident("fun".into()), 1),
                 '"' => {
                     let s: String = cs[i + 1..].iter().take_while(|c| **c != '"').collect();
@@ -149,16 +153,34 @@ struct Expr {
 
 #[derive(Clone)]
 enum ExprKind {
-    /// With its levels, if the author gives them.
-    Name(String, Option<Vec<Level>>),
+    Name(Name),
     Sort(Level),
     Num(Number),
     /// `Pair.1`, which needs an argument. Counted from 0 here.
     Part(String, u32),
     Hole(String),
+    /// What the author leaves out, and what to call it.
+    Blank(String),
     App(Box<Expr>, Box<Expr>),
-    Lam(String, Box<Expr>, Box<Expr>),
-    Pi(String, Box<Expr>, Box<Expr>),
+    Lam(Bound, Box<Expr>),
+    Pi(Bound, Box<Expr>),
+}
+
+#[derive(Clone)]
+struct Name {
+    text: String,
+    /// The levels, if the author gives them.
+    levels: Option<Vec<Level>>,
+    /// All arguments are written out, as after `@`.
+    whole: bool,
+}
+
+/// `(name : ty)`, or `{name : ty}` if it is left out where the name is used.
+#[derive(Clone)]
+struct Bound {
+    name: String,
+    ty: Box<Expr>,
+    left_out: bool,
 }
 
 struct Parser {
@@ -234,9 +256,21 @@ impl Parser {
         let pos = self.pos();
         let e = if self.is("fun") {
             self.next();
-            let binders = self.binders()?;
+            let mut binders = vec![];
+            while !self.is("=>") {
+                match self.peek().clone() {
+                    Tok::Ident(n) => {
+                        let pos = self.pos();
+                        let name = if n == "_" { self.next(); n } else { self.variable()? };
+                        let ty = Box::new(Expr { pos, kind: ExprKind::Blank(format!("the type of {name}")) });
+                        binders.push(Bound { name, ty, left_out: false });
+                    }
+                    Tok::Sym("(") => binders.extend(self.binder()?),
+                    t => return error(self.pos(), format!("expected a variable, such as x or (x : A), found {}", describe(&t))),
+                }
+            }
             if binders.is_empty() {
-                return error(self.pos(), "expected a binder with its type, such as (x : A)");
+                return error(self.pos(), "expected a variable, such as x or (x : A)");
             }
             self.expect("=>")?;
             let body = self.expr()?;
@@ -251,7 +285,8 @@ impl Parser {
             if self.is("->") {
                 self.next();
                 let right = self.expr()?;
-                let kind = ExprKind::Pi("_".into(), Box::new(left), Box::new(right));
+                let left = Bound { name: "_".into(), ty: Box::new(left), left_out: false };
+                let kind = ExprKind::Pi(left, Box::new(right));
                 Expr { pos, kind }
             } else {
                 left
@@ -261,10 +296,10 @@ impl Parser {
         Ok(e)
     }
 
-    /// `(x : A) (y : B)`, or nothing.
-    fn binders(&mut self) -> Result<Vec<(String, Expr)>, SyntaxError> {
+    /// `(x : A) {y : B}`, or nothing.
+    fn binders(&mut self) -> Result<Vec<Bound>, SyntaxError> {
         let mut binders = vec![];
-        while self.is("(") {
+        while self.is("(") || self.is("{") {
             binders.extend(self.binder()?);
         }
         Ok(binders)
@@ -275,7 +310,7 @@ impl Parser {
         &mut self,
         item: fn(&mut Self) -> Result<T, SyntaxError>,
     ) -> Result<Option<Vec<T>>, SyntaxError> {
-        if !self.is("{") {
+        if !self.is("{") || self.binder_ahead() {
             return Ok(None);
         }
         self.next();
@@ -366,9 +401,9 @@ impl Parser {
         }
     }
 
-    /// Is this `(x y : ...`, and not a term in parentheses?
+    /// Is this `(x y : ...` or `{x y : ...`, and not a term or a level?
     fn binder_ahead(&self) -> bool {
-        if !self.is("(") {
+        if !self.is("(") && !self.is("{") {
             return false;
         }
         let rest = &self.toks[self.at + 1..];
@@ -376,8 +411,9 @@ impl Parser {
         names > 0 && rest[names].0 == Tok::Sym(":")
     }
 
-    fn binder(&mut self) -> Result<Vec<(String, Expr)>, SyntaxError> {
-        self.expect("(")?;
+    fn binder(&mut self) -> Result<Vec<Bound>, SyntaxError> {
+        let left_out = self.is("{");
+        self.expect(if left_out { "{" } else { "(" })?;
         let mut names = vec![self.variable()?];
         while !self.is(":") {
             names.push(self.variable()?);
@@ -388,9 +424,9 @@ impl Parser {
         // `(x y : A)` is `(x : A) (y : A)`, so A is read once for each name.
         for n in names {
             self.at = start;
-            out.push((n, self.expr()?));
+            out.push(Bound { name: n, ty: Box::new(self.expr()?), left_out });
         }
-        self.expect(")")?;
+        self.expect(if left_out { "}" } else { ")" })?;
         Ok(out)
     }
 
@@ -415,6 +451,13 @@ impl Parser {
             }
             Tok::Hole(n) => ExprKind::Hole(n),
             Tok::Num(n) => ExprKind::Num(n),
+            Tok::Ident(n) if n == "_" => ExprKind::Blank(n),
+            Tok::Sym("@") => {
+                self.next();
+                let text = self.name()?;
+                let levels = self.braces(Self::level)?;
+                return Ok(Some(Expr { pos, kind: ExprKind::Name(Name { text, levels, whole: true }) }));
+            }
             Tok::Ident(n) if n == "Prop" => ExprKind::Sort(Level::zero()),
             Tok::Ident(n) if n == "Type" || n == "Sort" => {
                 self.next();
@@ -436,7 +479,7 @@ impl Parser {
             Tok::Ident(n) if !reserved(&n) => {
                 self.next();
                 let levels = self.braces(Self::level)?;
-                return Ok(Some(Expr { pos, kind: ExprKind::Name(n, levels) }));
+                return Ok(Some(Expr { pos, kind: ExprKind::Name(Name { text: n, levels, whole: false }) }));
             }
             _ => return Ok(None),
         };
@@ -465,41 +508,141 @@ fn describe(t: &Tok) -> String {
     }
 }
 
-type Binder = fn(String, Box<Expr>, Box<Expr>) -> ExprKind;
+type Binder = fn(Bound, Box<Expr>) -> ExprKind;
 
-fn fold(pos: Pos, binders: Vec<(String, Expr)>, body: Expr, make: Binder) -> Expr {
-    binders.into_iter().rev().fold(body, |body, (x, dom)| Expr {
-        pos,
-        kind: make(x, Box::new(dom), Box::new(body)),
-    })
+fn fold(pos: Pos, binders: Vec<Bound>, body: Expr, make: Binder) -> Expr {
+    binders.into_iter().rev().fold(body, |body, x| Expr { pos, kind: make(x, Box::new(body)) })
+}
+
+// ------------------------------------------------ what is left out where
+
+/// For each of the first arguments of a name: what it is called, if it is left out.
+pub type LeftOut = Rc<[Option<Rc<str>>]>;
+
+/// What the text has to know about a declared name.
+#[derive(Clone, Default)]
+pub struct Known {
+    /// How many level parameters it has.
+    pub levels: usize,
+    pub left_out: LeftOut,
+}
+
+/// None if there is no such name.
+pub type Lookup<'a> = &'a dyn Fn(&str) -> Option<Known>;
+
+/// The arguments that a type starts with, by whether they are in braces.
+fn left_out(ty: &Expr) -> LeftOut {
+    let (mut all, mut rest) = (vec![], ty);
+    while let ExprKind::Pi(x, body) = &rest.kind {
+        all.push(x.left_out.then(|| x.name.as_str().into()));
+        rest = body;
+    }
+    while all.last().is_some_and(Option::is_none) {
+        all.pop();
+    }
+    all.into()
+}
+
+/// Puts a blank wherever an argument was left out. The text then has the same shape
+/// as the kernel's term, so that a path in one leads to the same place in the other.
+struct Completer<'a> {
+    scope: Vec<String>,
+    known: Lookup<'a>,
+    own: &'a [(Rc<str>, LeftOut)],
+}
+
+impl Completer<'_> {
+    fn complete(&mut self, e: Expr) -> Expr {
+        let pos = e.pos;
+        let kind = match e.kind {
+            ExprKind::App(..) | ExprKind::Name(_) => return self.application(e),
+            ExprKind::Lam(x, b) => {
+                let (x, b) = self.binder(x, b);
+                ExprKind::Lam(x, b)
+            }
+            ExprKind::Pi(x, b) => {
+                let (x, b) = self.binder(x, b);
+                ExprKind::Pi(x, b)
+            }
+            kind => kind,
+        };
+        Expr { pos, kind }
+    }
+
+    fn binder(&mut self, x: Bound, body: Box<Expr>) -> (Bound, Box<Expr>) {
+        let ty = Box::new(self.complete(*x.ty));
+        self.scope.push(x.name.clone());
+        let body = Box::new(self.complete(*body));
+        self.scope.pop();
+        (Bound { ty, ..x }, body)
+    }
+
+    fn application(&mut self, e: Expr) -> Expr {
+        let (mut head, mut args) = (e, vec![]);
+        while let ExprKind::App(f, a) = head.kind {
+            args.push(*a);
+            head = *f;
+        }
+        let mut names = LeftOut::default();
+        if let ExprKind::Name(n) = &mut head.kind {
+            if !n.whole && !self.scope.contains(&n.text) {
+                let own = self.own.iter().find(|(t, _)| **t == *n.text).map(|(_, l)| l.clone());
+                names = own.or_else(|| (self.known)(&n.text).map(|k| k.left_out)).unwrap_or_default();
+            }
+            n.whole = true;
+        } else {
+            head = self.complete(head);
+        }
+        let pos = head.pos;
+        let apply = |f: Expr, a: Expr| Expr { pos, kind: ExprKind::App(Box::new(f), Box::new(a)) };
+        let (mut out, mut next) = (head, names.iter().peekable());
+        loop {
+            while let Some(Some(name)) = next.peek() {
+                out = apply(out, Expr { pos, kind: ExprKind::Blank(name.to_string()) });
+                next.next();
+            }
+            let Some(a) = args.pop() else { return out };
+            out = apply(out, self.complete(a));
+            next.next();
+        }
+    }
 }
 
 // ------------------------------------------------- names to kernel terms
 
 struct Resolver<'a> {
     scope: Vec<String>,
-    known: Known<'a>,
+    known: Lookup<'a>,
     /// The data types being declared, and their levels.
     own: &'a [DataText],
     levels: &'a [Rc<str>],
     unknowns: u32,
+    /// How many blanks there are so far, and how much room they have left.
+    blanks: u32,
+    room: u32,
 }
-
-/// How many level parameters a declared name has, or none if there is no such name.
-pub type Known<'a> = &'a dyn Fn(&str) -> Option<usize>;
 
 impl Resolver<'_> {
     fn binder(
         &mut self,
-        x: &str,
-        dom: &Expr,
+        x: &Bound,
         body: &Expr,
     ) -> Result<(Rc<str>, Term, Term), SyntaxError> {
-        let dom = self.term(dom)?;
-        self.scope.push(x.into());
+        let dom = self.term(&x.ty)?;
+        self.scope.push(x.name.clone());
         let body = self.term(body)?;
         self.scope.pop();
-        Ok((x.into(), dom, body))
+        Ok((x.name.as_str().into(), dom, body))
+    }
+
+    /// The type of a declaration. Only its first arguments can be in braces.
+    fn statement(&mut self, e: &Expr) -> Result<Term, SyntaxError> {
+        let ExprKind::Pi(x, body) = &e.kind else { return self.term(e) };
+        let dom = self.term(&x.ty)?;
+        self.scope.push(x.name.clone());
+        let body = self.statement(body)?;
+        self.scope.pop();
+        Ok(Term::new(Node::Pi(x.name.as_str().into(), dom, body)))
     }
     /// Is `of` a declared name, so that `of.1` can mean something?
     fn record(&self, pos: Pos, of: &str, i: u32) -> Result<(), SyntaxError> {
@@ -516,6 +659,18 @@ impl Resolver<'_> {
         Ok(Term::new(match &e.kind {
             ExprKind::Sort(l) => Node::Sort(l.clone()),
             ExprKind::Hole(h) => Node::Hole(h.as_str().into()),
+            ExprKind::Blank(name) => {
+                let n = self.scope.len() as u32;
+                self.room = self.room.checked_sub(n + 1).ok_or_else(|| SyntaxError {
+                    code: "syntax",
+                    pos: e.pos,
+                    message: "too much is left out in one declaration".into(),
+                    name: None,
+                })?;
+                self.blanks += 1;
+                let blank = Term::new(Node::Unknown(self.blanks, name.as_str().into()));
+                return Ok((0..n).rev().fold(blank, |f, i| Term::app(f, Term::new(Node::Var(i)))));
+            }
             ExprKind::Num(n) => {
                 if (self.known)(NUMBERS).is_none() {
                     return Err(SyntaxError {
@@ -527,7 +682,7 @@ impl Resolver<'_> {
                 }
                 Node::Num(NUMBERS.into(), Rc::new(n.clone()))
             }
-            ExprKind::Name(n, given) => {
+            ExprKind::Name(Name { text: n, levels: given, .. }) => {
                 if let Some(i) = self.scope.iter().rev().position(|x| x == n) {
                     if given.is_some() {
                         return error(e.pos, format!("`{n}` is a variable, so it takes no levels"));
@@ -535,7 +690,7 @@ impl Resolver<'_> {
                     return Ok(Term::new(Node::Var(i as u32)));
                 }
                 let own = self.own.iter().any(|t| *t.name == **n).then_some(self.levels);
-                let Some(wanted) = own.map(<[_]>::len).or_else(|| (self.known)(n)) else {
+                let Some(wanted) = own.map(<[_]>::len).or_else(|| (self.known)(n).map(|k| k.levels)) else {
                     return Err(SyntaxError::unknown(n, e.pos));
                 };
                 let levels: Rc<[Level]> = match (given, own) {
@@ -565,12 +720,15 @@ impl Resolver<'_> {
                 let f = self.term(f)?;
                 Node::App(f, self.term(a)?)
             }
-            ExprKind::Lam(x, d, b) => {
-                let (x, d, b) = self.binder(x, d, b)?;
+            ExprKind::Lam(x, b) => {
+                let (x, d, b) = self.binder(x, b)?;
                 Node::Lam(x, d, b)
             }
-            ExprKind::Pi(x, d, b) => {
-                let (x, d, b) = self.binder(x, d, b)?;
+            ExprKind::Pi(x, _) if x.left_out => {
+                return error(x.ty.pos, "only the first arguments of a declaration can be in braces");
+            }
+            ExprKind::Pi(x, b) => {
+                let (x, d, b) = self.binder(x, b)?;
                 Node::Pi(x, d, b)
             }
         }))
@@ -608,14 +766,18 @@ struct DataText {
     constructors: Vec<(Rc<str>, Expr)>,
 }
 
-/// `| c : A` for each constructor of `name`.
-fn constructors(p: &mut Parser, name: &str, start: Pos, binders: &[(String, Expr)]) -> Result<Vec<(Rc<str>, Expr)>, SyntaxError> {
+/// `| c : A` or `| c (x : B) : A` for each constructor of `name`.
+fn constructors(p: &mut Parser, name: &str, start: Pos, params: &[Bound]) -> Result<Vec<(Rc<str>, Expr)>, SyntaxError> {
     let mut all = vec![];
     while p.is("|") {
         p.next();
         let short = p.name()?;
+        let (pos, fields) = (p.pos(), p.binders()?);
         p.expect(":")?;
-        let ty = fold(start, binders.to_vec(), p.expr()?, ExprKind::Pi);
+        let ty = fold(pos, fields, p.expr()?, ExprKind::Pi);
+        // What it builds says what the parameters are, so they are never asked for.
+        let params = params.iter().map(|x| Bound { left_out: true, ..x.clone() }).collect();
+        let ty = fold(start, params, ty, ExprKind::Pi);
         all.push((format!("{name}.{short}").into(), ty));
     }
     Ok(all)
@@ -747,6 +909,12 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     })
 }
 
+/// Replaces a value by what `f` makes of it.
+fn change(e: &mut Expr, f: impl FnOnce(Expr) -> Expr) {
+    let empty = Expr { pos: e.pos, kind: ExprKind::Sort(Level::zero()) };
+    *e = f(std::mem::replace(e, empty));
+}
+
 impl Parsed {
     fn new(keyword: String, name: String, ty: Expr) -> Parsed {
         Parsed {
@@ -767,18 +935,39 @@ impl Parsed {
         }
     }
 
-    pub fn resolve(
-        &self,
-        known: Known,
-    ) -> Result<(Term, Option<Term>), SyntaxError> {
+    pub fn resolve(&mut self, known: Lookup) -> Result<(Term, Option<Term>), SyntaxError> {
+        let mut c = Completer { scope: vec![], known, own: &[] };
+        change(&mut self.ty, |e| c.complete(e));
+        if let Some(v) = &mut self.value {
+            change(v, |e| c.complete(e));
+        }
         let mut r = self.resolver(known);
-        let ty = r.term(&self.ty)?;
+        let ty = r.statement(&self.ty)?;
         let value = self.value.as_ref().map(|v| r.term(v)).transpose()?;
         Ok((ty, value))
     }
 
-    fn resolver<'a>(&'a self, known: Known<'a>) -> Resolver<'a> {
-        Resolver { scope: vec![], known, own: &[], levels: &self.levels, unknowns: self.unknowns }
+    fn resolver<'a>(&'a self, known: Lookup<'a>) -> Resolver<'a> {
+        Resolver { scope: vec![], known, own: &[], levels: &self.levels, unknowns: self.unknowns, blanks: 0, room: MAX_LEFT_OUT }
+    }
+
+    /// The names that this brings in, with the arguments that are left out for each.
+    pub fn brings_left_out(&self) -> Vec<(Rc<str>, LeftOut)> {
+        if self.equality.is_some() {
+            // The rest says what these are. For `ind`, it doesn't say what is proved.
+            let parts = [("", &["A"][..]), (".mk", &["A"]), (".lift", &["A", "r", "B"]), (".ind", &["A", "r"])];
+            let all = |names: &[&str]| names.iter().map(|n| Some((*n).into())).collect();
+            return parts.iter().map(|(part, names)| (format!("{}{part}", self.name).into(), all(names))).collect();
+        }
+        if self.types.is_empty() {
+            return vec![(self.name.as_str().into(), left_out(&self.ty))];
+        }
+        let constructors = self.types.iter().flat_map(|t| &t.constructors);
+        self.own().into_iter().chain(constructors.map(|(c, ty)| (c.clone(), left_out(ty)))).collect()
+    }
+
+    fn own(&self) -> Vec<(Rc<str>, LeftOut)> {
+        self.types.iter().map(|t| (t.name.clone(), left_out(&t.ty))).collect()
     }
 
     /// Can a name come in with this? Data types bring their constructors and
@@ -806,15 +995,21 @@ impl Parsed {
         Some((self.equality.as_deref()?, self.ty.pos))
     }
 
-    pub fn resolve_data(&self, known: Known) -> Result<Vec<DataType>, SyntaxError> {
+    pub fn resolve_data(&mut self, known: Lookup) -> Result<Vec<DataType>, SyntaxError> {
+        let own = self.own();
+        let mut c = Completer { scope: vec![], known, own: &own };
+        for t in &mut self.types {
+            change(&mut t.ty, |e| c.complete(e));
+            t.constructors.iter_mut().for_each(|(_, ty)| change(ty, |e| c.complete(e)));
+        }
         let mut r = self.resolver(known);
-        let types = self.types.iter().map(|t| r.term(&t.ty)).collect::<Result<Vec<_>, _>>()?;
+        let types = self.types.iter().map(|t| r.statement(&t.ty)).collect::<Result<Vec<_>, _>>()?;
         r.own = &self.types;
         let mut all = vec![];
         for (t, ty) in self.types.iter().zip(types) {
             let mut constructors = vec![];
             for (name, ty) in &t.constructors {
-                constructors.push((name.clone(), r.term(ty)?));
+                constructors.push((name.clone(), r.statement(ty)?));
             }
             all.push(DataType { name: t.name.clone(), ty, constructors });
         }
@@ -839,9 +1034,10 @@ impl Parsed {
             e = match (&e.kind, *step) {
                 (ExprKind::App(f, _), "fn") => f,
                 (ExprKind::App(_, a), "arg") => a,
-                (ExprKind::Lam(_, d, _) | ExprKind::Pi(_, d, _), "domain") => d,
-                (ExprKind::Lam(_, _, b), "body") | (ExprKind::Pi(_, _, b), "codomain") => b,
-                _ => return None,
+                (ExprKind::Lam(x, _) | ExprKind::Pi(x, _), "domain") => &x.ty,
+                (ExprKind::Lam(_, b), "body") | (ExprKind::Pi(_, b), "codomain") => b,
+                // Inside of what was filled in, which has no text of its own.
+                _ => break,
             };
         }
         Some(e.pos)
@@ -850,7 +1046,8 @@ impl Parsed {
 
 // ------------------------------------------------------------- printing
 
-struct Printer {
+struct Printer<'a> {
+    known: Lookup<'a>,
     names: Vec<String>,
     globals: HashSet<Rc<str>>,
     /// Then `f Type u` could be read as `f (Type u)`.
@@ -860,10 +1057,15 @@ struct Printer {
 }
 
 /// Prints a term as source text. Very large terms are cut with `...`.
-pub fn show(t: &Term, ctx: &Context) -> String {
-    let mut p = Printer { names: context_names(ctx), globals: HashSet::new(), has_levels: false, out: String::new(), room: 2_000 };
+pub fn show(t: &Term, ctx: &Context, known: Lookup) -> String {
+    show_type(t, ctx, &[], known)
+}
+
+/// Prints the type of a name, with braces around the arguments that are left out.
+pub fn show_type(t: &Term, ctx: &Context, left_out: &[Option<Rc<str>>], known: Lookup) -> String {
+    let mut p = Printer { known, names: context_names(ctx), globals: HashSet::new(), has_levels: false, out: String::new(), room: 2_000 };
     p.collect(t, &mut 20_000);
-    p.go(t, 0);
+    p.arguments(t, left_out);
     p.out
 }
 
@@ -875,7 +1077,7 @@ pub fn context_names(ctx: &Context) -> Vec<String> {
         .collect()
 }
 
-impl Printer {
+impl Printer<'_> {
     fn collect(&mut self, t: &Term, room: &mut usize) {
         if *room == 0 {
             return;
@@ -896,6 +1098,15 @@ impl Printer {
                 self.collect(a, room);
             }
             _ => {}
+        }
+    }
+
+    fn arguments(&mut self, t: &Term, left_out: &[Option<Rc<str>>]) {
+        let (Node::Pi(x, d, b), [first, rest @ ..]) = (t.node(), left_out) else { return self.go(t, 0) };
+        match first {
+            Some(_) => self.binder(x, d, ["{", "} -> "], |p| p.arguments(b, rest)),
+            None if uses(b, 0, &mut 20_000) => self.binder(x, d, ["(", ") -> "], |p| p.arguments(b, rest)),
+            None => self.arrow(d, |p| p.arguments(b, rest)),
         }
     }
 
@@ -929,6 +1140,9 @@ impl Printer {
                 _ => self.sort("Sort", l),
             },
             Node::Const(c, ls) => {
+                if (self.known)(c).is_some_and(|k| !k.left_out.is_empty()) {
+                    self.out.push('@');
+                }
                 self.out.push_str(c);
                 if !ls.is_empty() {
                     let ls: Vec<String> = ls.iter().map(Level::to_string).collect();
@@ -942,6 +1156,7 @@ impl Printer {
                 self.out.push_str(&n);
             }
             Node::Hole(h) => self.out.push_str(&format!("?{h}")),
+            Node::Unknown(..) => self.out.push('_'),
             Node::App(f, a) => {
                 self.go(f, 1);
                 self.out.push(' ');
@@ -953,16 +1168,10 @@ impl Printer {
             }
             Node::Lam(x, d, b) => {
                 self.out.push_str("fun ");
-                self.binder(x, d, " => ", b);
+                self.binder(x, d, ["(", ") => "], |p| p.go(b, 0));
             }
-            Node::Pi(x, d, b) if uses(b, 0, &mut 20_000) => self.binder(x, d, " -> ", b),
-            Node::Pi(_, d, b) => {
-                self.go(d, 1);
-                self.out.push_str(" -> ");
-                self.names.push("_".into());
-                self.go(b, 0);
-                self.names.pop();
-            }
+            Node::Pi(x, d, b) if uses(b, 0, &mut 20_000) => self.binder(x, d, ["(", ") -> "], |p| p.go(b, 0)),
+            Node::Pi(_, d, b) => self.arrow(d, |p| p.go(b, 0)),
         }
         if prec > needs {
             self.out.push(')');
@@ -975,17 +1184,24 @@ impl Printer {
         self.out.push_str(&if simple { format!("{word} {level}") } else { format!("{word} {{{level}}}") });
     }
 
-    fn binder(&mut self, x: &str, dom: &Term, arrow: &str, body: &Term) {
+    fn arrow(&mut self, dom: &Term, body: impl FnOnce(&mut Self)) {
+        self.go(dom, 1);
+        self.out.push_str(" -> ");
+        self.names.push("_".into());
+        body(self);
+        self.names.pop();
+    }
+
+    fn binder(&mut self, x: &str, dom: &Term, [open, close]: [&str; 2], body: impl FnOnce(&mut Self)) {
         let mut name = if x == "_" { "x".to_string() } else { x.to_string() };
         while self.names.contains(&name) || self.globals.contains(name.as_str()) {
             name.push('\'');
         }
-        self.out.push_str(&format!("({name} : "));
+        self.out.push_str(&format!("{open}{name} : "));
         self.go(dom, 0);
-        self.out.push(')');
-        self.out.push_str(arrow);
+        self.out.push_str(close);
         self.names.push(name);
-        self.go(body, 0);
+        body(self);
         self.names.pop();
     }
 }

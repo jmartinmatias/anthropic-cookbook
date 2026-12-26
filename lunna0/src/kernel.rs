@@ -4,10 +4,11 @@
 //!
 //! The logic is a subset of Lean's: dependent functions, definitions, an
 //! impredicative `Prop`, universes with parameters, and data types (`data.rs`).
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 mod data;
+mod fill;
 mod level;
 mod number;
 mod quotient;
@@ -29,6 +30,8 @@ pub enum Node {
     Lam(Rc<str>, Term, Term),
     Pi(Rc<str>, Term, Term),
     Hole(Rc<str>),
+    /// Left out by the author, and still to be found. See `fill.rs`.
+    Unknown(u32, Rc<str>),
     /// `100`, short for that many `succ` around `zero`, and its data type.
     Num(Rc<str>, Rc<Number>),
     /// `Pair.1 p`: a part of a record, counted from 0 here.
@@ -49,6 +52,7 @@ struct Cell {
     /// Has level parameters or unknown levels.
     poly: bool,
     has_hole: bool,
+    has_unknown: bool,
     /// Has a variable that `data.rs` opened.
     has_free: bool,
 }
@@ -67,7 +71,7 @@ impl Term {
     pub fn new(node: Node) -> Term {
         let loose = match &node {
             Node::Var(i) => i + 1,
-            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Num(..) | Node::Free(..) => 0,
+            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Unknown(..) | Node::Num(..) | Node::Free(..) => 0,
             Node::App(f, a) => f.loose().max(a.loose()),
             Node::Part(_, _, a) => a.loose(),
             Node::Lam(_, d, b) | Node::Pi(_, d, b) => d.loose().max(b.loose().saturating_sub(1)),
@@ -79,19 +83,15 @@ impl Term {
             Node::Part(_, _, a) => a.0.poly,
             _ => false,
         };
-        let has_hole = match &node {
-            Node::Hole(_) => true,
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.has_hole() || b.has_hole(),
-            Node::Part(_, _, a) => a.has_hole(),
-            _ => false,
+        let has = |itself: bool, in_part: fn(&Cell) -> bool| match &node {
+            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => in_part(&a.0) || in_part(&b.0),
+            Node::Part(_, _, a) => in_part(&a.0),
+            _ => itself,
         };
-        let has_free = match &node {
-            Node::Free(..) => true,
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.has_free || b.0.has_free,
-            Node::Part(_, _, a) => a.0.has_free,
-            _ => false,
-        };
-        Term(Rc::new(Cell { node, loose, poly, has_hole, has_free }))
+        let has_hole = has(matches!(node, Node::Hole(_)), |c| c.has_hole);
+        let has_unknown = has(matches!(node, Node::Unknown(..)), |c| c.has_unknown);
+        let has_free = has(matches!(node, Node::Free(..)), |c| c.has_free);
+        Term(Rc::new(Cell { node, loose, poly, has_hole, has_unknown, has_free }))
     }
     pub fn node(&self) -> &Node {
         &self.0.node
@@ -141,6 +141,10 @@ impl Term {
     }
     fn has_hole(&self) -> bool {
         self.0.has_hole
+    }
+    /// Has an argument that was left out?
+    fn has_unknown(&self) -> bool {
+        self.0.has_unknown
     }
 }
 
@@ -194,6 +198,8 @@ pub struct Reason {
 
 pub struct Goal {
     pub name: Rc<str>,
+    /// Not a hole, but something that could not be worked out.
+    pub left_out: bool,
     pub path: Path,
     pub context: Context,
     pub ty: Term,
@@ -252,7 +258,8 @@ impl Env {
         }
         // Holes make conversion lenient, so this second, independent test
         // makes sure that no term with a hole gets past here.
-        if ty.has_hole() || value.is_some_and(Term::has_hole) {
+        let open = |t: &Term| t.has_hole() || t.has_unknown();
+        if open(ty) || value.is_some_and(open) {
             return Err(c.reject("hole-left", None, None));
         }
         let steps = c.steps;
@@ -282,51 +289,6 @@ impl Env {
             });
         }
         all
-    }
-
-    /// Finds the levels that the author left out. The result is a proposal: it
-    /// goes through the same strict check as any other text.
-    pub fn solve(
-        &self,
-        levels: &[Rc<str>],
-        ty: &Term,
-        value: Option<&Term>,
-        budget: u64,
-    ) -> Result<(Term, Option<Term>), Failure> {
-        self.solve_counted(levels, ty, value, budget).map(|(ty, value, _)| (ty, value))
-    }
-
-    fn solve_counted(
-        &self,
-        levels: &[Rc<str>],
-        ty: &Term,
-        value: Option<&Term>,
-        budget: u64,
-    ) -> Result<(Term, Option<Term>, u64), Failure> {
-        if !ty.has_unknown_level() && !value.is_some_and(Term::has_unknown_level) {
-            return Ok((ty.clone(), value.cloned(), 0));
-        }
-        let mut c = Checker::new(self, levels, budget);
-        c.solver = Some(Solver::default());
-        c.at("type", |c| c.statement(ty, false))?;
-        if let Some(v) = value {
-            c.at("value", |c| c.check(v, ty))?;
-        }
-        let solver = c.solver.take().unwrap().finish();
-        if solver.spent() {
-            return Err(Failure::Limit);
-        }
-        let fill = |s: &Shape| match s {
-            // What nothing decides may be anything, so it becomes 0.
-            Shape::Meta(_) => {
-                let zero = |s: &Shape| matches!(s, Shape::Meta(_)).then(Level::zero);
-                Some(solver.get(s).map_or(Level::zero(), |l| l.replace(&zero)))
-            }
-            _ => None,
-        };
-        let ty = c.replace_levels(ty, &fill)?;
-        let value = value.map(|v| c.replace_levels(v, &fill)).transpose()?;
-        Ok((ty, value, c.steps))
     }
 
     /// Takes back an attested fact and everything that rests on it, and returns
@@ -430,92 +392,12 @@ fn distinct(names: &[Rc<str>]) -> bool {
     names.iter().collect::<HashSet<_>>().len() == names.len()
 }
 
-/// What is known about the levels that were left out.
-#[derive(Default)]
-struct Solver {
-    found: HashMap<u32, Level>,
-    /// The unknowns in the order they were found, so that a try can be undone.
-    order: Vec<u32>,
-    later: Vec<(Level, Level)>,
-    work: std::cell::Cell<u64>,
-}
-
-/// One answer may double the next, so the search has a limit of its own.
-const SOLVER_WORK: u64 = 3_000_000;
-
-impl Solver {
-    fn get(&self, atom: &Shape) -> Option<Level> {
-        let Shape::Meta(m) = atom else { return None };
-        if self.spent() {
-            return None;
-        }
-        Some(self.fill(self.found.get(m)?))
-    }
-    fn fill(&self, l: &Level) -> Level {
-        self.work.set(self.work.get().saturating_add(l.size()));
-        l.replace(&|s| self.get(s))
-    }
-    fn spent(&self) -> bool {
-        self.work.get() > SOLVER_WORK
-    }
-    fn mark(&self) -> (usize, usize) {
-        (self.order.len(), self.later.len())
-    }
-    fn undo(&mut self, to: (usize, usize)) {
-        for m in self.order.drain(to.0..) {
-            self.found.remove(&m);
-        }
-        self.later.truncate(to.1);
-    }
-    fn set(&mut self, m: u32, l: Level) {
-        self.found.insert(m, l);
-        self.order.push(m);
-    }
-    /// Sets an unknown when the equation says what it is, and otherwise keeps
-    /// the equation. It never fails: a wrong guess fails the strict check.
-    fn equate(&mut self, a: &Level, b: &Level) {
-        let (a, b) = (self.fill(a), self.fill(b));
-        if self.spent() || a.size() > MAX_SIZE || b.size() > MAX_SIZE {
-            return self.work.set(u64::MAX);
-        }
-        match (a.shape(), b.shape()) {
-            _ if a == b => {}
-            (Shape::Succ(x), Shape::Succ(y)) => self.equate(x, y),
-            (Shape::Meta(m), _) if !occurs(*m, &b) => {
-                self.set(*m, b);
-            }
-            (_, Shape::Meta(m)) if !occurs(*m, &a) => {
-                self.set(*m, a);
-            }
-            _ => self.later.push((a, b)),
-        }
-    }
-    fn finish(mut self) -> Solver {
-        for _ in 0..self.later.len() {
-            let (before, later) = (self.found.len(), std::mem::take(&mut self.later));
-            for (a, b) in &later {
-                self.equate(a, b);
-            }
-            if self.found.len() == before {
-                break;
-            }
-        }
-        self
-    }
-}
-
-fn occurs(m: u32, l: &Level) -> bool {
-    let mut found = false;
-    l.atoms(&mut |s| found |= *s == Shape::Meta(m));
-    found
-}
-
 struct Checker<'e> {
     env: &'e Env,
     /// The level parameters of the declaration.
     levels: Vec<Rc<str>>,
-    /// Only while looking for levels, when nothing can be admitted.
-    solver: Option<Solver>,
+    /// Only while looking for what was left out, when nothing can be admitted.
+    solver: Option<fill::Solver>,
     /// Name and type of each `Free` variable.
     frees: Vec<(Rc<str>, Term)>,
     /// Results of `whnf` and `proof_type`, by the address of the term and the
@@ -579,14 +461,11 @@ impl<'e> Checker<'e> {
         let mut c = Checker::new(self.env, &self.levels, EXPLAIN_BUDGET);
         c.frees = self.frees.clone();
         c.ctx = self.ctx.clone();
-        // Levels that are still unknown here are not what is wrong.
-        c.solver = Some(Solver::default());
-        let mut known = |t: &Term| match &self.solver {
-            Some(s) => c.replace_levels(t, &|l| s.get(l)).unwrap_or(t.clone()),
-            None => t.clone(),
-        };
-        let (expected, found) = (known(expected), known(found));
-        let inside = c.difference(&expected, &found).unwrap_or(None);
+        // What is still unknown here is not what is wrong. On the way to the part that
+        // is off, more of it turns up, which makes the explanation clearer.
+        c.solver = Some(self.solver.clone().unwrap_or_default());
+        let inside = c.difference(expected, found).unwrap_or(None).map(|(a, b)| (c.known(&a), c.known(&b)));
+        let (expected, found) = (c.known(expected), c.known(found));
         match self.reject("type-mismatch", Some(expected), Some(found)) {
             Failure::Rejected(r) => Failure::Rejected(Box::new(Reason { inside, ..*r })),
             f => f,
@@ -629,6 +508,13 @@ impl<'e> Checker<'e> {
         self.ctx.pop();
         self.ctx_id = outer;
         Ok(r)
+    }
+
+    /// Where we are in the text, for later. A copy costs its size.
+    fn here(&mut self) -> Res<(Path, Context)> {
+        self.steps += (self.path.len() + self.ctx.len()) as u64;
+        self.tick()?;
+        Ok((self.path.clone(), self.ctx.clone()))
     }
 
     /// Closed terms mean the same in every context.
@@ -729,18 +615,15 @@ impl<'e> Checker<'e> {
                 self.part_type(of, *i, whole, &ty)
             }
             Node::Hole(_) => Err(self.reject("hole-without-type", None, None)),
+            Node::Unknown(m, _) => self.type_of_unknown(*m),
         }
     }
 
     fn check(&mut self, t: &Term, expected: &Term) -> Res<()> {
         self.tick()?;
         if let Node::Hole(name) = t.node() {
-            self.goals.push(Goal {
-                name: name.clone(),
-                path: self.path.clone(),
-                context: self.ctx.clone(),
-                ty: expected.clone(),
-            });
+            let (path, context) = self.here()?;
+            self.goals.push(Goal { name: name.clone(), left_out: false, path, context, ty: expected.clone() });
             return Ok(());
         }
         // Going under a `fun` with its expected type gives holes and errors in
@@ -808,9 +691,9 @@ impl<'e> Checker<'e> {
     fn universe_of(&mut self, ty: &Term) -> Res<Level> {
         let sort = self.type_of(ty)?;
         let sort = self.whnf(&sort)?;
-        match sort.node() {
-            Node::Sort(l) => Ok(l.clone()),
-            _ => Err(self.reject("internal", None, Some(sort))),
+        match self.universe(&sort)? {
+            Some(l) => Ok(l),
+            None => Err(self.reject("internal", None, Some(sort))),
         }
     }
 
@@ -839,8 +722,12 @@ impl<'e> Checker<'e> {
             return Ok(known.clone());
         }
         let ty = self.type_of(t)?;
+        // Once more is known, the answer may be another one.
+        let final_answer = !t.has_unknown() && !ty.has_unknown();
         let found = (self.is_prop(&ty)? == Some(true)).then_some(ty);
-        self.proofs.insert(place, (t.clone(), found.clone()));
+        if final_answer {
+            self.proofs.insert(place, (t.clone(), found.clone()));
+        }
         Ok(found)
     }
 
@@ -1005,6 +892,10 @@ impl<'e> Checker<'e> {
                     }
                     self.instantiate(body, &given, 0)?
                 }
+                Node::Unknown(m, _) => match self.solver.as_ref().and_then(|s| s.answer(*m)) {
+                    Some(t) => t.clone(),
+                    None => break,
+                },
                 _ => break,
             };
             head = next;
@@ -1057,17 +948,26 @@ impl<'e> Checker<'e> {
                 break;
             };
         }
-        self.seen.insert(key, (t.clone(), done.clone()));
+        if !t.has_unknown() {
+            self.seen.insert(key, (t.clone(), done.clone()));
+        }
         Ok(done)
     }
 
     /// Do two well-typed terms of one type compute to the same thing?
     fn equal(&mut self, a: &Term, b: &Term) -> Res<bool> {
+        if self.solver.is_some() { self.equal_so_far(a, b) } else { self.compare(a, b) }
+    }
+
+    fn compare(&mut self, a: &Term, b: &Term) -> Res<bool> {
         self.tick()?;
         if Rc::ptr_eq(&a.0, &b.0) {
             return Ok(true);
         }
-        let before = self.solver.as_ref().map(Solver::mark);
+        if self.answered(a, b, false)? {
+            return Ok(true);
+        }
+        let before = self.mark();
         if self.same_proofs(a, b)? {
             return Ok(true);
         }
@@ -1075,8 +975,11 @@ impl<'e> Checker<'e> {
         let mut a = self.core(a)?;
         let mut b = self.core(b)?;
         loop {
+            if self.answered(&a, &b, true)? {
+                return Ok(true);
+            }
             // Try before unfolding: `f x = f x` needs no look inside f.
-            let before = self.solver.as_ref().map(Solver::mark);
+            let before = self.mark();
             if self.same_shape(&a, &b)? {
                 return Ok(true);
             }
@@ -1094,20 +997,23 @@ impl<'e> Checker<'e> {
                 (Some((i, _)), Some((j, nb))) if i < j => b = self.core(&nb)?,
                 (Some((_, na)), _) => a = self.core(&na)?,
                 (None, Some((_, nb))) => b = self.core(&nb)?,
-                (None, None) => return Ok(self.waits(&a)? || self.waits(&b)? || self.same_records(&a, &b)?),
+                (None, None) if self.waits(&a)? || self.waits(&b)? => {
+                    return self.wait(&a, &b).map(|_| true);
+                }
+                (None, None) => return self.same_records(&a, &b),
             }
         }
     }
 
     /// Does it take a hole to compute this further? Then nothing is known yet.
     fn waits(&mut self, t: &Term) -> Res<bool> {
-        if !t.has_hole() {
+        if !t.has_hole() && !t.has_unknown() {
             return Ok(false);
         }
         self.tick()?;
         let (head, args) = t.spine();
         let on = match head.node() {
-            Node::Hole(_) => return Ok(true),
+            Node::Hole(_) | Node::Unknown(..) => return Ok(true),
             Node::Part(_, _, whole) => whole,
             Node::Const(c, _) => {
                 let major = self.env.get(c).and_then(|d| d.recursor.as_ref()).map(|r| r.major);
@@ -1120,19 +1026,13 @@ impl<'e> Checker<'e> {
         self.waits(&on)
     }
 
-    /// Forgets the levels that a failed try has set.
-    fn undo(&mut self, to: Option<(usize, usize)>) {
-        if let (Some(s), Some(mark)) = (&mut self.solver, to) {
-            s.undo(mark);
-        }
-    }
-
     fn same_shape(&mut self, a: &Term, b: &Term) -> Res<bool> {
         self.tick()?;
         Ok(match (a.node(), b.node()) {
             // Unknown yet. This can't admit anything: see `Env::add`.
             (Node::Hole(_), _) | (_, Node::Hole(_)) => true,
             (Node::Var(i), Node::Var(j)) => i == j,
+            (Node::Unknown(i, _), Node::Unknown(j, _)) => i == j,
             (Node::Num(t, m), Node::Num(u, n)) => t == u && m == n,
             (Node::Num(t, n), _) => self.number_is(t, n, b)?,
             (_, Node::Num(t, n)) => self.number_is(t, n, a)?,

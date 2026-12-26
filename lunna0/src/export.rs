@@ -57,7 +57,7 @@ pub fn term(t: &Term, out: &mut String) {
             out.push_str(&format!("R {of} {i} "));
             term(whole, out);
         }
-        Node::Hole(_) | Node::Free(..) => out.push_str("hole "),
+        Node::Hole(_) | Node::Unknown(..) | Node::Free(..) => out.push_str("hole "),
     }
 }
 

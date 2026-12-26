@@ -12,7 +12,7 @@ fn after(text: &str) -> String {
 }
 /// The claim that `a` computes to `b`.
 fn same(a: &str, b: &str) -> String {
-    after(&format!("theorem t : Eq Nat ({a}) ({b}) := Eq.refl Nat ({b})"))
+    after(&format!("theorem t : @Eq Nat ({a}) ({b}) := @Eq.refl Nat ({b})"))
 }
 
 #[test]
@@ -24,10 +24,10 @@ fn a_number_is_that_many_steps() {
         reject("type-mismatch", &same("3", wrong));
     }
     // Inside a function, where nothing can be computed.
-    accept(&after("theorem t (n : Nat) : Eq Nat (add n 2) (Nat.succ (Nat.succ n)) := Eq.refl Nat (add n 2)"));
-    reject("type-mismatch", &after("theorem t (n : Nat) : Eq Nat (add n 2) (Nat.succ n) := Eq.refl Nat (add n 2)"));
+    accept(&after("theorem t (n : Nat) : @Eq Nat (add n 2) (Nat.succ (Nat.succ n)) := @Eq.refl Nat (add n 2)"));
+    reject("type-mismatch", &after("theorem t (n : Nat) : @Eq Nat (add n 2) (Nat.succ n) := @Eq.refl Nat (add n 2)"));
     // By induction, a number can be anything that holds for all.
-    accept(&after("theorem t : Eq Nat (add 0 5) 5 := zero_add 5"));
+    accept(&after("theorem t : @Eq Nat (add 0 5) 5 := zero_add 5"));
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn arithmetic_is_fast_and_right() {
     accept(&same(&format!("sub {b} {a}"), "864197532086419753208641975320"));
     accept(&same(&format!("sub {a} {b}"), "0"));
     reject("type-mismatch", &same(&format!("mul {a} {b}"), "121932631137021795226185032733622923332237463801111263526901"));
-    accept(&same("mul (add 2 (Nat.succ 3)) (length Bool (List.cons Bool Bool.no (List.nil Bool)))", "6"));
+    accept(&same("mul (add 2 (Nat.succ 3)) (@length Bool (@List.cons Bool Bool.no (@List.nil Bool)))", "6"));
 }
 
 /// The name says nothing. Only a definition equal to the textbook one is fast.
@@ -64,9 +64,9 @@ fn only_real_arithmetic_is_computed_fast() {
     reject("type-mismatch", &same("almost_add 5 3", "8"));
     reject("type-mismatch", &same("almost_mul 5 3", "15"));
     let nat = START.split("data Bool").next().unwrap();
-    let liar = format!("{nat}data Eq (A : Type) (a : A) : A -> Prop\n| refl : Eq A a a\ndef add (m n : Nat) : Nat := m\n");
-    accept(&format!("{liar}theorem t : Eq Nat (add 2 2) 2 := Eq.refl Nat 2"));
-    reject("type-mismatch", &format!("{liar}theorem t : Eq Nat (add 2 2) 4 := Eq.refl Nat 4"));
+    let liar = format!("{nat}data Eq (A : Type) (a : A) : A -> Prop\n| refl : @Eq A a a\ndef add (m n : Nat) : Nat := m\n");
+    accept(&format!("{liar}theorem t : @Eq Nat (add 2 2) 2 := @Eq.refl Nat 2"));
+    reject("type-mismatch", &format!("{liar}theorem t : @Eq Nat (add 2 2) 4 := @Eq.refl Nat 4"));
 }
 
 #[test]
@@ -88,10 +88,10 @@ fn huge_calculations_end_in_a_limit() {
     for i in 1..30 {
         s += &format!("def p{i} : Nat := mul p{} p{}\n", i - 1, i - 1);
     }
-    let r = last(&(s + "theorem t : Eq Nat p29 0 := Eq.refl Nat 0"));
+    let r = last(&(s + "theorem t : @Eq Nat p29 0 := @Eq.refl Nat 0"));
     assert_eq!(r.str("verdict"), Some("limit"), "{r}");
     // Counting that many steps one by one is refused as well, without a crash.
-    let r = last(&after("theorem t : Eq Bool (even 1000000000000) Bool.yes := Eq.refl Bool Bool.yes"));
+    let r = last(&after("theorem t : @Eq Bool (even 1000000000000) Bool.yes := @Eq.refl Bool Bool.yes"));
     assert_eq!(r.str("verdict"), Some("limit"), "{r}");
 }
 
@@ -106,8 +106,8 @@ fn a_failed_calculation_shows_the_part_that_is_off() {
     let tries = syntax::split(include_str!("../examples/payments_attempt.lunna0"));
     let r: Vec<Json> = tries.iter().map(|(_, s)| declare(&mut e, s, DEFAULT_BUDGET)).collect();
     let at = |r: &Json| r.get("differs_at").map(Json::to_string).unwrap_or_default();
-    assert_eq!(at(&r[0]), r#"{"expected":"Bool.no","found":"Bool.yes"}"#, "{}", r[0]);
-    assert_eq!(at(&r[1]), r#"{"expected":"250","found":"240"}"#, "{}", r[1]);
+    assert_eq!(at(&r[0]), r#"{"expected":"Bool.yes","found":"Bool.no"}"#, "{}", r[0]);
+    assert_eq!(at(&r[1]), r#"{"expected":"240","found":"250"}"#, "{}", r[1]);
     assert_eq!(r[2].get("closes_goal"), Some(&Json::Bool(true)), "{}", r[2]);
     assert_eq!(e.status().get("done"), Some(&Json::Bool(true)));
 }
