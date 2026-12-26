@@ -47,6 +47,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `def N : T := t` | define it; it can be unfolded |
 | `data N : T` and lines `\| c : T` | a data type with its constructors `N.c` and its recursor `N.rec` |
 | `with M : T` and lines `\| c : T` | after `data`: another type that holds the first one or is held by it |
+| `quotient Q by Eq` | brings `Q A r`: the type A, where what the relation r connects counts as the same |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
@@ -74,6 +75,12 @@ data Folder : Type
 Then there is a recursor for each type that takes part: `Folder.rec` for folders and
 `Folder.rec_1` for lists of folders. They share their cases, so one proof covers both.
 Write such a field out as `List Folder`: a form that only shows after computing is refused.
+
+A quotient treats different things as the same, like 1/2 and 2/4. `Q.mk A r a` is a, seen
+that way. `Q.lift` uses such a value through a function, and asks for a proof that the
+function gives the same for connected values. `Q.ind` proves what holds for all of them. That
+connected values are equal is an axiom, so it has to be in the policy: see `Quot.sound` in
+`referee/start.lunna0`. There it proves that functions with the same results are equal.
 
 A data type with one constructor and no indices is a record. `Pair.1 p` is the first part
 of p, counted after the parameters, and a record equals any other with the same parts. A
@@ -117,6 +124,7 @@ it can serve as an agent's finish condition.
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
 | `src/kernel/data.rs` | checks data types, also those that hold each other, and makes their recursors | every proof |
 | `src/kernel/record.rs` | parts of records, and when two records are equal | every proof |
+| `src/kernel/quotient.rs` | quotients, which compute like recursors | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
 | `src/syntax.rs` | text to terms and back | what a statement says |
@@ -130,11 +138,12 @@ Start with `infer` in the kernel: it is the whole logic, one rule for each kind 
 types compute to the same thing.
 
 The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, universes
-with levels, definitions, and data types with parameters and indices, which may hold each
-other. Any two proofs of one statement are equal, so nothing can depend on which was given.
+with levels, definitions, quotients, and data types with parameters and indices, which may
+hold each other. Any two proofs of one statement are equal, so nothing can depend on which
+was given.
 
-Still missing, and needed to read Mathlib: quotients. There are no implicit arguments and
-no tactics either.
+Still missing, and needed to read Mathlib: a reader for its files, `let`, text in quotes
+and fast division. There are no implicit arguments and no tactics either.
 
 ## The second opinion
 
@@ -144,12 +153,13 @@ computation rules with the ones that Lean makes.
 
 `referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
 alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
+Lean has one quotient, so only `quotient Quot by Eq` can be compared.
 
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
-`referee/planted.py` checks that silence means something. It plants 49 bugs in copies of
-the kernel: 37 raise an alarm, 5 fail at once, 6 are stopped by another check, and one
+`referee/planted.py` checks that silence means something. It plants 52 bugs in copies of
+the kernel: 38 raise an alarm, 7 fail at once, 6 are stopped by another check, and one
 shows because true things are refused.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

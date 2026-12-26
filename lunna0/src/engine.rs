@@ -154,6 +154,9 @@ impl Engine {
         let line = |source: &str| -> Option<String> {
             let p = syntax::parse(source).ok()?;
             let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
+            if let Some((eq, _)) = p.equality() {
+                return export::quotient(&self.env, &p.name, eq);
+            }
             if p.keyword == "data" {
                 let types = p.resolve_data(&known).ok()?;
                 return export::data(&self.env, &DataDecl { levels: &p.levels, params: p.params, types: &types });
@@ -375,9 +378,9 @@ impl Engine {
         let name = p.name.as_str();
         let entry = self.names.get(name);
         let proof = p.has_value;
-        let data = p.keyword == "data";
-        // A data type assumes nothing, so it is as harmless as a definition.
-        if self.sealed && !proof && !data {
+        // These assume nothing, so they are as harmless as a definition.
+        let brings = matches!(p.keyword.as_str(), "data" | "quotient");
+        if self.sealed && !proof && !brings {
             return Err(refuse(
                 name,
                 "sealed",
@@ -390,7 +393,7 @@ impl Engine {
             self.env.get(name).is_some()
                 || self.names.get(name).is_some_and(|n| n.admitted.is_some() || n.declared.is_some())
         };
-        if data {
+        if brings {
             self.first.extend(p.others().map(|t| (t.to_string(), name.to_string())));
             let all = self.env.names().chain(self.names.keys().map(|n| n.as_str()));
             if let Some(part) = all.filter(|n| p.brings(n) && taken(n)).min() {
@@ -402,16 +405,27 @@ impl Engine {
 
         let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
         let fail = |f| report(p, f, budget);
-        if data {
-            let types = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
-            let decl = DataDecl { levels: &p.levels, params: p.params, types: &types };
-            let Added { steps, names } = self.env.add_data(&decl, budget).map_err(fail)?;
+        if brings {
+            let added = if let Some((eq, pos)) = p.equality() {
+                if known(eq).is_none() {
+                    return Err(self.syntax_error(name, SyntaxError::unknown(eq, pos)));
+                }
+                self.env.add_quotient(name, eq, budget)
+            } else {
+                let types = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
+                self.env.add_data(&DataDecl { levels: &p.levels, params: p.params, types: &types }, budget)
+            };
+            let Added { steps, names } = added.map_err(fail)?;
             let seq = self.seq;
             self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
             let show = |n: &str| syntax::show(&self.env.get(n).unwrap().ty, &vec![]);
-            let part = |n: &Rc<str>| -> Json { format!("{n} : {}", show(n)).into() };
+            let part = |n: &Rc<str>| -> Json {
+                let levels = &self.env.get(n).unwrap().levels;
+                let levels = if levels.is_empty() { String::new() } else { format!(" {{{}}}", levels.join(", ")) };
+                format!("{n}{levels} : {}", show(n)).into()
+            };
             return Ok(verdict("admitted", name)
-                .with("kind", "data")
+                .with("kind", p.keyword.as_str())
                 .with("statement", show(name))
                 .with("gives", names[1..].iter().map(part).collect::<Vec<Json>>())
                 .with("steps", steps)
@@ -726,6 +740,10 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
         "no-numbers" => ("numbers need a `Nat` with exactly the constructors `zero : Nat` and `succ : Nat -> Nat`, in this order", "Declare it like that, or count with your own constructors."),
+        "not-an-equality" => (
+            "a quotient is made with an equality, and this is none",
+            "Declare `data Eq {u} (A : Sort u) (a : A) : A -> Prop` with the one constructor `| refl : Eq A a a`, and use that.",
+        ),
         "not-a-data-type" => ("a data type must end in a universe", "End its type in Type, Prop or `Type u`."),
         "not-a-record" => ("only a record has numbered parts: a data type with one constructor and no indices", "Use the recursor `T.rec`, or take the parts of another value."),
         "wrong-record" => ("this value is not of the type whose part is asked for", "`found` is its type. Write `T.1 p`, where T is the name of p's type."),

@@ -10,6 +10,7 @@ use std::rc::Rc;
 mod data;
 mod level;
 mod number;
+mod quotient;
 mod record;
 pub use data::{Added, DataDecl, DataType, Rule};
 pub use level::{Level, MAX_SIZE, Shape};

@@ -157,20 +157,16 @@ fn printed_text_reads_back() {
     let mut statements = vec![];
     for (_, s) in syntax::split(START) {
         let r = declare(&mut e, &s, DEFAULT_BUDGET);
-        let head = s.split(|c: char| !(c.is_alphanumeric() || "_{}, ".contains(c))).next().unwrap();
+        let head = s.split(|c: char| !(c.is_alphanumeric() || "._{}, ".contains(c))).next().unwrap();
         let levels = head.split_once('{').map(|(_, l)| format!("{{{}", l.split_once('}').unwrap().0) + "}").unwrap_or_default();
-        statements.push((levels.clone(), r.str("statement").unwrap().to_string()));
+        // A quotient has a level that isn't in its text.
+        let levels = if s.starts_with("quotient") { "{u}".to_string() } else { levels };
+        statements.push((levels, r.str("statement").unwrap().to_string()));
         for g in match r.get("gives") { Some(Json::List(l)) => l.clone(), _ => vec![] } {
             let Json::Str(g) = g else { panic!() };
             let (name, statement) = g.split_once(" : ").unwrap();
-            // The recursor has one level more, in front, if it can make data.
-            let more = if name.contains(".rec") && statement.contains("Sort v") {
-                let new = if statement.contains("Sort v1") { "v1" } else { "v" };
-                if levels.is_empty() { format!("{{{new}}}") } else { levels.replacen('{', &format!("{{{new}, "), 1) }
-            } else {
-                levels.clone()
-            };
-            statements.push((more, statement.into()));
+            let levels = name.split_once(' ').map_or("", |(_, levels)| levels);
+            statements.push((levels.into(), statement.into()));
         }
     }
     assert!(statements.len() > 50);

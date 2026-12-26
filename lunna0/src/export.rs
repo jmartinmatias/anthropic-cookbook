@@ -7,8 +7,10 @@
 //!          N type-name number | R record-name part term (part counts from 0)
 //!   line   axiom name count level-name* type
 //!          def|theorem name count level-name* type value
-//!          data name count level-name* params type count (name type)* recursor
-//!   recursor   count level-name* type (fields rule)*
+//!          data name count level-name* params count type* [recursors]
+//!          quotient name 0 equality count (name count level-name* type)*
+//!   type       name type count (name type)*, where the last are its constructors
+//!   recursors  count level-name* count (name type count (constructor fields rule)*)*
 use crate::kernel::{DataDecl, DataType, Env, Level, Node, Shape, Term};
 use std::rc::Rc;
 
@@ -72,6 +74,18 @@ pub fn declaration(word: &str, name: &str, levels: &[Rc<str>], ty: &Term, value:
         term(v, &mut out);
     }
     out.trim_end().into()
+}
+
+/// The four names that a quotient brings, with their types.
+pub fn quotient(env: &Env, name: &str, eq: &str) -> Option<String> {
+    let mut out = format!("quotient {name} 0 {eq} 4 ");
+    for part in ["", ".mk", ".lift", ".ind"] {
+        let d = env.get(&format!("{name}{part}"))?;
+        out.push_str(&format!("{name}{part} "));
+        names(&d.levels, &mut out);
+        term(&d.ty, &mut out);
+    }
+    Some(out.trim_end().into())
 }
 
 /// The first half of the line for data types, which is what the author wrote.

@@ -5,8 +5,8 @@ use crate::signature;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-pub const KEYWORDS: [&str; 7] =
-    ["axiom", "def", "theorem", "data", "evidence", "approval", "goal"];
+pub const KEYWORDS: [&str; 8] =
+    ["axiom", "def", "theorem", "data", "quotient", "evidence", "approval", "goal"];
 const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
 /// The type that numbers in the text have.
@@ -54,6 +54,12 @@ pub struct SyntaxError {
     pub pos: Pos,
     pub message: String,
     pub name: Option<String>,
+}
+
+impl SyntaxError {
+    pub fn unknown(name: &str, pos: Pos) -> SyntaxError {
+        SyntaxError { code: "unknown-name", pos, message: format!("`{name}` is not in scope"), name: Some(name.into()) }
+    }
 }
 
 fn error<T>(pos: Pos, message: impl Into<String>) -> Result<T, SyntaxError> {
@@ -192,6 +198,12 @@ impl Parser {
             return Ok(());
         }
         error(self.pos(), format!("expected `{s}`, found {}", describe(self.peek())))
+    }
+    fn end(&self) -> Result<(), SyntaxError> {
+        match self.peek() {
+            Tok::End => Ok(()),
+            t => error(self.pos(), format!("unexpected {}", describe(t))),
+        }
     }
     fn name(&mut self) -> Result<String, SyntaxError> {
         let pos = self.pos();
@@ -497,12 +509,7 @@ impl Resolver<'_> {
         if (self.known)(of).is_some() {
             return Ok(());
         }
-        Err(SyntaxError {
-            code: "unknown-name",
-            pos,
-            message: format!("`{of}` is not in scope"),
-            name: Some(of.into()),
-        })
+        Err(SyntaxError::unknown(of, pos))
     }
 
     fn term(&mut self, e: &Expr) -> Result<Term, SyntaxError> {
@@ -529,12 +536,7 @@ impl Resolver<'_> {
                 }
                 let own = self.own.iter().any(|t| *t.name == **n).then_some(self.levels);
                 let Some(wanted) = own.map(<[_]>::len).or_else(|| (self.known)(n)) else {
-                    return Err(SyntaxError {
-                        code: "unknown-name",
-                        pos: e.pos,
-                        message: format!("`{n}` is not in scope"),
-                        name: Some(n.clone()),
-                    });
+                    return Err(SyntaxError::unknown(n, e.pos));
                 };
                 let levels: Rc<[Level]> = match (given, own) {
                     (Some(l), _) if l.len() != wanted => {
@@ -590,6 +592,8 @@ pub struct Parsed {
     pub files: Vec<String>,
     /// What it is about: when these change, the evidence expires.
     pub about: Vec<String>,
+    /// The equality that a quotient is made with.
+    equality: Option<String>,
     /// How many parameters a data type has.
     pub params: usize,
     /// The data types that are declared here: one, or several joined by `with`.
@@ -658,6 +662,17 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         }
         p.levels = levels.iter().map(|l| l.as_str().into()).collect();
     }
+    if keyword == "quotient" {
+        if !p.levels.is_empty() {
+            return error(pos, "a quotient works at all levels, so it takes none here");
+        }
+        p.expect("by")?;
+        let pos = p.pos();
+        let equality = Some(p.name()?);
+        let ty = Expr { pos, kind: ExprKind::Sort(Level::zero()) };
+        p.end()?;
+        return Ok(Parsed { equality, ..Parsed::new(keyword, name, ty) });
+    }
     // `def f (x : A) : B := b` is `def f : (x : A) -> B := fun (x : A) => b`.
     let (start, binders) = (p.pos(), p.binders()?);
     p.expect(":")?;
@@ -716,14 +731,9 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         }
         _ => {}
     }
-    if *p.peek() != Tok::End {
-        return error(p.pos(), format!("unexpected {}", describe(p.peek())));
-    }
+    p.end()?;
     Ok(Parsed {
-        keyword,
-        name,
         levels: p.levels,
-        ty,
         has_value: value.is_some(),
         value,
         command,
@@ -733,10 +743,30 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         params: binders.len(),
         types,
         unknowns: p.unknowns,
+        ..Parsed::new(keyword, name, ty)
     })
 }
 
 impl Parsed {
+    fn new(keyword: String, name: String, ty: Expr) -> Parsed {
+        Parsed {
+            keyword,
+            name,
+            levels: vec![],
+            ty,
+            has_value: false,
+            value: None,
+            command: None,
+            key: None,
+            files: vec![],
+            about: vec![],
+            equality: None,
+            params: 0,
+            types: vec![],
+            unknowns: 0,
+        }
+    }
+
     pub fn resolve(
         &self,
         known: Known,
@@ -751,9 +781,12 @@ impl Parsed {
         Resolver { scope: vec![], known, own: &[], levels: &self.levels, unknowns: self.unknowns }
     }
 
-    /// Can a name come in with these data types? They bring their constructors and
+    /// Can a name come in with this? Data types bring their constructors and
     /// recursors: `T.rec`, and `T.rec_1` and so on if other types hold them.
     pub fn brings(&self, name: &str) -> bool {
+        if self.equality.is_some() {
+            return name.strip_prefix(&*self.name).is_some_and(|rest| ["", ".mk", ".lift", ".ind"].contains(&rest));
+        }
         let more = |first: &DataText| name.strip_prefix(&*first.name).is_some_and(|n| n.starts_with(".rec_"));
         self.types.first().is_some_and(more)
             || self.types.iter().any(|t| {
@@ -766,6 +799,11 @@ impl Parsed {
     /// The names of the types that come after the first one, by `with`.
     pub fn others(&self) -> impl Iterator<Item = &str> {
         self.types.iter().skip(1).map(|t| &*t.name)
+    }
+
+    /// The place of the equality that a quotient is made with.
+    pub fn equality(&self) -> Option<(&str, Pos)> {
+        Some((self.equality.as_deref()?, self.ty.pos))
     }
 
     pub fn resolve_data(&self, known: Known) -> Result<Vec<DataType>, SyntaxError> {

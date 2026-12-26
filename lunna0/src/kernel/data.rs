@@ -42,22 +42,32 @@ pub(super) struct Family {
     types: Vec<(Rc<str>, Vec<Rc<str>>)>,
 }
 
+impl Family {
+    /// If this is one type with one constructor.
+    pub(super) fn only_constructor(&self) -> Option<Rc<str>> {
+        match &self.types[..] {
+            [(_, all)] if all.len() == 1 => Some(all[0].clone()),
+            _ => None,
+        }
+    }
+}
+
 /// How `T.rec params motives minors indices major` computes.
 pub(super) struct Recursor {
-    params: usize,
+    pub(super) params: usize,
     /// How many arguments come before the indices.
-    shared: usize,
+    pub(super) shared: usize,
     pub(super) major: usize,
     pub(super) rules: Vec<Rule>,
     /// A statement with one constructor and no fields, such as `Eq`. All its
     /// proofs equal that constructor, so a proof need not be computed.
-    one_proof: bool,
+    pub(super) one_proof: bool,
 }
 
 pub struct Rule {
     pub constructor: Rc<str>,
     /// How many of the constructor's arguments are parameters.
-    params: usize,
+    pub(super) params: usize,
     pub fields: usize,
     /// `fun params motives minors fields => result`
     pub result: Term,
@@ -112,12 +122,12 @@ struct Plan {
     records: Vec<Option<Rc<record::Record>>>,
 }
 
-struct Planned {
-    name: Rc<str>,
-    ty: Term,
-    recursor: Rc<Recursor>,
+pub(super) struct Planned {
+    pub name: Rc<str>,
+    pub ty: Term,
+    pub recursor: Rc<Recursor>,
     /// The type that each rule must turn out to have.
-    rule_types: Vec<Term>,
+    pub rule_types: Vec<Term>,
 }
 
 type Binder = fn(Rc<str>, Term, Term) -> Node;
@@ -202,10 +212,7 @@ impl Env {
             }
         }
         let mut c = Checker::new(self, &plan.levels, left);
-        c.recheck(&plan.recursors).map_err(|f| match f {
-            Failure::Rejected(r) => Failure::Rejected(Box::new(Reason { code: "internal", ..*r })),
-            f => f,
-        })?;
+        c.recheck(&plan.recursors).map_err(internal)?;
         left = left.saturating_sub(c.steps);
 
         let assumptions = self.assumptions(types.iter().chain(constructors.iter().flatten()));
@@ -248,6 +255,14 @@ fn place(k: usize, constructor: Option<usize>) -> Path {
     p
 }
 
+/// For what the kernel made itself, so that no author gets the blame.
+pub(super) fn internal(f: Failure) -> Failure {
+    match f {
+        Failure::Rejected(r) => Failure::Rejected(Box::new(Reason { code: "internal", ..*r })),
+        f => f,
+    }
+}
+
 /// `solve` calls what it looks at `type`.
 fn relocate(f: Failure, at: &Path) -> Failure {
     match f {
@@ -263,7 +278,7 @@ impl Checker<'_> {
     /// The last guard: judges the finished recursors like any other text. Only a
     /// mistake in `plan` can fail here. All types and rules start with the very
     /// same binders, for parameters, motives and minors, which are judged once.
-    fn recheck(&mut self, all: &[Planned]) -> Res<()> {
+    pub(super) fn recheck(&mut self, all: &[Planned]) -> Res<()> {
         let (mut start, mut rest) = (vec![], &all[0].ty);
         while start.len() < all[0].recursor.shared {
             let Node::Pi(x, dom, cod) = rest.node() else { return Err(self.reject("internal", None, None)) };
@@ -405,7 +420,7 @@ impl Checker<'_> {
     }
 
     /// The same term, letter for letter. `equal` would also compute.
-    fn identical(&mut self, a: &Term, b: &Term) -> Res<bool> {
+    pub(super) fn identical(&mut self, a: &Term, b: &Term) -> Res<bool> {
         if Rc::ptr_eq(&a.0, &b.0) {
             return Ok(true);
         }

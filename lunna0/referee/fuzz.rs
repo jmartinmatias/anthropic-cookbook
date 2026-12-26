@@ -144,16 +144,20 @@ impl Gen {
 
     /// From now on, terms are built with these data types too.
     fn note(&mut self, d: &DataDecl, names: Vec<Rc<str>>) {
-        for n in names {
-            self.pool.push((n.clone(), self.env.get(&n).unwrap().levels.len()));
-            if self.env.get(&n).unwrap().kind == Kind::Recursor {
-                self.recursors.push(n);
-            }
-        }
+        self.know(names);
         for t in d.types {
             self.note_record(&t.name, &t.constructors, d.params);
             if d.params > 0 {
                 self.families.push((t.name.clone(), d.params));
+            }
+        }
+    }
+
+    fn know(&mut self, names: Vec<Rc<str>>) {
+        for n in names {
+            self.pool.push((n.clone(), self.env.get(&n).unwrap().levels.len()));
+            if self.env.get(&n).unwrap().kind == Kind::Recursor {
+                self.recursors.push(n);
             }
         }
     }
@@ -392,8 +396,9 @@ impl Gen {
 
     // ---- whole declarations
 
-    /// A calculation with large numbers, and what it comes to.
-    fn sum(&mut self, depth: usize) -> Option<(Term, Number)> {
+    /// A calculation with large numbers, what it comes to, and what it would come
+    /// to if every operation in it were number `op`.
+    fn sum(&mut self, depth: usize, op: usize) -> Option<(Term, Number, Number)> {
         if depth == 0 || self.r.chance(15) {
             let digits: String = (0..1 + self.r.below(40)).map(|_| (b'0' + self.r.below(10) as u8) as char).collect();
             let n = match self.r.below(8) {
@@ -401,21 +406,24 @@ impl Gen {
                 1 => Number::small(self.r.below(3) as u64),
                 _ => Number::parse(&digits)?,
             };
-            return Some((number(n.clone()), n));
+            return Some((number(n.clone()), n.clone(), n));
         }
-        let ((a, m), (b, n)) = (self.sum(depth - 1)?, self.sum(depth - 1)?);
-        let (op, value) = match self.r.below(4) {
-            0 => ("big.add", m.add(&n)?),
-            1 => ("big.mul", m.mul(&n)?),
-            2 => ("big.sub", m.sub(&n)),
-            _ => return Some((Term::app(constant("Nat.succ", &[]), a), m.add(&Number::small(1))?)),
-        };
-        Some((apps(constant(op, &[]), &[a, b]), value))
+        let ((a, m, k), (b, n, l)) = (self.sum(depth - 1, op)?, self.sum(depth - 1, op)?);
+        let compute = |op: usize, m: &Number, n: &Number| [m.add(n), m.mul(n), Some(m.sub(n))][op].clone();
+        let real = self.r.below(4);
+        if real == 3 {
+            let one = Number::small(1);
+            return Some((Term::app(constant("Nat.succ", &[]), a), m.add(&one)?, k.add(&one)?));
+        }
+        let name = ["big.add", "big.mul", "big.sub"][real];
+        Some((apps(constant(name, &[]), &[a, b]), compute(real, &m, &n)?, compute(op, &k, &l)?))
     }
     fn try_sum(&mut self, name: &str) -> Option<String> {
         let (nat, one) = (constant("Nat", &[]), Level::num(1));
-        let (sum, mut value) = self.sum(4)?;
-        match self.r.below(4) {
+        let op = self.r.below(3);
+        let (sum, mut value, misread) = self.sum(4, op)?;
+        match self.r.below(5) {
+            4 => value = misread,
             0 => value = value.add(&Number::small(1))?,
             1 => value = value.sub(&Number::small(1 << 32)),
             _ => {}
@@ -478,6 +486,17 @@ impl Gen {
                 let wrap = |b: Term, make: fn(Term, Term) -> Term| make(t.clone(), make(t.clone(), b));
                 (wrap(eq(&Level::num(l), &t, var(1), var(0)), pi), wrap(refl(&Level::num(l), &t, var(1)), lam))
             }
+            // Two names that differ in their levels only.
+            2 if self.r.chance(50) => {
+                let (a, b) = (self.level(), self.level());
+                let (a, b) = (constant("Tag", &[a]), constant("Tag", &[b]));
+                if self.r.chance(50) {
+                    (pi(a.clone(), b), lam(a, var(0)))
+                } else {
+                    let types = new(Node::Sort(one.clone()));
+                    (eq(&Level::num(2), &types, a.clone(), b), refl(&Level::num(2), &types, a))
+                }
+            }
             // Two variables of a type that may be a statement.
             0 => {
                 let l = self.level();
@@ -518,8 +537,17 @@ impl Gen {
     /// A claim about an unknown record p: that it is made of these parts, that it
     /// equals another one, or that a recursor gets its parts. With its proof.
     fn about_a_record(&mut self) -> Option<(Term, Term)> {
-        let any = self.unknown();
-        let of = self.record_type(&mut vec![], &any, 2)?;
+        let nat = constant("Nat", &[]);
+        let of = match self.r.below(10) {
+            // Two parts of the same type, which are easy to mix up.
+            0..=2 => apps(constant("Pair", &[Level::zero(), Level::zero()]), &[nat.clone(), nat]),
+            // A proof, whose parts stay hidden.
+            3 => apps(constant("And", &[]), &[constant("claim", &[]), constant("True", &[])]),
+            i => {
+                let level = if i == 4 { Level::zero() } else { self.unknown() };
+                self.record_type(&mut vec![], &level, 2)?
+            }
+        };
         let (name, fields) = self.fields(&of)?;
         let (_, constructor, params) = self.records.iter().find(|r| r.0 == name)?.clone();
         // p and q, and maybe the claim is about a part of p.
@@ -533,6 +561,33 @@ impl Gen {
             let (i, j) = (self.r.below(parts.len()), self.r.below(parts.len()));
             let ty = pi(of.clone(), pi(of.clone(), parts[j].1.clone()));
             return Some((ty, lam(of.clone(), lam(of, parts[i].0.clone()))));
+        }
+        if self.r.chance(30) && !parts.is_empty() {
+            // Of unknown fields, part i is field i, or another one of the same type.
+            // There are more such fields if the parameters are alike.
+            let mut args = args.to_vec();
+            if self.r.chance(60) && !args.is_empty() {
+                args = vec![args[0].clone(); params];
+            }
+            let (_, mut rest) = self.fields(&apps(f.clone(), &args))?;
+            let mut doms = vec![];
+            while let Node::Pi(_, a, b) = rest.clone().node() {
+                doms.push(a.clone());
+                rest = b.clone();
+            }
+            let n = doms.len();
+            let ty_of = |i: usize| shift(&doms[i], n - i);
+            let i = self.r.below(n);
+            let others: Vec<usize> = (0..n).filter(|&j| j != i && same(&ty_of(j), &ty_of(i))).collect();
+            let j = if others.is_empty() || self.r.chance(40) { i } else { *self.r.pick(&others) };
+            let params: Vec<Term> = args.iter().map(|a| shift(a, n)).collect();
+            let fields: Vec<Term> = (0..n).map(|k| var(n - 1 - k)).collect();
+            let left = part_of(&name, i, &apps(apps(constant(&constructor, ls), &params), &fields));
+            let at = self.unknown();
+            let wrap = |t: Term, make: fn(Term, Term) -> Term| doms.iter().rev().fold(t, |t, d| make(d.clone(), t));
+            let claim = apps(constant("Eq", &[at.clone()]), &[ty_of(i), left, fields[j].clone()]);
+            let proof = apps(constant("Eq.refl", &[at]), &[ty_of(i), fields[j].clone()]);
+            return Some((wrap(claim, pi), wrap(proof, lam)));
         }
         let (at, ty, left, right) = match self.r.below(7) {
             // A part of a record that is right there.
@@ -576,8 +631,10 @@ impl Gen {
             }
             _ => {
                 let mut given = vec![];
-                for (p, ty) in &parts {
+                let from_q = if self.r.chance(40) { self.r.below(parts.len().max(1)) } else { parts.len() };
+                for (i, (p, ty)) in parts.iter().enumerate() {
                     given.push(match self.r.below(12) {
+                        _ if i == from_q => fill(p, &[var(0), var(0)]),
                         0 => self.term(&mut ctx, ty, 2)?,
                         1 => self.r.pick(&parts).0.clone(),
                         2 => fill(p, &[var(0), var(0)]),
@@ -652,7 +709,9 @@ impl Gen {
     /// `T.rec .. (c fields)` for any constructor c, and what the rule says that it is.
     fn about_a_rule(&mut self) -> Option<(Term, Term)> {
         let mut name = self.r.pick(&self.recursors).clone();
-        if self.r.chance(50) {
+        if self.r.chance(10) {
+            name = ["Quot.lift", "Quot.ind"][self.r.below(2)].into();
+        } else if self.r.chance(50) {
             // One for a type that is held, such as `Rose.rec_1`.
             let held: Vec<_> = self.recursors.iter().filter(|n| n.contains(".rec_")).cloned().collect();
             name = self.r.pick(&held).clone();
@@ -808,6 +867,13 @@ impl Gen {
             let want = fill(want, &args);
             let mut all: Vec<Term> =
                 (0..ctx.len()).filter(|i| same(&shift(&ctx[ctx.len() - 1 - i], i + 1), &want)).map(var).collect();
+            if same(&want, &new(Node::Sort(Level::num(1)))) {
+                all.push(constant("Nat", &[]));
+                if self.r.chance(20) {
+                    // The type in its own index, which no field and no result may have.
+                    all = vec![self.own(ctx, own)];
+                }
+            }
             if same(&want, &constant("Nat", &[])) {
                 all.push(constant("Nat.zero", &[]));
                 if let Some(x) = all.first().cloned() {
@@ -876,7 +942,9 @@ impl Gen {
         let params = self.r.below(3);
         let mut shared: Ctx = vec![];
         self.binders(&mut shared, params);
+        let on_types = self.r.chance(6);
         let sort = match self.r.below(4) {
+            _ if on_types => Level::num(1),
             0 => Level::zero(),
             1 => Level::num(1),
             _ => self.level(),
@@ -886,7 +954,11 @@ impl Gen {
         for k in 0..count {
             let mut ctx = shared.clone();
             let indices = if self.neat { [0, 0, 1][self.r.below(3)] } else { self.r.below(3) };
-            self.binders(&mut ctx, indices);
+            if on_types {
+                ctx.push(new(Node::Sort(Level::num(1))));
+            } else {
+                self.binders(&mut ctx, indices);
+            }
             let sort = if k > 0 && self.r.chance(6) { self.level() } else { sort.clone() };
             tys.push(if self.r.chance(6) { self.hidden(new(Node::Sort(sort)), &ctx) } else { telescope(new(Node::Sort(sort)), &ctx) });
             let called = if k == 0 { name.to_string() } else { format!("{name}{}", ["b", "c"][k - 1]) };
@@ -906,9 +978,20 @@ impl Gen {
                     let t = self.own(&inside, &own[k..=k]);
                     inside.push(t.clone());
                     inside.push(apps(constant("At", &[self.unknown()]), &[shift(&t, 1), var(0)]));
+                } else if self.r.chance(2) {
+                    // Or it is held by a quotient, which is no data type.
+                    let t = self.own(&inside, &own[k..=k]);
+                    let all = lam(t.clone(), lam(shift(&t, 1), constant("True", &[])));
+                    inside.push(apps(constant("Quot", &[self.unknown()]), &[t, all]));
                 }
                 // Now and then a field takes the place of a parameter of its type.
-                let stand_in = (params > 0 && self.r.chance(10)).then(|| self.r.below(params));
+                // An equal value is not enough, and any two proofs are equal.
+                let proofs: Vec<usize> = (0..params).filter(|&p| same(&shared[p], &constant("claim", &[]))).collect();
+                let stand_in = match self.r.below(100) {
+                    0..=9 if params > 0 => Some(self.r.below(params)),
+                    10..=39 if !proofs.is_empty() => Some(*self.r.pick(&proofs)),
+                    _ => None,
+                };
                 if let Some(p) = stand_in {
                     inside.push(shift(&inside[p], inside.len() - p));
                 }
@@ -1075,7 +1158,10 @@ fn run() {
         let p = syntax::parse(&source).ok().unwrap();
         let env = &mut g.env;
         let known = |n: &str| env.get(n).map(|d| d.levels.len());
-        if p.keyword == "data" {
+        if let Some((eq, _)) = p.equality() {
+            let names = env.add_quotient(&p.name, eq, DEFAULT_BUDGET).ok().unwrap().names;
+            g.know(names);
+        } else if p.keyword == "data" {
             let types = p.resolve_data(&known).ok().unwrap();
             let d = DataDecl { levels: &p.levels, params: p.params, types: &types };
             let names = env.add_data(&d, DEFAULT_BUDGET).ok().unwrap().names;
@@ -1097,7 +1183,7 @@ fn run() {
         let line = match g.r.below(20) {
             0..=5 => g.try_data(&name),
             6 | 7 => g.try_sum(&name),
-            8..=11 => g.try_equal(&name),
+            8..=12 => g.try_equal(&name),
             _ => g.try_term(&name),
         };
         if let Some(line) = line {

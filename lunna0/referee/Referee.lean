@@ -6,7 +6,7 @@
    another recursor. A `gap` is the reverse: true, but not accepted by Lunna yet.
 
    Names get a prefix, as Lean's kernel treats some specially. `Nat` keeps its name,
-   for the numbers, and `big.add` and its like become the operations that Lean's
+   for the numbers, as do `Eq` and `Quot`, for the quotient, and `big.add` and its like become the operations that Lean's
    kernel computes fast. So `add` is counted out by Lean, and `big.add` is not. -/
 import Lean
 open Lean
@@ -24,12 +24,15 @@ def num : P Nat := do
   | some n => return n
   | none => throw s!"expected a number, found {w}"
 
+/-- Lean's kernel knows these by their names. -/
+def kept := ["Nat", "Eq", "Quot"]
+
 def name : P Name := do
   match ← word with
   | "big.add" => return `Nat.add
   | "big.mul" => return `Nat.mul
   | "big.sub" => return `Nat.sub
-  | w => return if w == "Nat" || w.startsWith "Nat." then w.toName else `Lunna ++ w.toName
+  | w => return if kept.contains (w.takeWhile (· != '.')).toString then w.toName else `Lunna ++ w.toName
 
 def many (n : Nat) (p : P α) : P (List α) := (List.range n).mapM fun _ => p
 
@@ -70,17 +73,19 @@ structure Item where
   decl : Declaration
   /-- The levels of the recursors that Lunna made, and the recursors. -/
   made : Option (List Name × List Rec) := none
+  /-- What a quotient brings, by Lunna's account. -/
+  brought : List (Name × List Name × Expr) := []
 
 def item : P Item := do
   let kind ← word
   let name ← name
   let levelParams ← levelNames
   match kind with
-  | "axiom" => return ⟨name, .axiomDecl { name, levelParams, type := ← term, isUnsafe := false }, none⟩
-  | "theorem" => return ⟨name, .thmDecl { name, levelParams, type := ← term, value := ← term }, none⟩
+  | "axiom" => return ⟨name, .axiomDecl { name, levelParams, type := ← term, isUnsafe := false }, none, []⟩
+  | "theorem" => return ⟨name, .thmDecl { name, levelParams, type := ← term, value := ← term }, none, []⟩
   | "def" =>
     let (type, value) := (← term, ← term)
-    return ⟨name, .defnDecl { name, levelParams, type, value, hints := .abbrev, safety := .safe }, none⟩
+    return ⟨name, .defnDecl { name, levelParams, type, value, hints := .abbrev, safety := .safe }, none, []⟩
   | "data" =>
     let params ← num
     let types ← many (← num) do
@@ -88,13 +93,17 @@ def item : P Item := do
       let ctors ← many (← num) (return { name := ← _root_.name, type := ← term : Constructor })
       return { name, type, ctors : InductiveType }
     let decl := .inductDecl levelParams params types false
-    if (← get).isEmpty then return ⟨name, decl, none⟩
+    if (← get).isEmpty then return ⟨name, decl, none, []⟩
     let levels ← levelNames
     let recs ← many (← num) do
       let (name, type) := (← _root_.name, ← term)
       let rules ← many (← num) (return (← _root_.name, ← num, ← term))
       return { name, type, rules : Rec }
-    return ⟨name, decl, some (levels, recs)⟩
+    return ⟨name, decl, some (levels, recs), []⟩
+  | "quotient" =>
+    if (← _root_.name) != `Eq || name != `Quot then throw "Lean has one quotient: `Quot` by `Eq`"
+    let brought ← many (← num) (return (← _root_.name, ← levelNames, ← term))
+    return { name, decl := .quotDecl, brought }
   | w => throw s!"not a declaration: {w}"
 
 def same (env : Environment) (a b : Expr) : Bool :=
@@ -121,6 +130,15 @@ def compareRecs (env : Environment) (made : List Name × List Rec) : Option Stri
   if (env.toKernelEnv.find? (first.getPrefix ++ .mkSimple s!"rec_{(made.2.filter (·.name.getPrefix == first.getPrefix)).length}")).isSome then
     return some "Lean has more recursors"
   made.2.findSome? (compareRec env made.1)
+
+/-- Has Lean the same names, with the same types? -/
+def compareTypes (env : Environment) (all : List (Name × List Name × Expr)) : Option String :=
+  all.findSome? fun (name, levels, type) => Id.run do
+    let some l := env.toKernelEnv.find? name | return some s!"Lean has no {name}"
+    if l.levelParams.length != levels.length then return some s!"the levels of {name} differ"
+    if !same env (type.instantiateLevelParams levels (l.levelParams.map .param)) l.type then
+      return some s!"the types of {name} differ:\n  {type}\n  {l.type}"
+    return none
 
 def Item.names (i : Item) : List Name :=
   match i.decl with
@@ -185,7 +203,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok new =>
       if lunna == "yes" then
         env := new
-        match item.made.bind (compareRecs new) with
+        match (item.made.bind (compareRecs new)).or (compareTypes new item.brought) with
         | none => both := both + 1
         | some why => alarms := alarms + 1; IO.println s!"ALARM {why}\n{line}"
       else

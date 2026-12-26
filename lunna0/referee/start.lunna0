@@ -128,6 +128,11 @@ axiom bools : Eq Type Bool Bool
 axiom nats : (n : Nat) -> Eq Type Nat Nat
 axiom strange : Eq Type Nat Bool
 
+-- Quotients: what a relation connects counts as the same.
+quotient Quot by Eq
+axiom Quot.sound {u} (A : Sort u) (r : A -> A -> Prop) (a b : A) (h : r a b) :
+  Eq (Quot A r) (Quot.mk A r a) (Quot.mk A r b)
+
 def swap (p : Pair Nat Nat) : Pair Nat Nat := Pair.mk Nat Nat (Pair.2 p) (Pair.1 p)
 
 def not (b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.yes Bool.no b
@@ -144,3 +149,12 @@ theorem congr {u, v} (A : Sort u) (B : Sort v) (f : A -> B) (a b : A) (h : Eq A 
 theorem zero_add (n : Nat) : Eq Nat (add Nat.zero n) n :=
   Nat.rec (fun (n : Nat) => Eq Nat (add Nat.zero n) n) (Eq.refl Nat Nat.zero)
     (fun (k : Nat) (ih : Eq Nat (add Nat.zero k) k) => congr Nat Nat Nat.succ (add Nat.zero k) k ih) n
+
+-- Two functions with the same results are equal, since both are the same way to
+-- use a value of the quotient of all functions by "has the same results".
+def alike {u, v} (A : Sort u) (B : Sort v) (f g : A -> B) : Prop := (x : A) -> Eq B (f x) (g x)
+def apply {u, v} (A : Sort u) (B : Sort v) (q : Quot (A -> B) (alike A B)) (x : A) : B :=
+  Quot.lift (A -> B) (alike A B) B (fun (f : A -> B) => f x) (fun (f g : A -> B) (h : alike A B f g) => h x) q
+theorem same_results {u, v} (A : Sort u) (B : Sort v) (f g : A -> B) (h : alike A B f g) : Eq (A -> B) f g :=
+  congr (Quot (A -> B) (alike A B)) (A -> B) (apply A B) (Quot.mk (A -> B) (alike A B) f) (Quot.mk (A -> B) (alike A B) g)
+    (Quot.sound (A -> B) (alike A B) f g h)

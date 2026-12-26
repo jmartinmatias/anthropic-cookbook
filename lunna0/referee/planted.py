@@ -12,7 +12,7 @@ import concurrent.futures, os, pathlib, queue, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
-NUMBER, RECORD = "src/kernel/number.rs", "src/kernel/record.rs"
+NUMBER, RECORD, QUOTIENT = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
     ("alarm", "a type may take itself as input", DATA, "if self.mentions(&input, block.own)? {", "if false {"),
@@ -63,6 +63,9 @@ BUGS = [
     ("harmless", "the shared start of a recursor is not compared", DATA, "if Rc::ptr_eq(&dom.0, &wanted.0) => next,", "if dom.loose() == dom.loose() && wanted.loose() < u32::MAX => next,"),
     ("alarm", "an index counts as no index", DATA, "[only] if m.indices.is_empty() =>", "[only] =>"),
     ("harmless", "proofs of different statements are equal", KERNEL, "self.equal(&p, &q)\n", "{ let _ = (p, q); Ok(true) }\n"),
+    ("start", "a quotient may be used without a proof", QUOTIENT, "Term::app(var(3), var(1))]);", "Term::app(var(3), var(2))]);"),
+    ("alarm", "a quotient makes data out of claims", QUOTIENT, "ind.push((\"B\", pi(\"_\", quot(var(1), var(0)), prop())));", "ind.push((\"B\", pi(\"_\", quot(var(1), var(0)), sort(Level::param(&u)))));"),
+    ("start", "a quotient computes to the wrong value", QUOTIENT, "[var(4), Term::app(var(2), var(0)), var(3)],", "[var(4), var(0), var(3)],"),
     ("harmless", "a constructor may leave out indices", DATA, "args.len() != params.len() + member.indices.len()", "args.len() < params.len()"),
 ]
 
