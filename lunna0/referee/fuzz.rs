@@ -44,6 +44,9 @@ fn constant(n: &str, ls: &[Level]) -> Term {
 fn number(n: Number) -> Term {
     new(Node::Num("Nat".into(), Rc::new(n)))
 }
+fn part_of(of: &Rc<str>, i: usize, whole: &Term) -> Term {
+    new(Node::Part(of.clone(), i as u32, whole.clone()))
+}
 fn apps(f: Term, args: &[Term]) -> Term {
     args.iter().fold(f, |f, a| Term::app(f, a.clone()))
 }
@@ -55,6 +58,7 @@ fn map(t: &Term, depth: usize, f: &impl Fn(usize, usize) -> Term) -> Term {
         Node::App(a, b) => Term::app(map(a, depth, f), map(b, depth, f)),
         Node::Lam(_, a, b) => lam(map(a, depth, f), map(b, depth + 1, f)),
         Node::Pi(_, a, b) => pi(map(a, depth, f), map(b, depth + 1, f)),
+        Node::Part(of, i, a) => part_of(of, *i as usize, &map(a, depth, f)),
         _ => t.clone(),
     }
 }
@@ -83,6 +87,7 @@ fn head(t: &Term) -> Term {
 fn size(t: &Term) -> usize {
     match t.node() {
         Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => 1 + size(a) + size(b),
+        Node::Part(_, _, a) => 1 + size(a),
         _ => 1,
     }
 }
@@ -92,6 +97,9 @@ struct Gen {
     env: Env,
     /// Constants to build with, and how many levels each takes.
     pool: Vec<(Rc<str>, usize)>,
+    /// Types with one constructor: the type, the constructor, and the number of
+    /// parameters. Some have indices, and then they must not count as records.
+    records: Vec<(Rc<str>, Rc<str>, usize)>,
     unknowns: u32,
 }
 
@@ -115,6 +123,56 @@ impl Gen {
     fn unknown(&mut self) -> Level {
         self.unknowns += 1;
         Level::meta(self.unknowns)
+    }
+
+    /// Remembers a data type if it is a record. `names` starts with its constructors.
+    fn note_record(&mut self, name: &str, names: &[Rc<str>], constructors: usize, params: usize) {
+        let mut end = self.env.get(name).unwrap().ty.clone();
+        for _ in 0..params {
+            let Node::Pi(_, _, b) = end.node() else { return };
+            end = b.clone();
+        }
+        if constructors == 1 && (!matches!(head(&end).node(), Node::Pi(..)) || self.r.chance(40)) {
+            self.records.push((name.into(), names[0].clone(), params));
+        }
+    }
+
+    /// If `ty` is a record type: what its constructor's type says about the fields.
+    fn fields(&self, ty: &Term) -> Option<(Rc<str>, Term)> {
+        let (mut f, mut args) = (head(ty), vec![]);
+        while let Node::App(g, a) = f.clone().node() {
+            args.insert(0, a.clone());
+            f = g.clone();
+        }
+        let Node::Const(c, ls) = f.node() else { return None };
+        let (_, constructor, params) = self.records.iter().find(|(n, _, _)| n == c)?;
+        let d = self.env.get(constructor)?;
+        let mut rest = with_levels(&d.ty, &d.levels, ls);
+        for a in args.iter().take(*params) {
+            let Node::Pi(_, _, b) = rest.node() else { return None };
+            rest = put(b, a);
+        }
+        Some((c.clone(), rest))
+    }
+
+    /// The parts of a record, and their types.
+    fn parts(&self, whole: &Term, ty: &Term) -> Vec<(Term, Term)> {
+        let mut out = vec![];
+        let Some((of, mut rest)) = self.fields(ty) else { return out };
+        while let Node::Pi(_, a, b) = rest.clone().node() {
+            let p = part_of(&of, out.len(), whole);
+            out.push((p.clone(), a.clone()));
+            rest = put(b, &p);
+        }
+        out
+    }
+
+    fn record_type(&mut self, ctx: &mut Ctx, l: &Level, fuel: usize) -> Option<Term> {
+        let (name, _, _) = self.r.pick(&self.records.clone()).clone();
+        let d = self.env.get(&name)?;
+        let (ty, names) = (d.ty.clone(), d.levels.clone());
+        let ls: Vec<Level> = names.iter().map(|_| self.unknown()).collect();
+        self.apply(ctx, constant(&name, &ls), with_levels(&ty, &names, &ls), &new(Node::Sort(l.clone())), fuel)
     }
 
     /// A term that probably has type `want`.
@@ -153,6 +211,14 @@ impl Gen {
                 let ty = with_levels(&d.ty, &names, &ls);
                 (constant(&name, &ls), ty)
             };
+            let (mut f, mut ty) = (f, ty);
+            while self.r.chance(60) {
+                let parts = self.parts(&f, &ty);
+                if parts.is_empty() {
+                    break;
+                }
+                (f, ty) = self.r.pick(&parts).clone();
+            }
             if let Some(t) = self.apply(ctx, f, ty, &want, fuel) {
                 return Some(t);
             }
@@ -195,6 +261,14 @@ impl Gen {
         let few = fuel == 0;
         if self.r.chance(8) {
             return constant("claim", &[]);
+        }
+        if l.is_zero() && self.r.chance(60) {
+            return constant(self.r.pick(&["True", "False", "claim"]), &[]);
+        }
+        if !few && self.r.chance(20) {
+            if let Some(t) = self.record_type(ctx, l, fuel - 1) {
+                return t;
+            }
         }
         match self.r.below(if few { 6 } else { 14 }) {
             0 => constant("Bool", &[]),
@@ -240,6 +314,8 @@ impl Gen {
                 (Node::Var(i), 0..=2) => var(if self.r.chance(50) { *i as usize + 1 } else { (*i as usize).saturating_sub(1) }),
                 (Node::Num(_, n), 0..=2) => number(if self.r.chance(50) { n.add(&Number::small(1)).unwrap() } else { n.sub(&Number::small(1)) }),
                 (Node::Num(_, n), 3) => new(Node::Num("Bool".into(), n.clone())),
+                (Node::Part(of, i, a), 0..=2) => part_of(of, *i as usize ^ 1, a),
+                (Node::Part(_, i, a), 3) => part_of(&self.r.pick(&self.records.clone()).0, *i as usize, a),
                 (Node::Sort(_), 0..=3) => new(Node::Sort(self.level())),
                 (Node::Const(c, ls), 0..=3) if !ls.is_empty() => {
                     let ls: Vec<Level> = ls.iter().map(|_| self.level()).collect();
@@ -259,6 +335,7 @@ impl Gen {
             Node::App(a, b) => Term::app(self.spoil(a, at, by), self.spoil(b, at, by)),
             Node::Lam(_, a, b) => lam(self.spoil(a, at, by), self.spoil(b, at, by)),
             Node::Pi(_, a, b) => pi(self.spoil(a, at, by), self.spoil(b, at, by)),
+            Node::Part(of, i, a) => part_of(of, *i as usize, &self.spoil(a, at, by)),
             _ => t.clone(),
         }
     }
@@ -279,6 +356,7 @@ impl Gen {
             Node::App(a, b) => Term::app(self.other_levels(a), self.other_levels(b)),
             Node::Lam(_, a, b) => lam(self.other_levels(a), self.other_levels(b)),
             Node::Pi(_, a, b) => pi(self.other_levels(a), self.other_levels(b)),
+            Node::Part(of, i, a) => part_of(of, *i as usize, &self.other_levels(a)),
             _ => t.clone(),
         }
     }
@@ -320,13 +398,26 @@ impl Gen {
         Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &[], &ty, Some(&proof))))
     }
 
-    /// Claims of equality that hold for some choices only.
+    /// Claims, most of them of equality, that hold for some choices only.
     fn try_equal(&mut self, name: &str) -> Option<String> {
         let c = |n: &str| constant(n, &[]);
         let eq = |l: &Level, t: &Term, a: Term, b: Term| apps(constant("Eq", &[l.clone()]), &[t.clone(), a, b]);
         let refl = |l: &Level, t: &Term, a: Term| apps(constant("Eq.refl", &[l.clone()]), &[t.clone(), a]);
         let one = Level::num(1);
-        let (ty, value) = match self.r.below(4) {
+        let (ty, value) = match self.r.below(14) {
+            4..=11 => self.about_a_record()?,
+            // Two levels that may be the same: a function on one universe is used on the other.
+            12 | 13 => {
+                let a = self.level();
+                let b = match self.r.below(4) {
+                    0 => a.clone().max(self.level()),
+                    1 => a.clone().imax(self.level()),
+                    _ => self.level(),
+                };
+                let (a, b) = if self.r.chance(50) { (a, b) } else { (b, a) };
+                let on = |l: Level| pi(new(Node::Sort(l)), c("Nat"));
+                (pi(on(a.clone()), on(b)), lam(on(a), var(0)))
+            }
             // Two types, or two functions, that differ in one place or none.
             3 => {
                 let doms: Vec<Term> = (0..3).map(|_| self.a_type(&mut vec![], &one, 1)).collect();
@@ -375,8 +466,90 @@ impl Gen {
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
         let (ty, value) = self.env.solve(&levels, &ty, Some(&value), BUDGET).ok().map(|(t, v)| (t, v.unwrap()))
             .unwrap_or_else(|| (guess(&ty, &mut self.r), guess(&value, &mut self.r)));
-        let verdict = self.env.add(name, Kind::Theorem, &levels, &ty, Some(&value), BUDGET).map(|_| ());
-        Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &levels, &ty, Some(&value))))
+        let verdict = self.env.add(name, Kind::Def, &levels, &ty, Some(&value), BUDGET).map(|_| ());
+        Some(format!("{} {}", verdict_word(verdict)?, export::declaration("def", name, &levels, &ty, Some(&value))))
+    }
+
+    /// A claim about an unknown record p: that it is made of these parts, that it
+    /// equals another one, or that a recursor gets its parts. With its proof.
+    fn about_a_record(&mut self) -> Option<(Term, Term)> {
+        let any = self.unknown();
+        let of = self.record_type(&mut vec![], &any, 2)?;
+        let (name, fields) = self.fields(&of)?;
+        let (_, constructor, params) = self.records.iter().find(|r| r.0 == name)?.clone();
+        // p and q, and maybe the claim is about a part of p.
+        let mut ctx = vec![of.clone(), of.clone()];
+        let parts = self.parts(&var(1), &of);
+        let (mut f, mut args) = (of.clone(), vec![]);
+        while let Node::App(g, a) = f.clone().node() {
+            args.insert(0, a.clone());
+            f = g.clone();
+        }
+        let Node::Const(_, ls) = f.node() else { return None };
+        let args = &args[..params];
+        if self.r.chance(20) && !parts.is_empty() {
+            // A part, and the type of the same or another part.
+            let (i, j) = (self.r.below(parts.len()), self.r.below(parts.len()));
+            let ty = pi(of.clone(), pi(of.clone(), parts[j].1.clone()));
+            return Some((ty, lam(of.clone(), lam(of, parts[i].0.clone()))));
+        }
+        let (at, ty, left, right) = match self.r.below(7) {
+            // A part of a record that is right there.
+            5 | 6 => {
+                let (mut rest, mut given) = (fields, vec![]);
+                while let Node::Pi(_, a, b) = rest.clone().node() {
+                    let x = self.term(&mut ctx, a, 2)?;
+                    given.push((x.clone(), a.clone()));
+                    rest = put(b, &x);
+                }
+                if given.is_empty() {
+                    return None;
+                }
+                let i = self.r.below(given.len());
+                // Itself, or another one that could be taken for it.
+                let alike: Vec<usize> = (0..given.len()).filter(|&j| same(&given[j].1, &given[i].1)).collect();
+                let j = *self.r.pick(&alike);
+                let all: Vec<Term> = given.iter().map(|g| g.0.clone()).collect();
+                let made = apps(apps(constant(&constructor, ls), args), &all);
+                (self.unknown(), given[i].1.clone(), part_of(&name, i, &made), all[j].clone())
+            }
+            0 => (self.unknown(), of.clone(), var(0), var(1)),
+            1 | 2 => {
+                let mut inside = ctx.clone();
+                let (mut rest, mut doms) = (fields, vec![]);
+                while let Node::Pi(_, a, b) = rest.clone().node() {
+                    doms.push(a.clone());
+                    inside.push(a.clone());
+                    rest = b.clone();
+                }
+                // The body also sees p and q, which the closed types above don't mention.
+                let nat = constant("Nat", &[]);
+                let body = self.term(&mut inside, &nat, 3)?;
+                let levels = self.env.get(&format!("{name}.rec"))?.levels.len();
+                let ls: Vec<Level> = (0..levels).map(|_| self.unknown()).collect();
+                let minor = doms.iter().rev().fold(body.clone(), |t, d| lam(d.clone(), t));
+                let rec = apps(constant(&format!("{name}.rec"), &ls), args);
+                let left = apps(rec, &[lam(of.clone(), nat.clone()), minor, var(1)]);
+                let parts: Vec<Term> = parts.into_iter().map(|p| p.0).collect();
+                (Level::num(1), nat, left, fill(&body, &parts))
+            }
+            _ => {
+                let mut given = vec![];
+                for (p, ty) in &parts {
+                    given.push(match self.r.below(12) {
+                        0 => self.term(&mut ctx, ty, 2)?,
+                        1 => self.r.pick(&parts).0.clone(),
+                        2 => fill(p, &[var(0), var(0)]),
+                        _ => p.clone(),
+                    });
+                }
+                (self.unknown(), of.clone(), apps(apps(constant(&constructor, ls), args), &given), var(1))
+            }
+        };
+        let right = if self.r.chance(8) { self.spoiled(&right) } else { right };
+        let claim = apps(constant("Eq", &[at.clone()]), &[ty.clone(), left.clone(), right.clone()]);
+        let proof = apps(constant("Eq.refl", &[at]), &[ty, if self.r.chance(50) { left } else { right }]);
+        Some((pi(of.clone(), pi(of.clone(), claim)), lam(of.clone(), lam(of, proof))))
     }
 
     fn try_term(&mut self, name: &str) -> Option<String> {
@@ -384,7 +557,9 @@ impl Gen {
         let mut ctx = vec![];
         let (ty, value) = if self.r.chance(45) {
             // Two terms, and the claim that they compute to the same.
-            let of = match self.r.below(10) {
+            let any = self.unknown();
+            let of = match self.r.below(12) {
+                10 | 11 => self.record_type(&mut ctx, &any, 2)?,
                 8 => constant("claim", &[]),
                 9 => self.a_type(&mut ctx, &Level::zero(), 1),
                 0..=2 => constant("Bool", &[]),
@@ -400,7 +575,7 @@ impl Gen {
                 ctx.push(doms.last().unwrap().clone());
             }
             let of = shift(&of, binders);
-            let one = Level::num(1);
+            let one = self.unknown();
             let a = self.term(&mut ctx, &of, 5)?;
             let b = if self.r.chance(15) { self.spoiled(&a) } else { self.term(&mut ctx, &of, 3)? };
             let ty = apps(constant("Eq", &[one.clone()]), &[of.clone(), a.clone(), b.clone()]);
@@ -600,6 +775,7 @@ impl Gen {
             let count = self.env.get(&n).unwrap().levels.len();
             self.pool.push((n, count));
         }
+        self.note_record(name, &names, names.len(), params);
         Some(format!("yes {}", export::data(&self.env, name, params, &names).unwrap()))
     }
 }
@@ -623,6 +799,7 @@ fn part(t: &Term, at: &mut usize) -> Option<Term> {
     *at -= 1;
     match t.node() {
         Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => part(a, at).or_else(|| part(b, at)),
+        Node::Part(_, _, a) => part(a, at),
         _ => None,
     }
 }
@@ -634,6 +811,7 @@ fn change_levels(t: &Term, f: &mut impl FnMut(&Level) -> Level) -> Term {
         Node::App(a, b) => Term::app(change_levels(a, f), change_levels(b, f)),
         Node::Lam(_, a, b) => lam(change_levels(a, f), change_levels(b, f)),
         Node::Pi(_, a, b) => pi(change_levels(a, f), change_levels(b, f)),
+        Node::Part(of, i, a) => part_of(of, *i as usize, &change_levels(a, f)),
         _ => t.clone(),
     }
 }
@@ -689,6 +867,7 @@ fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Opt
         (Node::Sort(_), Node::Sort(_)) => true,
         (Node::Num(_, a), Node::Num(_, b)) => a == b,
         (Node::Const(a, _), Node::Const(b, _)) => a == b,
+        (Node::Part(s, i, a), Node::Part(t, j, b)) => s == t && i == j && matches(a, b, n, depth, found),
         (Node::App(a, b), Node::App(c, d)) => matches(a, c, n, depth, found) && matches(b, d, n, depth, found),
         (Node::Lam(_, a, b), Node::Lam(_, c, d)) | (Node::Pi(_, a, b), Node::Pi(_, c, d)) => {
             matches(a, c, n, depth, found) && matches(b, d, n, depth + 1, found)
@@ -704,7 +883,7 @@ fn main() {
 fn run() {
     let arg = |i: usize, or: u64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (seed, count) = (arg(1, 1), arg(2, 1000));
-    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], unknowns: 0 };
+    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], unknowns: 0 };
     // The same declarations go through the engine for the text and through `env`.
     let mut engine = Engine::default();
     for (_, source) in syntax::split(START) {
@@ -718,6 +897,9 @@ fn run() {
             let r = p.resolve_data(&known).ok().unwrap();
             env.add_data(&r.decl(&p), DEFAULT_BUDGET).ok().unwrap();
             g.pool.extend(p.data_names().into_iter().map(|n| (n.clone(), env.get(&n).unwrap().levels.len())));
+            let names: Vec<Rc<str>> = r.constructors.iter().map(|c| c.0.clone()).collect();
+            let params = r.decl(&p).params;
+            g.note_record(&p.name, &names, names.len(), params);
         } else {
             let (ty, value) = p.resolve(&known).ok().unwrap();
             let (ty, value) = env.solve(&p.levels, &ty, value.as_ref(), DEFAULT_BUDGET).ok().unwrap();
@@ -735,7 +917,7 @@ fn run() {
         let line = match g.r.below(20) {
             0..=5 => g.try_data(&name),
             6 | 7 => g.try_sum(&name),
-            8 | 9 => g.try_equal(&name),
+            8..=11 => g.try_equal(&name),
             _ => g.try_term(&name),
         };
         if let Some(line) = line {

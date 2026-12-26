@@ -22,7 +22,7 @@ pub struct DataDecl<'a> {
 /// How `T.rec params motive minors indices major` computes.
 pub(super) struct Recursor {
     params: usize,
-    major: usize,
+    pub(super) major: usize,
     /// For each constructor its name, its number of fields, and
     /// `fun params motive minors fields => ...`.
     pub(super) rules: Vec<(Rc<str>, usize, Term)>,
@@ -50,6 +50,7 @@ struct Plan {
     levels: Vec<Rc<str>>,
     ty: Term,
     recursor: Recursor,
+    record: Option<Rc<record::Record>>,
     /// The type that each rule must turn out to have.
     rule_types: Vec<Term>,
 }
@@ -94,10 +95,11 @@ impl Env {
         let plan = c.plan(d, &ty, &constructors)?;
         steps += c.steps;
 
+        let Plan { levels, ty: rec_ty, recursor, record, rule_types } = plan;
         for ((name, _), cty) in d.constructors.iter().zip(&constructors) {
-            self.insert(name, Decl::new(Kind::Constructor, d.levels, cty));
+            self.insert(name, Decl { record: record.clone(), ..Decl::new(Kind::Constructor, d.levels, cty) });
         }
-        let Plan { levels, ty: rec_ty, recursor, rule_types } = plan;
+        self.decls.get_mut(d.name).unwrap().record = record;
         let recursor = Rc::new(recursor);
         let decl = Decl::new(Kind::Recursor, &levels, &rec_ty);
         self.insert(rec, Decl { recursor: Some(recursor.clone()), ..decl });
@@ -228,6 +230,7 @@ impl Checker<'_> {
             Node::Pi(x, a, b) => {
                 Node::Pi(x.clone(), self.close(a, id, depth)?, self.close(b, id, depth + 1)?)
             }
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.close(a, id, depth)?),
             _ => return Ok(t.clone()),
         }))
     }
@@ -332,7 +335,17 @@ impl Checker<'_> {
         let major = params.len() + 1 + minors.len() + indices.len();
         let one_proof = level.is_zero() && matches!(&built[..], [b] if b.fields.is_empty());
         let recursor = Recursor { params: params.len(), major, rules, one_proof };
-        Ok(Plan { levels, ty: rec_ty, recursor, rule_types })
+        let record = match &built[..] {
+            [only] if indices.is_empty() => Some(Rc::new(record::Record {
+                of: d.name.into(),
+                constructor: only.name.clone(),
+                params: params.len(),
+                fields: only.fields.len(),
+                recursive: only.fields.iter().any(|f| self.type_of_free(f).mentions(d.name)),
+            })),
+            _ => None,
+        };
+        Ok(Plan { levels, ty: rec_ty, recursor, record, rule_types })
     }
 
     fn constructor(&mut self, data: &Subject, level: &Level, name: &Rc<str>, ty: &Term) -> Res<Built> {
@@ -447,9 +460,31 @@ impl Checker<'_> {
         Ok(self.equal(&proves, &ty)?.then_some(proof))
     }
 
-    /// One step of a recursor whose argument is a constructor.
+    /// Which rule fits a value, and the fields that the rule gets.
+    fn case<'r>(&mut self, r: &'r Recursor, major: &Term) -> Res<Option<(&'r Term, Vec<Term>)>> {
+        let (made_by, parts) = match (major.node(), major.spine()) {
+            (Node::Num(t, n), _) => match self.open_number(t, n)? {
+                Some((c, inside)) => (c, inside.into_iter().collect()),
+                None => return Ok(None),
+            },
+            (_, (head, args)) => match head.node() {
+                Node::Const(c, _) => (c.clone(), args.into_iter().skip(r.params).cloned().collect::<Vec<_>>()),
+                _ => ("".into(), vec![]),
+            },
+        };
+        if let Some((_, _, rule)) = r.rules.iter().find(|(c, n, _)| *c == made_by && *n == parts.len()) {
+            return Ok(Some((rule, parts)));
+        }
+        let [(only, _, rule)] = &r.rules[..] else { return Ok(None) };
+        Ok(self.parts(only, major)?.map(|parts| (rule, parts)))
+    }
+
+    /// One step of a part or recursor at the head, whose argument is a constructor.
     pub(super) fn iota(&mut self, t: &Term) -> Res<Option<Term>> {
         let (head, args) = t.spine();
+        if let Node::Part(of, i, whole) = head.node() {
+            return Ok(self.take(of, *i, whole)?.map(|t| t.apps(args)));
+        }
         let Node::Const(name, levels) = head.node() else { return Ok(None) };
         let Some(decl) = self.env.get(name) else { return Ok(None) };
         let Some(r) = &decl.recursor else { return Ok(None) };
@@ -459,28 +494,13 @@ impl Checker<'_> {
             Some(proof) => proof,
             None => self.whnf(major)?,
         };
-        let (inside, made_by, parts);
-        if let Node::Num(t, n) = major.node() {
-            let Some(open) = self.open_number(t, n)? else { return Ok(None) };
-            (made_by, inside) = open;
-            parts = inside.iter().collect();
-        } else {
-            let (head, args) = major.spine();
-            let Node::Const(c, _) = head.node() else { return Ok(None) };
-            (made_by, parts) = (c.clone(), args);
-        }
-        let Some((_, fields, rule)) = r.rules.iter().find(|(c, _, _)| *c == made_by) else {
-            return Ok(None);
-        };
-        if parts.len() != r.params + fields {
-            return Ok(None);
-        }
+        let Some((rule, parts)) = self.case(r, &major)? else { return Ok(None) };
         // Parameters, motive and minors come from the recursor, not from the major.
         let shared = r.params + 1 + r.rules.len();
         let rule = self.with_levels(rule, &decl.levels, levels)?;
         let done = rule
             .apps(args[..shared].iter().copied())
-            .apps(parts[r.params..].iter().copied())
+            .apps(&parts)
             .apps(args[r.major + 1..].iter().copied());
         Ok(Some(done))
     }

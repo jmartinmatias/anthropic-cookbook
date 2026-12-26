@@ -4,7 +4,7 @@
 //!
 //!   level  0 | + l | m a b (max) | i a b (imax) | p name
 //!   term   V index | S level | C name count level* | A f a | L type body | P type body
-//!          N type-name number
+//!          N type-name number | R record-name part term (part counts from 0)
 //!   line   axiom name count level-name* type
 //!          def|theorem name count level-name* type value
 //!          data name count level-name* params type count (name type)* recursor
@@ -51,6 +51,10 @@ pub fn term(t: &Term, out: &mut String) {
         Node::Lam(_, d, b) => two("L ", d, b),
         Node::Pi(_, d, b) => two("P ", d, b),
         Node::Num(t, n) => out.push_str(&format!("N {t} {n} ")),
+        Node::Part(of, i, whole) => {
+            out.push_str(&format!("R {of} {i} "));
+            term(whole, out);
+        }
         Node::Hole(_) | Node::Free(..) => out.push_str("hole "),
     }
 }

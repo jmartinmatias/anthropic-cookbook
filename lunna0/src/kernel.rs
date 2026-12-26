@@ -10,6 +10,7 @@ use std::rc::Rc;
 mod data;
 mod level;
 mod number;
+mod record;
 pub use data::DataDecl;
 pub use level::{Level, MAX_SIZE, Shape};
 pub use number::Number;
@@ -29,6 +30,8 @@ pub enum Node {
     Hole(Rc<str>),
     /// `100`, short for that many `succ` around `zero`, and its data type.
     Num(Rc<str>, Rc<Number>),
+    /// `Pair.1 p`: a part of a record, counted from 0 here.
+    Part(Rc<str>, u32, Term),
     /// A variable that the kernel opened while it builds a recursor. Source
     /// text can't contain one, and `infer` refuses any that it didn't make.
     Free(u32, Rc<str>),
@@ -47,23 +50,36 @@ struct Cell {
     has_hole: bool,
 }
 
+impl Node {
+    /// The declaration that this refers to.
+    fn name(&self) -> Option<&Rc<str>> {
+        match self {
+            Node::Const(c, _) | Node::Part(c, ..) | Node::Num(c, _) => Some(c),
+            _ => None,
+        }
+    }
+}
+
 impl Term {
     pub fn new(node: Node) -> Term {
         let loose = match &node {
             Node::Var(i) => i + 1,
             Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Num(..) | Node::Free(..) => 0,
             Node::App(f, a) => f.loose().max(a.loose()),
+            Node::Part(_, _, a) => a.loose(),
             Node::Lam(_, d, b) | Node::Pi(_, d, b) => d.loose().max(b.loose().saturating_sub(1)),
         };
         let poly = match &node {
             Node::Sort(l) => !l.is_fixed(),
             Node::Const(_, ls) => ls.iter().any(|l| !l.is_fixed()),
             Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.poly || b.0.poly,
+            Node::Part(_, _, a) => a.0.poly,
             _ => false,
         };
         let has_hole = match &node {
             Node::Hole(_) => true,
             Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.has_hole() || b.has_hole(),
+            Node::Part(_, _, a) => a.has_hole(),
             _ => false,
         };
         Term(Rc::new(Cell { node, loose, poly, has_hole }))
@@ -92,7 +108,7 @@ impl Term {
     }
     fn mentions(&self, name: &str) -> bool {
         let mut found = false;
-        self.visit(&mut |n| found |= matches!(n, Node::Const(c, _) if &**c == name));
+        self.visit(&mut |n| found |= n.name().is_some_and(|c| **c == *name));
         found
     }
     pub fn has_unknown_level(&self) -> bool {
@@ -112,6 +128,7 @@ impl Term {
                 a.visit(f);
                 b.visit(f);
             }
+            Node::Part(_, _, a) => a.visit(f),
             _ => {}
         }
     }
@@ -146,6 +163,7 @@ pub struct Decl {
     value: Option<Term>,
     recursor: Option<Rc<data::Recursor>>,
     role: Option<number::Role>,
+    record: Option<Rc<record::Record>>,
     order: usize,
     /// Every axiom and attested fact this rests on, at any depth.
     pub assumptions: BTreeSet<Rc<str>>,
@@ -246,7 +264,7 @@ impl Env {
         let mut all = BTreeSet::new();
         for t in terms {
             t.visit(&mut |n| {
-                if let Node::Const(k, _) = n {
+                if let Some(k) = n.name() {
                     all.extend(self.decls[k].assumptions.iter().cloned());
                 }
             });
@@ -312,7 +330,7 @@ impl Env {
         let attested = |n: &Rc<str>| self.get(n).is_some_and(|d| d.kind == Kind::Attested);
         let mut found = false;
         t.visit(&mut |n| {
-            if let Node::Const(k, _) = n {
+            if let Some(k) = n.name() {
                 found |= self.get(k).is_some_and(|d| d.assumptions.iter().any(attested));
             }
         });
@@ -378,6 +396,7 @@ impl Decl {
             value: None,
             recursor: None,
             role: None,
+            record: None,
             order: 0,
             assumptions: BTreeSet::new(),
         }
@@ -669,6 +688,10 @@ impl<'e> Checker<'e> {
                 Ok(Term::new(Node::Sort(u.imax(v))))
             }
             Node::Num(t, _) => self.infer_number(t),
+            Node::Part(of, i, whole) => {
+                let ty = self.at("arg", |c| c.infer(whole))?;
+                self.part_type(of, *i, whole, &ty)
+            }
             Node::Hole(_) => Err(self.reject("hole-without-type", None, None)),
         }
     }
@@ -733,6 +756,10 @@ impl<'e> Checker<'e> {
                 let v = self.under(x, dom, |c| c.universe_of(cod))?;
                 Ok(Term::new(Node::Sort(u.imax(v))))
             }
+            Node::Part(of, i, whole) => {
+                let ty = self.type_of(whole)?;
+                self.part_type(of, *i, whole, &ty)
+            }
             // For the rest, `infer` has nothing to check either.
             _ => self.infer(t),
         }
@@ -747,6 +774,19 @@ impl<'e> Checker<'e> {
         }
     }
 
+    /// Is a type a statement? None as long as a level is unknown.
+    fn is_prop(&mut self, ty: &Term) -> Res<Option<bool>> {
+        let level = self.universe_of(ty)?;
+        let level = self.solver.as_ref().map_or(level.clone(), |s| s.fill(&level));
+        if level.never_zero() {
+            return Ok(Some(false));
+        }
+        if level.has_meta() {
+            return Ok(None);
+        }
+        self.spending(|fuel| level.same(&Level::zero(), fuel)).map(Some)
+    }
+
     /// If `t` is a proof: the statement that it proves.
     fn proof_type(&mut self, t: &Term) -> Res<Option<Term>> {
         self.tick()?;
@@ -759,12 +799,7 @@ impl<'e> Checker<'e> {
             return Ok(known.clone());
         }
         let ty = self.type_of(t)?;
-        let level = self.universe_of(&ty)?;
-        let level = self.solver.as_ref().map_or(level.clone(), |s| s.fill(&level));
-        let is_proof = !level.never_zero()
-            && !level.has_meta()
-            && self.spending(|fuel| level.same(&Level::zero(), fuel))?;
-        let found = is_proof.then_some(ty);
+        let found = (self.is_prop(&ty)? == Some(true)).then_some(ty);
         self.proofs.insert(place, (t.clone(), found.clone()));
         Ok(found)
     }
@@ -850,6 +885,7 @@ impl<'e> Checker<'e> {
             Node::Pi(x, a, b) => {
                 Node::Pi(x.clone(), self.replace_levels(a, f)?, self.replace_levels(b, f)?)
             }
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.replace_levels(a, f)?),
             _ => return Ok(t.clone()),
         }))
     }
@@ -871,6 +907,7 @@ impl<'e> Checker<'e> {
             Node::Pi(x, d, b) => {
                 Node::Pi(x.clone(), self.shift(d, by, cutoff)?, self.shift(b, by, cutoff + 1)?)
             }
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.shift(a, by, cutoff)?),
             _ => return Ok(t.clone()),
         }))
     }
@@ -897,6 +934,7 @@ impl<'e> Checker<'e> {
                 self.instantiate(d, arg, depth)?,
                 self.instantiate(b, arg, depth + 1)?,
             ),
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.instantiate(a, arg, depth)?),
             _ => return Ok(t.clone()),
         }))
     }
@@ -929,8 +967,8 @@ impl<'e> Checker<'e> {
         Ok(head)
     }
 
-    /// Computes without opening definitions, until neither a function nor a
-    /// recursor at the head can go on.
+    /// Computes without opening definitions, until no function, recursor or
+    /// part at the head can go on.
     fn core(&mut self, t: &Term) -> Res<Term> {
         let mut t = self.beta(t)?;
         while let Some(next) = self.iota(&t)? {
@@ -1007,9 +1045,30 @@ impl<'e> Checker<'e> {
                 (Some((i, _)), Some((j, nb))) if i < j => b = self.core(&nb)?,
                 (Some((_, na)), _) => a = self.core(&na)?,
                 (None, Some((_, nb))) => b = self.core(&nb)?,
-                (None, None) => return Ok(false),
+                (None, None) => return Ok(self.waits(&a)? || self.waits(&b)? || self.same_records(&a, &b)?),
             }
         }
+    }
+
+    /// Does it take a hole to compute this further? Then nothing is known yet.
+    fn waits(&mut self, t: &Term) -> Res<bool> {
+        if !t.has_hole() {
+            return Ok(false);
+        }
+        self.tick()?;
+        let (head, args) = t.spine();
+        let on = match head.node() {
+            Node::Hole(_) => return Ok(true),
+            Node::Part(_, _, whole) => whole,
+            Node::Const(c, _) => {
+                let major = self.env.get(c).and_then(|d| d.recursor.as_ref()).map(|r| r.major);
+                let Some(on) = major.and_then(|i| args.get(i)) else { return Ok(false) };
+                *on
+            }
+            _ => return Ok(false),
+        };
+        let on = self.whnf(on)?;
+        self.waits(&on)
     }
 
     /// Forgets the levels that a failed try has set.
@@ -1042,6 +1101,7 @@ impl<'e> Checker<'e> {
                 true
             }
             (Node::App(f, x), Node::App(g, y)) => self.same_shape(f, g)? && self.equal(x, y)?,
+            (Node::Part(t, i, x), Node::Part(u, j, y)) => t == u && i == j && self.equal(x, y)?,
             (Node::Lam(n, d, x), Node::Lam(_, e, y)) | (Node::Pi(n, d, x), Node::Pi(_, e, y)) => {
                 self.equal(d, e)? && self.under(n, d, |c| c.equal(x, y))?
             }

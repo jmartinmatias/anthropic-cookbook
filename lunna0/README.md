@@ -63,6 +63,10 @@ found from the context, or given: `id {1}`. `Prop` is `Sort 0`, and `Type u` is 
 A recursor is both how to compute with a data type and how to do induction on it.
 `check` prints its type.
 
+A data type with one constructor and no indices is a record. `Pair.1 p` is the first part
+of p, counted after the parameters, and a record equals any other with the same parts. A
+proof doesn't give out data this way: `Exists.1 h` is refused.
+
 `100` means a hundred times `Nat.succ` around `Nat.zero`, so it needs the data type `Nat`
 of that shape. Calculations are fast where the kernel finds a definition equal to textbook
 addition, multiplication or subtraction. `check` then says so with `computes_as`. The name
@@ -100,6 +104,7 @@ it can serve as an agent's finish condition.
 |---|---|---|
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
 | `src/kernel/data.rs` | checks data types and makes their recursors | every proof |
+| `src/kernel/record.rs` | parts of records, and when two records are equal | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
 | `src/syntax.rs` | text to terms and back | what a statement says |
@@ -116,8 +121,8 @@ The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, u
 with levels, definitions, and data types with parameters and indices. Any two proofs of
 one statement are equal, so nothing can depend on which proof was given.
 
-Still missing, and needed to read Mathlib: mutual and nested data types, quotients, and
-eta for structures. There are no implicit arguments and no tactics either.
+Still missing, and needed to read Mathlib: mutual and nested data types, and quotients.
+There are no implicit arguments and no tactics either.
 
 ## The second opinion
 
@@ -131,8 +136,8 @@ alarm means that Lunna 0 accepts something that Lean refuses, or makes another r
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
-`referee/planted.py` checks that silence means something. It plants 27 bugs in copies of
-the kernel: 22 raise an alarm, 3 fail at once, and 2 are stopped by another check.
+`referee/planted.py` checks that silence means something. It plants 35 bugs in copies of
+the kernel: 29 raise an alarm, 3 fail at once, and 3 are stopped by another check.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

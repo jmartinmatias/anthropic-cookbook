@@ -7,10 +7,11 @@
 `harmless`: another check in the kernel stops the bug, so nothing false gets in.
 Exits with 0 if each bug ends as listed here.
 """
-import concurrent.futures, os, pathlib, shutil, subprocess, sys, tempfile
+import concurrent.futures, os, pathlib, queue, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DATA, KERNEL, LEVEL, NUMBER = ("src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs", "src/kernel/number.rs")
+DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
+NUMBER, RECORD = "src/kernel/number.rs", "src/kernel/record.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
     ("alarm", "a type may take itself as input", DATA, "if self.type_of_free(&x).mentions(data.name) {", "if false {"),
@@ -28,30 +29,50 @@ BUGS = [
     ("alarm", "large subtractions lose a borrow", NUMBER, "borrow = v >> 32;", "borrow = if i == 1 { 0 } else { v >> 32 };"),
     ("alarm", "zero is any other thing", NUMBER, "(Node::Const(c, _), None) => Ok(*c == name),", "(_, None) => { let _ = &name; Ok(true) }"),
     ("alarm", "numbers fit any data type", NUMBER, "_ => Err(self.reject(\"no-numbers\", None, None)),", "_ => Ok(constant(t)),"),
-    ("alarm", "any two things of one type are equal", KERNEL, "let is_proof = !level.never_zero()", "let is_proof = level.never_zero()\n            || !level.never_zero()"),
-    ("alarm", "what may be a proof counts as one", KERNEL, "&& self.spending(|fuel| level.same(&Level::zero(), fuel))?;", ";"),
+    ("alarm", "any two things of one type are equal", KERNEL, "if level.never_zero() {\n            return Ok(Some(false));", "if level.never_zero() {\n            return Ok(Some(true));"),
+    ("alarm", "what may be a proof counts as one", KERNEL, "self.spending(|fuel| level.same(&Level::zero(), fuel)).map(Some)", "Ok(Some(true))"),
     ("alarm", "a cast goes between different types", DATA, "self.equal(&proves, &ty)?.then_some(proof)", "{ let _ = proves; Some(proof) }"),
-    ("alarm", "what a variable is gets mixed up", KERNEL, "if t.loose() == 0 { 0 } else { self.ctx_id }", "0"),
+    ("start", "what a variable is gets mixed up", KERNEL, "if t.loose() == 0 { 0 } else { self.ctx_id }", "0"),
+    ("alarm", "a proof gives out its witness", RECORD, "if of_proof && (j == i", "if false && of_proof && (j == i"),
+    ("alarm", "a later part forgets which record it is from", RECORD, "if j == i {\n                return Ok(dom.clone());", "if j == i || !self.uses(cod, 0)? {\n                return Ok(dom.clone());"),
+    ("alarm", "the parts are swapped", RECORD, "get(r.params + i as usize)", "get(r.params + r.fields - 1 - i as usize)"),
+    ("alarm", "records are equal by their first part", RECORD, "[r.params..].iter().enumerate()", "[r.params..].iter().enumerate().take(1)"),
+    ("alarm", "records with one part are all equal", RECORD, "r.of == *c && r.fields == 0", "r.of == *c && r.fields <= 1"),
+    ("alarm", "a record may hold itself", RECORD, "if r.recursive || !self.same_type", "if !self.same_type"),
+    ("alarm", "a recursor takes proofs apart", RECORD, "if self.is_prop(&ty)? == Some(true) {", "if false && self.is_prop(&ty)? == Some(true) {"),
     ("start", "substitution captures", KERNEL, "Node::Var(i) if *i == depth => return self.shift(arg, depth, 0),", "Node::Var(i) if *i == depth => return Ok(arg.clone()),"),
-    ("start", "the wrong case is computed", DATA, "find(|(c, _, _)| *c == made_by)", "find(|(c, _, _)| c.len() == made_by.len())"),
+    ("alarm", "the wrong case is computed", DATA, "*c == made_by && *n == parts.len()", "*n == parts.len()"),
     ("start", "level arguments are swapped", KERNEL, "names.iter().position(|n| n == p)", "names.iter().rev().position(|n| n == p)"),
     ("alarm", "a constructor may return an equal parameter", DATA, "if !matches!((arg.node(), p.node()), (Node::Free(i, _), Node::Free(j, _)) if i == j) {", "if !self.equal(arg, p)? {"),
     ("alarm", "a constructor may hide its form", DATA, "match self.is_this(data, &rest)? {\n            Some(indices) => Ok(Built {", "let rest = self.whnf(&rest)?;\n        match self.is_this(data, &rest)? {\n            Some(indices) => Ok(Built {"),
     ("alarm", "a constructor may change the parameters", DATA, "if !matches!((arg.node(), p.node()), (Node::Free(i, _), Node::Free(j, _)) if i == j) {", "if false {"),
+    ("harmless", "an index counts as no index", DATA, "[only] if indices.is_empty() =>", "[only] =>"),
     ("harmless", "proofs of different statements are equal", KERNEL, "self.equal(&p, &q)\n", "{ let _ = (p, q); Ok(true) }\n"),
     ("harmless", "a constructor may leave out indices", DATA, "args.len() != n + data.indices", "args.len() < n"),
 ]
 
 
-def plant(bug, lean, folder):
+def plant(bug, lean, folders):
+    folder = folders.get()
+    try:
+        return plant_in(folder, bug, lean)
+    finally:
+        folders.put(folder)
+
+
+def plant_in(folder, bug, lean):
     _, _, file, old, new = bug
     for part in ["src", "referee", "Cargo.toml", "Cargo.lock"]:
-        copy = shutil.copytree if (ROOT / part).is_dir() else shutil.copy
-        copy(ROOT / part, folder / part)
+        # Every file gets today's time, so that cargo sees the last bug go.
+        if (ROOT / part).is_dir():
+            shutil.copytree(ROOT / part, folder / part, copy_function=shutil.copy, dirs_exist_ok=True)
+        else:
+            shutil.copy(ROOT / part, folder / part)
     text = (folder / file).read_text()
     (folder / file).write_text(text.replace(old, new))
-    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", "fuzz"], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"})
-    for seed in range(1, 7):
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", "fuzz"], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1", "CARGO_INCREMENTAL": "1"})
+    first = int(os.environ.get("SEED", 1))
+    for seed in range(first, first + 6):
         cases = folder / "cases"
         with cases.open("w") as out:
             fuzz = [folder / "target/release/examples/fuzz", str(seed), "4000"]
@@ -73,10 +94,11 @@ def main():
     if stale:
         sys.exit("the kernel has changed, so update these: " + "\n".join(stale))
     with tempfile.TemporaryDirectory() as base, concurrent.futures.ThreadPoolExecutor(4) as pool:
-        folders = [pathlib.Path(base) / str(i) for i in range(len(bugs))]
-        for f in folders:
-            f.mkdir()
-        for bug, found in zip(bugs, pool.map(plant, bugs, [lean] * len(bugs), folders)):
+        folders = queue.Queue()
+        for i in range(4):
+            (pathlib.Path(base) / str(i)).mkdir()
+            folders.put(pathlib.Path(base) / str(i))
+        for bug, found in zip(bugs, pool.map(plant, bugs, [lean] * len(bugs), [folders] * len(bugs))):
             good &= found == bug[0]
             print(f"{found:9}{bug[1]}" + ("" if found == bug[0] else f"   EXPECTED {bug[0]}"))
     sys.exit(not good)

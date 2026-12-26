@@ -147,6 +147,8 @@ enum ExprKind {
     Name(String, Option<Vec<Level>>),
     Sort(Level),
     Num(Number),
+    /// `Pair.1`, which needs an argument. Counted from 0 here.
+    Part(String, u32),
     Hole(String),
     App(Box<Expr>, Box<Expr>),
     Lam(String, Box<Expr>, Box<Expr>),
@@ -194,6 +196,9 @@ impl Parser {
     fn name(&mut self) -> Result<String, SyntaxError> {
         let pos = self.pos();
         match self.next() {
+            Tok::Ident(n) if numbered(&n).is_some() => {
+                error(pos, format!("`{n}` can't be a name, since a number after the dot means a part of a record"))
+            }
             Tok::Ident(n) if !reserved(&n) => Ok(n),
             t => error(pos, format!("expected a name, found {}", describe(&t))),
         }
@@ -409,6 +414,13 @@ impl Parser {
                 };
                 return Ok(Some(Expr { pos, kind }));
             }
+            Tok::Ident(n) if numbered(&n).is_some() => {
+                let (of, i) = numbered(&n).unwrap();
+                let Some(i) = i.parse::<u32>().ok().and_then(|i| i.checked_sub(1)) else {
+                    return error(pos, format!("`{n}`: parts are counted from 1"));
+                };
+                ExprKind::Part(of.into(), i)
+            }
             Tok::Ident(n) if !reserved(&n) => {
                 self.next();
                 let levels = self.braces(Self::level)?;
@@ -419,6 +431,11 @@ impl Parser {
         self.next();
         Ok(Some(Expr { pos, kind }))
     }
+}
+
+/// `Pair.1` as `Pair` and `1`.
+fn numbered(n: &str) -> Option<(&str, &str)> {
+    n.rsplit_once('.').filter(|(of, i)| !of.is_empty() && !i.is_empty() && i.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn reserved(n: &str) -> bool {
@@ -471,6 +488,22 @@ impl Resolver<'_> {
         self.scope.pop();
         Ok((x.into(), dom, body))
     }
+    /// Is `of` a declared name, so that `of.1` can mean something?
+    fn record(&self, pos: Pos, of: &str, i: u32) -> Result<(), SyntaxError> {
+        if self.scope.iter().any(|x| x == of) {
+            return error(pos, format!("write the type first and then the record, as in `Pair.{} {of}`", i + 1));
+        }
+        if (self.known)(of).is_some() {
+            return Ok(());
+        }
+        Err(SyntaxError {
+            code: "unknown-name",
+            pos,
+            message: format!("`{of}` is not in scope"),
+            name: Some(of.into()),
+        })
+    }
+
     fn term(&mut self, e: &Expr) -> Result<Term, SyntaxError> {
         Ok(Term::new(match &e.kind {
             ExprKind::Sort(l) => Node::Sort(l.clone()),
@@ -515,6 +548,15 @@ impl Resolver<'_> {
                     }
                 };
                 Node::Const(n.as_str().into(), levels)
+            }
+            ExprKind::Part(of, i) => {
+                self.record(e.pos, of, *i)?;
+                return error(e.pos, format!("`{of}.{}` needs the record to take it from after it", i + 1));
+            }
+            ExprKind::App(f, a) if matches!(f.kind, ExprKind::Part(..)) => {
+                let ExprKind::Part(of, i) = &f.kind else { unreachable!() };
+                self.record(f.pos, of, *i)?;
+                Node::Part(of.as_str().into(), *i, self.term(a)?)
             }
             ExprKind::App(f, a) => {
                 let f = self.term(f)?;
@@ -783,6 +825,10 @@ impl Printer {
                 self.collect(a, room);
                 self.collect(b, room);
             }
+            Node::Part(of, _, a) => {
+                self.globals.insert(of.clone());
+                self.collect(a, room);
+            }
             _ => {}
         }
     }
@@ -798,7 +844,7 @@ impl Printer {
         self.room -= 1;
         let needs = match t.node() {
             Node::Lam(..) | Node::Pi(..) => 0,
-            Node::App(..) => 1,
+            Node::App(..) | Node::Part(..) => 1,
             Node::Sort(l) if !l.is_zero() && (self.has_levels || *l != Level::num(1)) => 1,
             _ => 2,
         };
@@ -833,6 +879,10 @@ impl Printer {
             Node::App(f, a) => {
                 self.go(f, 1);
                 self.out.push(' ');
+                self.go(a, 2);
+            }
+            Node::Part(of, i, a) => {
+                self.out.push_str(&format!("{of}.{} ", i + 1));
                 self.go(a, 2);
             }
             Node::Lam(x, d, b) => {
@@ -887,6 +937,7 @@ fn uses(t: &Term, i: u32, room: &mut usize) -> bool {
         Node::Var(j) => *j == i,
         Node::App(a, b) => uses(a, i, room) || uses(b, i, room),
         Node::Lam(_, a, b) | Node::Pi(_, a, b) => uses(a, i, room) || uses(b, i + 1, room),
+        Node::Part(_, _, a) => uses(a, i, room),
         _ => false,
     }
 }

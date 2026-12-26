@@ -38,8 +38,20 @@ data Vec {u} (A : Type u) : Nat -> Type u
 | nil : Vec A Nat.zero
 | cons : (n : Nat) -> A -> Vec A n -> Vec A (Nat.succ n)
 
-data Pair {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
-| mk : (a : A) -> B a -> Pair A B
+-- Records: one constructor and no indices, so they are nothing but their parts.
+data Pair {u, v} (A : Type u) (B : Type v) : Type {max u v}
+| mk : A -> B -> Pair A B
+
+data Sigma {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
+| mk : (a : A) -> B a -> Sigma A B
+
+data Sub (A : Type) (P : A -> Prop) : Type
+| mk : (a : A) -> P a -> Sub A P
+
+data Box {u} (A : Sort u) : Sort u
+| mk : A -> Box A
+
+-- One constructor as well, but it holds itself.
 
 data Tree {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
 | node : (a : A) -> (B a -> Tree A B) -> Tree A B
@@ -79,6 +91,8 @@ def each_other {u} (A : Sort u) : Prop := (x y : A) -> Eq A y x
 axiom bools : Eq Type Bool Bool
 axiom nats : (n : Nat) -> Eq Type Nat Nat
 axiom strange : Eq Type Nat Bool
+
+def swap (p : Pair Nat Nat) : Pair Nat Nat := Pair.mk Nat Nat (Pair.2 p) (Pair.1 p)
 
 def not (b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.yes Bool.no b
 def and (a b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.no b a

@@ -54,6 +54,7 @@ partial def term : P Expr := do
     let type ← name
     let n ← num
     return if type == `Nat then .lit (.natVal n) else .const `NotNumbers []
+  | "R" => return .proj (← name) (← num) (← term)
   | w => throw s!"not a term: {w}"
 
 def levelNames : P (List Name) := do many (← num) (return .mkSimple (← word))
