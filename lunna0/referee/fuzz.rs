@@ -3,7 +3,7 @@
 //! file.    cargo run --release --example fuzz -- SEED COUNT > FILE
 use lunna::engine::{DEFAULT_BUDGET, Engine};
 use lunna::json::obj;
-use lunna::kernel::{DataDecl, Env, Failure, Kind, Level, Node, Term};
+use lunna::kernel::{DataDecl, Env, Failure, Kind, Level, Node, Number, Term};
 use lunna::{export, syntax};
 use std::rc::Rc;
 
@@ -40,6 +40,9 @@ fn lam(a: Term, b: Term) -> Term {
 }
 fn constant(n: &str, ls: &[Level]) -> Term {
     new(Node::Const(n.into(), ls.into()))
+}
+fn number(n: Number) -> Term {
+    new(Node::Num("Nat".into(), Rc::new(n)))
 }
 fn apps(f: Term, args: &[Term]) -> Term {
     args.iter().fold(f, |f, a| Term::app(f, a.clone()))
@@ -130,6 +133,13 @@ impl Gen {
                 return Some(self.a_type(ctx, l, fuel));
             }
         }
+        if same(&want, &constant("Nat", &[])) && self.r.chance(35) {
+            return Some(number(Number::small(self.r.below(9) as u64)));
+        }
+        if let (Node::Const(c, _), true) = (want.node(), self.r.chance(3)) {
+            // A number of another type, such as a proof of False.
+            return Some(new(Node::Num(c.clone(), Rc::new(Number::small(self.r.below(3) as u64)))));
+        }
         for _ in 0..12 {
             let n = self.pool.len();
             let (f, ty) = if !ctx.is_empty() && self.r.chance(55) {
@@ -219,6 +229,8 @@ impl Gen {
             *at = usize::MAX;
             return match (t.node(), self.r.below(5)) {
                 (Node::Var(i), 0..=2) => var(if self.r.chance(50) { *i as usize + 1 } else { (*i as usize).saturating_sub(1) }),
+                (Node::Num(_, n), 0..=2) => number(if self.r.chance(50) { n.add(&Number::small(1)).unwrap() } else { n.sub(&Number::small(1)) }),
+                (Node::Num(_, n), 3) => new(Node::Num("Bool".into(), n.clone())),
                 (Node::Sort(_), 0..=3) => new(Node::Sort(self.level())),
                 (Node::Const(c, ls), 0..=3) if !ls.is_empty() => {
                     let ls: Vec<Level> = ls.iter().map(|_| self.level()).collect();
@@ -263,6 +275,41 @@ impl Gen {
     }
 
     // ---- whole declarations
+
+    /// A calculation with large numbers, and what it comes to.
+    fn sum(&mut self, depth: usize) -> Option<(Term, Number)> {
+        if depth == 0 || self.r.chance(15) {
+            let digits: String = (0..1 + self.r.below(40)).map(|_| (b'0' + self.r.below(10) as u8) as char).collect();
+            let n = match self.r.below(8) {
+                0 => Number::small(1 << (8 * self.r.below(8))),
+                1 => Number::small(self.r.below(3) as u64),
+                _ => Number::parse(&digits)?,
+            };
+            return Some((number(n.clone()), n));
+        }
+        let ((a, m), (b, n)) = (self.sum(depth - 1)?, self.sum(depth - 1)?);
+        let (op, value) = match self.r.below(4) {
+            0 => ("big.add", m.add(&n)?),
+            1 => ("big.mul", m.mul(&n)?),
+            2 => ("big.sub", m.sub(&n)),
+            _ => return Some((Term::app(constant("Nat.succ", &[]), a), m.add(&Number::small(1))?)),
+        };
+        Some((apps(constant(op, &[]), &[a, b]), value))
+    }
+    fn try_sum(&mut self, name: &str) -> Option<String> {
+        let (nat, one) = (constant("Nat", &[]), Level::num(1));
+        let (sum, mut value) = self.sum(4)?;
+        match self.r.below(4) {
+            0 => value = value.add(&Number::small(1))?,
+            1 => value = value.sub(&Number::small(1 << 32)),
+            _ => {}
+        }
+        let value = number(value);
+        let ty = apps(constant("Eq", &[one.clone()]), &[nat.clone(), sum, value.clone()]);
+        let proof = apps(constant("Eq.refl", &[one]), &[nat, value]);
+        let verdict = self.env.add(name, Kind::Theorem, &[], &ty, Some(&proof), BUDGET).map(|_| ());
+        Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &[], &ty, Some(&proof))))
+    }
 
     fn try_term(&mut self, name: &str) -> Option<String> {
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
@@ -536,6 +583,7 @@ fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Opt
         }
         (Node::Var(i), Node::Var(j)) => (if *i as usize >= depth + n { *i as usize - n } else { *i as usize }) == *j as usize,
         (Node::Sort(_), Node::Sort(_)) => true,
+        (Node::Num(_, a), Node::Num(_, b)) => a == b,
         (Node::Const(a, _), Node::Const(b, _)) => a == b,
         (Node::App(a, b), Node::App(c, d)) => matches(a, c, n, depth, found) && matches(b, d, n, depth, found),
         (Node::Lam(_, a, b), Node::Lam(_, c, d)) | (Node::Pi(_, a, b), Node::Pi(_, c, d)) => {
@@ -580,7 +628,11 @@ fn run() {
     let mut made = 0;
     while made < count {
         let name = format!("t{made}");
-        let line = if g.r.chance(30) { g.try_data(&name) } else { g.try_term(&name) };
+        let line = match g.r.below(20) {
+            0..=5 => g.try_data(&name),
+            6 | 7 => g.try_sum(&name),
+            _ => g.try_term(&name),
+        };
         if let Some(line) = line {
             println!("{line}");
             made += 1;

@@ -475,9 +475,11 @@ impl Engine {
         let steps = self.env.add(name, kind, levels, &ty, value.as_ref(), budget).map_err(fail)?;
         let seq = self.seq;
         self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
-        Ok(verdict("admitted", name)
-            .with("kind", p.keyword.as_str())
-            .with("statement", shown)
+        let mut result = verdict("admitted", name).with("kind", p.keyword.as_str()).with("statement", shown);
+        if let Some(op) = self.env.get(name).and_then(|d| d.fast()) {
+            result = result.with("computes_as", op);
+        }
+        Ok(result
             .with("closes_goal", goal.is_some())
             .with("steps", steps)
             .with("rests_on", self.rests_on(name)))
@@ -673,6 +675,13 @@ fn report(p: &Parsed, failure: Failure, budget: u64) -> Json {
             if let Some(t) = &r.found {
                 j = j.with("found", syntax::show(t, &r.context));
             }
+            if let Some((want, got)) = &r.inside {
+                j = j
+                    .with("differs_at", obj([
+                        ("expected", syntax::show(want, &r.context).into()),
+                        ("found", syntax::show(got, &r.context).into()),
+                    ]));
+            }
             place(j.with("have", context(&r.context)), &r.path, p)
         }
     }
@@ -697,7 +706,7 @@ fn explain(code: &str) -> (&'static str, &'static str) {
     match code {
         "type-mismatch" => (
             "this term has another type than its place needs",
-            "Compare `expected` with `found`. If a step is missing, put a hole such as ?gap here to see its goal.",
+            "Compare `expected` with `found`; `differs_at`, if present, is the computed part that is off. If a step is missing, put a hole such as ?gap here to see its goal.",
         ),
         "not-a-function" => ("this is applied to an argument, but its type is not a function type", "Remove an argument, or check the parentheses."),
         "not-a-type" => ("a type is needed here", "Use a term whose own type is Prop or Type."),
@@ -706,6 +715,7 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "goal-changed" => ("this does not state what the goal states", "Copy the goal's statement, shown in `expected`."),
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
+        "no-numbers" => ("numbers need a `Nat` with exactly the constructors `zero : Nat` and `succ : Nat -> Nat`, in this order", "Declare it like that, or count with your own constructors."),
         "not-a-data-type" => ("a data type must end in a universe", "End its type in Type, Prop or `Type u`."),
         "wrong-result" => ("a constructor must build the type itself, with the parameters as declared", "End it in the type shown in `expected`, followed by its indices if it has any."),
         "not-positive" => ("this type takes itself as an input, which would allow proofs of anything", "The type may only stand at the end of a field: `A -> T` is fine, `T -> A` is not. Nesting it in another type, such as `List T`, is not supported yet."),

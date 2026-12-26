@@ -9,8 +9,10 @@ use std::rc::Rc;
 
 mod data;
 mod level;
+mod number;
 pub use data::DataDecl;
 pub use level::{Level, MAX_SIZE, Shape};
+pub use number::Number;
 
 // ---------------------------------------------------------------- terms
 
@@ -25,6 +27,8 @@ pub enum Node {
     Lam(Rc<str>, Term, Term),
     Pi(Rc<str>, Term, Term),
     Hole(Rc<str>),
+    /// `100`, short for that many `succ` around `zero`, and its data type.
+    Num(Rc<str>, Rc<Number>),
     /// A variable that the kernel opened while it builds a recursor. Source
     /// text can't contain one, and `infer` refuses any that it didn't make.
     Free(u32, Rc<str>),
@@ -46,7 +50,7 @@ impl Term {
     pub fn new(node: Node) -> Term {
         let loose = match &node {
             Node::Var(i) => i + 1,
-            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Free(..) => 0,
+            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Num(..) | Node::Free(..) => 0,
             Node::App(f, a) => f.loose().max(a.loose()),
             Node::Lam(_, d, b) | Node::Pi(_, d, b) => d.loose().max(b.loose().saturating_sub(1)),
         };
@@ -137,6 +141,7 @@ pub struct Decl {
     pub ty: Term,
     value: Option<Term>,
     recursor: Option<Rc<data::Recursor>>,
+    role: Option<number::Role>,
     order: usize,
     /// Every axiom and attested fact this rests on, at any depth.
     pub assumptions: BTreeSet<Rc<str>>,
@@ -153,6 +158,8 @@ pub struct Reason {
     pub context: Context,
     pub expected: Option<Term>,
     pub found: Option<Term>,
+    /// Where these two part ways, computed: the innermost pair that differs.
+    pub inside: Option<(Term, Term)>,
 }
 
 pub struct Goal {
@@ -221,7 +228,8 @@ impl Env {
             assumptions.insert(name.into());
         }
         let value = value.filter(|_| kind == Kind::Def).cloned();
-        self.insert(name, Decl { value, assumptions, ..Decl::new(kind, levels, ty) });
+        let role = value.as_ref().and_then(|v| self.recognize(ty, v));
+        self.insert(name, Decl { value, assumptions, role, ..Decl::new(kind, levels, ty) });
         Ok(steps)
     }
 
@@ -347,6 +355,11 @@ impl Env {
 // -------------------------------------------------------------- checker
 
 impl Decl {
+    /// The operation that the kernel computes at once for this definition.
+    pub fn fast(&self) -> Option<&'static str> {
+        self.role.as_ref().and_then(number::Role::operation)
+    }
+
     /// If this is a recursor, how it computes: each constructor's name, its
     /// number of fields, and `fun params motive minors fields => result`.
     pub fn rules(&self) -> &[(Rc<str>, usize, Term)] {
@@ -360,6 +373,7 @@ impl Decl {
             ty: ty.clone(),
             value: None,
             recursor: None,
+            role: None,
             order: 0,
             assumptions: BTreeSet::new(),
         }
@@ -470,6 +484,8 @@ struct Checker<'e> {
 
 type Res<T> = Result<T, Failure>;
 
+const EXPLAIN_BUDGET: u64 = 20_000;
+
 impl<'e> Checker<'e> {
     fn new(env: &'e Env, levels: &[Rc<str>], budget: u64) -> Self {
         Checker {
@@ -500,7 +516,46 @@ impl<'e> Checker<'e> {
             context: self.ctx.clone(),
             expected,
             found,
+            inside: None,
         }))
+    }
+
+    fn mismatch(&self, expected: &Term, found: &Term) -> Failure {
+        // Only an explanation, so it has its own small budget and may fail.
+        let mut c = Checker::new(self.env, &self.levels, EXPLAIN_BUDGET);
+        c.frees = self.frees.clone();
+        // Levels that are still unknown here are not what is wrong.
+        c.solver = Some(Solver::default());
+        let mut known = |t: &Term| match &self.solver {
+            Some(s) => c.replace_levels(t, &|l| s.get(l)).unwrap_or(t.clone()),
+            None => t.clone(),
+        };
+        let (expected, found) = (known(expected), known(found));
+        let inside = c.difference(&expected, &found).unwrap_or(None);
+        match self.reject("type-mismatch", Some(expected), Some(found)) {
+            Failure::Rejected(r) => Failure::Rejected(Box::new(Reason { inside, ..*r })),
+            f => f,
+        }
+    }
+
+    /// Follows two different terms inward for as long as only one part differs.
+    fn difference(&mut self, a: &Term, b: &Term) -> Res<Option<(Term, Term)>> {
+        let (mut a, mut b, mut deeper) = (self.whnf(a)?, self.whnf(b)?, false);
+        loop {
+            let ((f, xs), (g, ys)) = (a.spine(), b.spine());
+            if xs.is_empty() || xs.len() != ys.len() || !self.same_shape(f, g)? {
+                return Ok(deeper.then_some((a, b)));
+            }
+            let mut parts = None;
+            for (x, y) in xs.into_iter().zip(ys) {
+                if !self.equal(x, y)? {
+                    parts = Some((self.whnf(x)?, self.whnf(y)?));
+                    break;
+                }
+            }
+            let Some(parts) = parts else { return Ok(None) };
+            ((a, b), deeper) = (parts, true);
+        }
     }
 
     fn at<T>(&mut self, step: &'static str, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
@@ -591,6 +646,7 @@ impl<'e> Checker<'e> {
                 let v = self.under(x, dom, |c| c.at("codomain", |c| c.sort_of(cod)))?;
                 Ok(Term::new(Node::Sort(u.imax(v))))
             }
+            Node::Num(t, _) => self.infer_number(t),
             Node::Hole(_) => Err(self.reject("hole-without-type", None, None)),
         }
     }
@@ -616,7 +672,7 @@ impl<'e> Checker<'e> {
                     if c.equal(dom, want_dom)? {
                         return Ok(());
                     }
-                    Err(c.reject("type-mismatch", Some(want_dom.clone()), Some(dom.clone())))
+                    Err(c.mismatch(want_dom, dom))
                 })?;
                 return self.under(x, dom, |c| c.at("body", |c| c.check(body, want_cod)));
             }
@@ -625,7 +681,7 @@ impl<'e> Checker<'e> {
         if self.equal(&found, expected)? {
             return Ok(());
         }
-        Err(self.reject("type-mismatch", Some(expected.clone()), Some(found)))
+        Err(self.mismatch(expected, &found))
     }
 
     // ---- levels
@@ -813,8 +869,14 @@ impl<'e> Checker<'e> {
             return Ok(done.clone());
         }
         let mut done = self.core(t)?;
-        while let Some((_, next)) = self.unfold(&done)? {
-            done = self.core(&next)?;
+        loop {
+            done = if let Some(n) = self.fast(&done)? {
+                n
+            } else if let Some((_, next)) = self.unfold(&done)? {
+                self.core(&next)?
+            } else {
+                break;
+            };
         }
         self.seen.insert(key, (t.clone(), done.clone()));
         Ok(done)
@@ -837,6 +899,14 @@ impl<'e> Checker<'e> {
             if let (Some(s), Some(mark)) = (&mut self.solver, before) {
                 s.undo(mark);
             }
+            if let Some(n) = self.fast(&a)? {
+                a = n;
+                continue;
+            }
+            if let Some(n) = self.fast(&b)? {
+                b = n;
+                continue;
+            }
             // Open the newer definition first, since it may lead to the older.
             match (self.unfold(&a)?, self.unfold(&b)?) {
                 (Some((i, _)), Some((j, nb))) if i < j => b = self.core(&nb)?,
@@ -853,6 +923,9 @@ impl<'e> Checker<'e> {
             // Unknown yet. This can't admit anything: see `Env::add`.
             (Node::Hole(_), _) | (_, Node::Hole(_)) => true,
             (Node::Var(i), Node::Var(j)) => i == j,
+            (Node::Num(t, m), Node::Num(u, n)) => t == u && m == n,
+            (Node::Num(t, n), _) => self.number_is(t, n, b)?,
+            (_, Node::Num(t, n)) => self.number_is(t, n, a)?,
             (Node::Free(i, _), Node::Free(j, _)) => i == j,
             (Node::Sort(i), Node::Sort(j)) => self.same_level(i, j)?,
             (Node::Const(x, is), Node::Const(y, js)) => {

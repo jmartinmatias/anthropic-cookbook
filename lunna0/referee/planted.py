@@ -10,7 +10,7 @@ Exits with 0 if each bug ends as listed here.
 import concurrent.futures, os, pathlib, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
+DATA, KERNEL, LEVEL, NUMBER = ("src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs", "src/kernel/number.rs")
 BUGS = [
     ("alarm", "a type may take itself as input", DATA, "if self.type_of(&x).mentions(data.name) {", "if false {"),
     ("alarm", "a field may be too big", DATA, "if !level.is_zero() && !self.spending", "if false && !self.spending"),
@@ -22,8 +22,13 @@ BUGS = [
     ("alarm", "the levels of names are not compared", KERNEL, "if !self.same_level(i, j)? {\n                        return", "if false {\n                        return"),
     ("alarm", "max forgets one side", LEVEL, "below(x, b, d, fuel)? && below(y, b, d, fuel)?", "{ let _ = y; below(x, b, d, fuel)? }"),
     ("alarm", "imax forgets the zero case", LEVEL, "for value in [Level::zero(), ", "for value in ["),
+    ("alarm", "any definition on numbers counts as addition", NUMBER, "MATCH_BUDGET).equal(value, &textbook), Ok(true))", "MATCH_BUDGET).equal(value, &textbook), Ok(_))"),
+    ("alarm", "large additions lose a carry", NUMBER, "            carry += self.part(i) + b.part(i);", "            carry = self.part(i) + b.part(i) + (carry & (i < 2) as u64);"),
+    ("alarm", "large subtractions lose a borrow", NUMBER, "borrow = v >> 32;", "borrow = if i == 1 { 0 } else { v >> 32 };"),
+    ("alarm", "zero is any other thing", NUMBER, "(Node::Const(c, _), None) => Ok(*c == name),", "(_, None) => { let _ = &name; Ok(true) }"),
+    ("alarm", "numbers fit any data type", NUMBER, "_ => Err(self.reject(\"no-numbers\", None, None)),", "_ => Ok(constant(t)),"),
     ("start", "substitution captures", KERNEL, "Node::Var(i) if *i == depth => return self.shift(arg, depth, 0),", "Node::Var(i) if *i == depth => return Ok(arg.clone()),"),
-    ("start", "the wrong case is computed", DATA, "find(|(c, _, _)| c == made_by)", "find(|(c, _, _)| c.len() == made_by.len())"),
+    ("start", "the wrong case is computed", DATA, "find(|(c, _, _)| *c == made_by)", "find(|(c, _, _)| c.len() == made_by.len())"),
     ("start", "level arguments are swapped", KERNEL, "names.iter().position(|n| n == p)", "names.iter().rev().position(|n| n == p)"),
     ("harmless", "a constructor may change the parameters", DATA, "if !self.equal(arg, p)? {", "if false {"),
     ("harmless", "a constructor may leave out indices", DATA, "args.len() != n + data.indices", "args.len() < n"),
@@ -38,7 +43,7 @@ def plant(bug, lean, folder):
     text = (folder / file).read_text()
     assert text.count(old) == 1, f"the kernel has changed, so update this script: {old}"
     (folder / file).write_text(text.replace(old, new))
-    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", "fuzz"], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings"})
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", "fuzz"], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"})
     for seed in range(1, 7):
         cases = folder / "cases"
         with cases.open("w") as out:

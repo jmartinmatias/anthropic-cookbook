@@ -131,10 +131,7 @@ fn towers() -> String {
 
 #[test]
 fn a_limit_is_not_a_rejection() {
-    let work = || last(&towers());
-    // This one needs the deep stack that main.rs also reserves.
-    let r = std::thread::Builder::new().stack_size(1 << 30).spawn(move || work().to_string());
-    let r = Json::parse(&r.unwrap().join().unwrap()).unwrap();
+    let r = last(&towers());
     assert_eq!((r.str("verdict"), r.str("code")), (Some("limit"), Some("budget-spent")), "{r}");
     let mut e = Engine::default();
     let t = "theorem t : (P : Prop) -> P -> P := fun (P : Prop) (p : P) => p";
@@ -174,9 +171,7 @@ fn syntax_errors_stay_local() {
 #[test]
 fn hostile_text_is_refused_without_a_crash() {
     let deep = format!("axiom a : {}Prop{}", "(".repeat(50_000), ")".repeat(50_000));
-    let worker = std::thread::Builder::new().stack_size(1 << 30);
-    let r = worker.spawn(move || last(&deep).to_string()).unwrap().join().unwrap();
-    assert!(r.contains("nested more than"));
+    assert!(last(&deep).to_string().contains("nested more than"));
     for s in ["axiom", "axiom a", "axiom a : (x", "axiom a : (x :", "axiom a : ?", "def a : Prop := \"x", "axiom é† : Prop", "axiom a : Type 99999999999", "\u{0}"] {
         assert_eq!(last(s).str("verdict"), Some("rejected"), "{s}");
     }

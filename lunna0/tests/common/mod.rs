@@ -7,8 +7,13 @@ pub fn declare(e: &mut Engine, source: &str, budget: u64) -> Json {
     e.apply(&obj([("op", "declare".into()), ("source", source.into()), ("budget", budget.into())])).unwrap()
 }
 
-/// Judges a text and returns the last result.
+/// Judges a text and returns the last result, with the stack that `main.rs` reserves.
 pub fn last(text: &str) -> Json {
+    let text = text.to_string();
+    std::thread::Builder::new().stack_size(1 << 30).spawn(move || judge(&text)).unwrap().join().unwrap()
+}
+
+fn judge(text: &str) -> Json {
     let mut e = Engine::default();
     let all: Vec<Json> =
         syntax::split(text).iter().map(|(_, s)| declare(&mut e, s, DEFAULT_BUDGET)).collect();

@@ -1,6 +1,6 @@
 //! Text to kernel terms and back. Not trusted for soundness, but it decides
 //! what a statement says, so read printed statements rather than comments.
-use crate::kernel::{Context, DataDecl, Level, Node, Path, Shape, Term};
+use crate::kernel::{Context, DataDecl, Level, Node, Number, Path, Shape, Term};
 use crate::signature;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -9,6 +9,8 @@ pub const KEYWORDS: [&str; 7] =
     ["axiom", "def", "theorem", "data", "evidence", "approval", "goal"];
 const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
+/// The type that numbers in the text have.
+const NUMBERS: &str = "Nat";
 /// How much all the universe levels of one declaration may add up to.
 const MAX_LEVELS: u32 = 2_000;
 
@@ -40,7 +42,7 @@ pub fn split(file: &str) -> Vec<(usize, String)> {
 #[derive(Clone, PartialEq, Debug)]
 enum Tok {
     Ident(String),
-    Num(u32),
+    Num(Number),
     Str(String),
     Hole(String),
     Sym(&'static str),
@@ -112,12 +114,12 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 c if is_ident(c) => {
                     let w = word(i);
                     let len = w.chars().count();
-                    match w.parse::<u32>() {
-                        Ok(n) => (Tok::Num(n), len),
-                        Err(_) if c.is_ascii_digit() => {
-                            return error(pos, format!("`{w}` is neither a name nor a small number"));
+                    match Number::parse(&w) {
+                        Some(n) => (Tok::Num(n), len),
+                        None if c.is_ascii_digit() => {
+                            return error(pos, "this is neither a name nor a number of at most 2,400 digits");
                         }
-                        Err(_) => (Tok::Ident(w), len),
+                        None => (Tok::Ident(w), len),
                     }
                 }
                 c => return error(pos, format!("unexpected character `{c}`")),
@@ -144,6 +146,7 @@ enum ExprKind {
     /// With its levels, if the author gives them.
     Name(String, Option<Vec<Level>>),
     Sort(Level),
+    Num(Number),
     Hole(String),
     App(Box<Expr>, Box<Expr>),
     Lam(String, Box<Expr>, Box<Expr>),
@@ -284,7 +287,7 @@ impl Parser {
             let Tok::Num(n) = self.next() else {
                 return error(pos, "expected a number after `+`");
             };
-            self.spend_level(pos, n)?;
+            let n = self.level_number(pos, &n)?;
             l = (0..n).fold(l, |l, _| l.succ());
         }
         Ok(l)
@@ -294,10 +297,7 @@ impl Parser {
         let pos = self.pos();
         self.spend_level(pos, 1)?;
         match self.next() {
-            Tok::Num(n) => {
-                self.spend_level(pos, n)?;
-                Ok(Level::num(n))
-            }
+            Tok::Num(n) => Ok(Level::num(self.level_number(pos, &n)?)),
             Tok::Ident(w) if w == "_" => {
                 self.unknowns += 1;
                 Ok(Level::meta(self.unknowns))
@@ -319,6 +319,12 @@ impl Parser {
             }
             t => error(pos, format!("expected a universe level, found {}", describe(&t))),
         }
+    }
+
+    fn level_number(&mut self, pos: Pos, n: &Number) -> Result<u32, SyntaxError> {
+        let n = n.to_string().parse().unwrap_or(u32::MAX);
+        self.spend_level(pos, n)?;
+        Ok(n)
     }
 
     fn spend_level(&mut self, pos: Pos, n: u32) -> Result<(), SyntaxError> {
@@ -391,6 +397,7 @@ impl Parser {
                 return Ok(Some(e));
             }
             Tok::Hole(n) => ExprKind::Hole(n),
+            Tok::Num(n) => ExprKind::Num(n),
             Tok::Ident(n) if n == "Prop" => ExprKind::Sort(Level::zero()),
             Tok::Ident(n) if n == "Type" || n == "Sort" => {
                 self.next();
@@ -468,6 +475,17 @@ impl Resolver<'_> {
         Ok(Term::new(match &e.kind {
             ExprKind::Sort(l) => Node::Sort(l.clone()),
             ExprKind::Hole(h) => Node::Hole(h.as_str().into()),
+            ExprKind::Num(n) => {
+                if (self.known)(NUMBERS).is_none() {
+                    return Err(SyntaxError {
+                        code: "unknown-name",
+                        pos: e.pos,
+                        message: format!("a number needs `data {NUMBERS} : Type` with `| zero : {NUMBERS}` and `| succ : {NUMBERS} -> {NUMBERS}` before it"),
+                        name: Some(NUMBERS.into()),
+                    });
+                }
+                Node::Num(NUMBERS.into(), Rc::new(n.clone()))
+            }
             ExprKind::Name(n, given) => {
                 if let Some(i) = self.scope.iter().rev().position(|x| x == n) {
                     if given.is_some() {
@@ -806,6 +824,11 @@ impl Printer {
                 }
             }
             Node::Free(_, x) => self.out.push_str(x),
+            Node::Num(_, n) => {
+                let n = n.to_string();
+                self.room = self.room.saturating_sub(n.len() / 8);
+                self.out.push_str(&n);
+            }
             Node::Hole(h) => self.out.push_str(&format!("?{h}")),
             Node::App(f, a) => {
                 self.go(f, 1);

@@ -61,8 +61,18 @@ levels, as in `def id {u} (A : Sort u) (a : A) : A := a`. Where it is used, they
 found from the context, or given: `id {1}`. `Prop` is `Sort 0`, and `Type u` is `Sort {u+1}`.
 
 A recursor is both how to compute with a data type and how to do induction on it.
-`check` prints its type. Examples: `examples/logic.lunna0` for logic, and
-`referee/start.lunna0` for numbers, lists and a proof by induction.
+`check` prints its type.
+
+`100` means a hundred times `Nat.succ` around `Nat.zero`, so it needs the data type `Nat`
+of that shape. Calculations are fast where the kernel finds a definition equal to textbook
+addition, multiplication or subtraction. `check` then says so with `computes_as`. The name
+of the definition plays no part.
+
+| Example | Shows |
+|---|---|
+| `examples/logic.lunna0` | logic without data types |
+| `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
+| `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
 
 ## What an agent gets back
 
@@ -71,7 +81,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 | Verdict | Meaning |
 |---|---|
 | `admitted`, `declared`, `attested`, `approved`, `sealed`, `unchanged` | go on |
-| `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next` |
+| `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next`. `differs_at` is the computed part that is off |
 | `incomplete` | right so far: `goals` lists what each hole needs and what is at hand |
 | `limit` | out of steps, which says nothing about right or wrong |
 | `run-failed` | the command failed |
@@ -91,6 +101,7 @@ it can serve as an agent's finish condition.
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
 | `src/kernel/data.rs` | checks data types and makes their recursors | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
+| `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
@@ -105,8 +116,8 @@ The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, u
 with levels, definitions, and data types with parameters and indices.
 
 Still missing, and needed to read Mathlib: mutual and nested data types, quotients, proof
-irrelevance, computing on a proof of equality without looking at it, eta for structures,
-and fast numerals. There are no implicit arguments and no tactics either.
+irrelevance, computing on a proof of equality without looking at it, and eta for
+structures. There are no implicit arguments and no tactics either.
 
 ## The second opinion
 
@@ -117,9 +128,9 @@ computation rules with the ones that Lean makes.
 `referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
 alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
 
-So far there was no alarm in 472,000 random declarations.
-`referee/planted.py` checks that silence means something. It plants 15 bugs in copies of
-the kernel: 10 raise an alarm, 3 fail at once, and 2 are stopped by another check.
+So far there was no alarm in more than 600,000 random declarations.
+`referee/planted.py` checks that silence means something. It plants 20 bugs in copies of
+the kernel: 15 raise an alarm, 3 fail at once, and 2 are stopped by another check.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

@@ -49,6 +49,21 @@ data Acc {u} (A : Sort u) (R : A -> A -> Prop) : A -> Prop
 
 def add (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.succ r) n
 def mul (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) Nat.zero (fun (k r : Nat) => add r m) n
+def sub (m n : Nat) : Nat :=
+  Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.rec (fun (t : Nat) => Nat) Nat.zero (fun (j s : Nat) => j) r) n
+-- The same, written in other ways that the kernel has to recognize or leave alone.
+def pred (n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) 0 (fun (k r : Nat) => k) n
+def sub2 (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => pred r) n
+def add2 (m n : Nat) : Nat := add n m
+def mul2 (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) 0 (fun (k r : Nat) => add2 n r) m
+def almost_add (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.succ k) n
+def almost_mul (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) 1 (fun (k r : Nat) => add r m) n
+def sub_from (m n : Nat) : Nat := sub n m
+-- `Referee.lean` gives these to Lean under the names that it computes fast.
+def big.add : Nat -> Nat -> Nat := add
+def big.mul : Nat -> Nat -> Nat := mul
+def big.sub : Nat -> Nat -> Nat := sub
+
 def not (b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.yes Bool.no b
 def and (a b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.no b a
 def even (n : Nat) : Bool := Nat.rec (fun (t : Nat) => Bool) Bool.yes (fun (k : Nat) (b : Bool) => not b) n

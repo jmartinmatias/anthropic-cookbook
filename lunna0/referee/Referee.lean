@@ -5,7 +5,9 @@
    What matters is `ALARM`: Lunna admitted something that Lean refuses, or built
    another recursor. A `gap` is the reverse: true, but not accepted by Lunna yet.
 
-   Names get a prefix, as Lean's kernel treats some, such as `Nat`, specially. -/
+   Names get a prefix, as Lean's kernel treats some specially. `Nat` keeps its name,
+   for the numbers, and `big.add` and its like become the operations that Lean's
+   kernel computes fast. So `add` is counted out by Lean, and `big.add` is not. -/
 import Lean
 open Lean
 
@@ -22,7 +24,12 @@ def num : P Nat := do
   | some n => return n
   | none => throw s!"expected a number, found {w}"
 
-def name : P Name := return `Lunna ++ (← word).toName
+def name : P Name := do
+  match ← word with
+  | "big.add" => return `Nat.add
+  | "big.mul" => return `Nat.mul
+  | "big.sub" => return `Nat.sub
+  | w => return if w == "Nat" || w.startsWith "Nat." then w.toName else `Lunna ++ w.toName
 
 def many (n : Nat) (p : P α) : P (List α) := (List.range n).mapM fun _ => p
 
@@ -43,6 +50,10 @@ partial def term : P Expr := do
   | "A" => return .app (← term) (← term)
   | "L" => return .lam `x (← term) (← term) .default
   | "P" => return .forallE `x (← term) (← term) .default
+  | "N" =>
+    let type ← name
+    let n ← num
+    return if type == `Nat then .lit (.natVal n) else .const `NotNumbers []
   | w => throw s!"not a term: {w}"
 
 def levelNames : P (List Name) := do many (← num) (return .mkSimple (← word))

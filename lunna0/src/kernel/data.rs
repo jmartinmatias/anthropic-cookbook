@@ -110,6 +110,7 @@ impl Env {
         for name in d.constructors.iter().map(|(n, _)| &**n).chain([d.name, rec]) {
             self.decls.get_mut(name).unwrap().assumptions = assumptions.clone();
         }
+        self.mark_numbers(d);
         Ok(steps)
     }
 
@@ -426,9 +427,17 @@ impl Checker<'_> {
         let Some(major) = args.get(r.major) else { return Ok(None) };
         self.tick()?;
         let major = self.whnf(major)?;
-        let (made_by, parts) = major.spine();
-        let Node::Const(made_by, _) = made_by.node() else { return Ok(None) };
-        let Some((_, fields, rule)) = r.rules.iter().find(|(c, _, _)| c == made_by) else {
+        let (inside, made_by, parts);
+        if let Node::Num(t, n) = major.node() {
+            let Some(open) = self.open_number(t, n)? else { return Ok(None) };
+            (made_by, inside) = open;
+            parts = inside.iter().collect();
+        } else {
+            let (head, args) = major.spine();
+            let Node::Const(c, _) = head.node() else { return Ok(None) };
+            (made_by, parts) = (c.clone(), args);
+        }
+        let Some((_, fields, rule)) = r.rules.iter().find(|(c, _, _)| *c == made_by) else {
             return Ok(None);
         };
         if parts.len() != r.params + fields {

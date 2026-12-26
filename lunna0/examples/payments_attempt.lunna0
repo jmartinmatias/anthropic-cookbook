@@ -1,0 +1,13 @@
+-- What an agent hands in: two plans that break a rule, and one that keeps them.
+
+theorem too_large : Plan 240 :=
+  Plan.of 240 (List.cons Nat 240 (List.nil Nat))
+    (Eq.refl Bool Bool.yes) (Eq.refl Bool Bool.yes) (Eq.refl Nat 240)
+
+theorem too_much : Plan 240 :=
+  Plan.of 240 (List.cons Nat 100 (List.cons Nat 100 (List.cons Nat 50 (List.nil Nat))))
+    (Eq.refl Bool Bool.yes) (Eq.refl Bool Bool.yes) (Eq.refl Nat 240)
+
+theorem pay_the_bill : Plan 240 :=
+  Plan.of 240 (List.cons Nat 100 (List.cons Nat 100 (List.cons Nat 40 (List.nil Nat))))
+    (Eq.refl Bool Bool.yes) (Eq.refl Bool Bool.yes) (Eq.refl Nat 240)
