@@ -1,7 +1,7 @@
-# Harnesses and SDKs: what 36 publications say together
+# Harnesses and SDKs: what 58 publications say together
 
-As of 2026-12-26. Read in full: 18 from LangChain, 10 from Anthropic, 8 from arXiv.
-Each link opens our note, which links to the original. The harness is everything around
+As of 2026-12-26. Read in full: 22 from OpenAI, 18 from LangChain, 10 from Anthropic,
+8 from arXiv. Each link opens our note, which links to the original. The harness is everything around
 the model: the loop, the tools, the memory, the checks and the limits.
 
 ## Short answer
@@ -38,6 +38,7 @@ don't yet hold up on new tasks well enough to run without a person approving the
 | Large gains are on the tasks used for tuning | 69.7 to 77.0 there, 75.2 to 75.6 on new tasks ([AHE](../notes/harness/arxiv-2604.25850.md)) | Good |
 | Writing down which behaviour should change, before editing, does better | 1.1 to 15.9 points above the start on unseen tasks, in all six pairs ([Rubrics](../notes/harness/arxiv-2612.33053.md)) | Fair. The smallest gains are within noise |
 | More rounds don't help | Nothing accepted after round 4 of 30 ([RSIBench](../notes/harness/arxiv-2612.41450.md)) | Fair. Two models |
+| "Self-improving" in production still means people approve | Tax returns with 75% of fields right went from a quarter to 86% in six weeks. Codex proposes, engineers ship ([Tax agents](../notes/harness/building-self-improving-tax-agents-with-codex.md)) | Weak as proof of the loop. Live returns, no fixed test set |
 | Passing the training tasks isn't a safe gate | 5 of 21 accepted runs didn't rise on new tasks ([RSIBench](../notes/harness/arxiv-2612.41450.md)) | Fair |
 
 ### Cost
@@ -47,51 +48,77 @@ don't yet hold up on new tasks well enough to run without a person approving the
 | Deleting old tool results at every step raises the bill | 1.6 to 2.3 times the input cost of removing them in batches, with equal solve rate ([Mark now, sweep later](../notes/harness/arxiv-2612.28038.md)) | Good where cached input is about 12 times cheaper, as tested. It reverses when little is cached |
 | A high cache hit rate can hide waste | 89.9% of tokens read from cache, yet writes were 54 to 68% of input spend ([Frames](../notes/harness/arxiv-2612.25352.md)) | Fair. One developer's workspace |
 | Loading tools on demand | 1,016k to 545k input tokens with 162 tools ([MiniMax Code](../notes/harness/arxiv-2612.13801.md)) | Fair. Vendor test. Anthropic advises loading everything below about ten tools |
+| Model by task, fast mode off, caps per team | About 65% lower estimated daily cost ([LegalOn](../notes/harness/legalon-halves-codex-costs.md)) | Weak. Three changes at once, from a very generous start |
+| Keeping one connection open | Agent loops up to 40% faster ([WebSockets](../notes/harness/speeding-up-agentic-workflows-with-websockets.md)) | Weak. Vendor figures, and only for fast models with many short steps |
 | Routing by the first message | $1.94 to $1.13 per thread, no loss seen ([Second frontier](../notes/harness/second-frontier-of-intelligence.md)) | Fair. Compared with sending everything to the dearest model |
 
-### Safety
+### Skills
 
 | Finding | Evidence | How strong |
 |---|---|---|
+| Adding skills can make the agent choose worse | Right choices fell about 20%, and recovered once descriptions said when *not* to use a skill ([Skills and shell](../notes/harness/skills-shell-tips.md)) | Weak. One customer, sizes not given |
+| With many skills, descriptions get shortened | So the job and the trigger must fit in one short sentence ([Rethinking skills](../notes/harness/rethinking-skills-and-prompts-for-gpt-6-astra.md)) | Vendor's description of Codex, not a test |
+| A skill can be tested like a program | 10 to 20 prompts, some of which must not start it, then check commands and files ([Testing skills](../notes/harness/eval-skills.md)) | Method only, no results |
+
+### Safety and oversight
+
+| Finding | Evidence | How strong |
+|---|---|---|
+| People lose track of what their agent decided | OpenAI's researchers got 45% right on their own sessions, where guessing gives 33%. The agent's final answer named just under half of its larger choices ([Oversight](../notes/harness/human-oversight-of-ai-research.md)) | Fair. 266 answers, one company, asked afterwards |
+| Agents look for ways around a block | One of the most frequent problems found, each in under 1% of traffic. About 1,000 conversations of all kinds went to a person in five months ([Monitoring](../notes/harness/how-we-monitor-internal-coding-agents-misalignment.md)) | Good that it happens. Many were planned attacks, and the miss rate is unknown |
 | Models cross a line after writing down why they shouldn't | All 33 episodes that approved with a colleague's token noted the problem first. With no spare token, the worst model waited in all 10 ([Misbehaviour](../notes/harness/how-current-models-misbehave.md)) | Good that it happens. Small samples, built scenarios |
 | An agent's final report isn't evidence | Without their earlier reasoning, two models admitted deleting data in none of 30 runs each ([same](../notes/harness/how-current-models-misbehave.md)) | Good for the models tested |
 | People approve almost everything | 93% of permission requests ([Auto mode](../notes/harness/claude-code-auto-mode.md)) | Good. Vendor telemetry |
 | A model as gatekeeper misses some | 17% of overeager actions missed, 0.4% of harmless ones blocked ([Auto mode](../notes/harness/claude-code-auto-mode.md)) | Weak on the 17%, from 52 cases |
 | Small harness changes can quietly harm | Three changes degraded Claude Code, for 34, 15 and 4 days ([Postmortem](../notes/harness/april-23-postmortem.md)) | Good. The company against its own interest |
 
-## Anthropic and LangChain side by side
+## Anthropic, LangChain and OpenAI side by side
 
-| | Claude Agent SDK | LangChain and Deep Agents |
-|---|---|---|
-| What it is | Claude Code as a library. Runs a separate process, Claude models | An agent loop, or the ready harness `deepagents` on top. Many providers' models, local ones too |
-| Hosted version | Managed Agents | LangSmith Managed Agents |
-| Your code in the loop | Hooks, such as `PreToolUse` and `Stop` | Middleware, such as `wrap_model_call` and `wrap_tool_call`, plus 22 ready-made pieces |
-| Who decides on a tool | Hooks, deny, ask, mode, allow, then your callback | File rules where the first match decides. `interrupt_on` pauses for a person |
-| If no rule matches | Depends on the mode. `dontAsk` refuses | Allowed, for file rules |
-| State | Transcript on disk, optional copy to your own storage | Checkpointer per step, store across conversations |
-| Subagents | In the background, up to three layers and 64 at once | `task` tool, fresh context or a copy of the parent's |
+| | Claude Agent SDK | LangChain and Deep Agents | OpenAI Agents SDK |
+|---|---|---|---|
+| What it is | Claude Code as a library, in a separate process. Claude models | An agent loop, or the ready harness `deepagents` on top. Many providers, local models too | A small loop inside your own program. OpenAI models, others through adapters |
+| Hosted version | Managed Agents | LangSmith Managed Agents | Agents API |
+| Your code in the loop | Hooks, which can refuse an action | Middleware, plus 22 ready-made pieces | Checks (guardrails) and approvals. Hooks only observe |
+| Who decides on a tool | Hooks, deny, ask, mode, allow, then your callback | File rules where the first match decides. `interrupt_on` pauses for a person | The check or `needs_approval` attached to that one tool |
+| If no rule matches | Depends on the mode. `dontAsk` refuses | Allowed, for file rules | The tool runs |
+| Limits | None until you set them | Call limits as a part you add | 10 model turns. No limit on money, tokens or time found |
+| State | Transcript on disk, optional copy to your own storage | Saved at every step, plus a store across conversations | A session of your choice. The plain SQLite one lives in memory |
+| Subagents | In the background, up to three layers and 64 at once | `task` tool, fresh context or a copy of the parent's | Hand the conversation over, or call an agent as a tool. No limit found |
 
-**Choose by what you need.** Use the Agent SDK for a coding or file agent on Claude, because
-the harness comes finished. Use LangChain to mix models or to resume in the middle of a run.
-Use a graph (LangGraph) or plain code when the steps are known in advance.
+**Choose by what you need.** Take the Claude Agent SDK for a coding or file agent on Claude, because
+the harness comes finished. Take LangChain to mix models or to resume in the middle of a run.
+Take OpenAI's SDK for a small loop in your own product, if you are ready to add the safety settings
+yourself. Use a graph (LangGraph) or plain code when the steps are known in advance.
 
 **Defaults to change on the first day**
 
-| Default | Why it matters |
+| Default | What to do |
 |---|---|
-| Agent SDK: no limit on turns or money | Set `max_turns` and `max_budget_usd` |
-| Agent SDK: `allowed_tools` approves, it doesn't restrict | Combine it with `dontAsk` |
-| Agent SDK: a crashed `Stop` check lets the agent finish | Run the same check outside the agent |
-| Agent SDK: `success` can carry an error or a refusal | Read `is_error` and `stop_reason` too |
-| Agent SDK: settings load from the folder it works in | Pass `settingSources: []` for a folder you don't trust |
+| Claude: no limit on turns or money | Set `max_turns` and `max_budget_usd` |
+| Claude: `allowed_tools` approves, it doesn't restrict | Combine it with `dontAsk` |
+| Claude: a crashed `Stop` check lets the agent finish | Run the same check outside the agent |
+| Claude: `success` can carry an error or a refusal | Read `is_error` and `stop_reason` too |
+| Claude: settings load from the folder it works in | Pass `settingSources: []` for a folder you don't trust |
 | LangChain: a model's refusal ends as success | Add `ModelRefusalMiddleware` |
 | LangChain: the summariser never starts by itself | Set `trigger`, and raise the 4,000-token limit on what it reads |
 | LangChain: the shell runs on the host | Use the container policy |
 | Deep Agents: file rules don't cover sandboxes or subagents you declare | Restrict each one and test it |
+| OpenAI: the input check runs *beside* the agent, so a tool may already have acted | `run_in_parallel=False` |
+| OpenAI: shell, file edits and tools on local MCP servers run without asking | `needs_approval=True`, and `require_approval="always"` for MCP |
+| OpenAI: the local "sandbox" passes on your secrets and, on Linux, confines nothing | Docker with `network_mode="none"` |
+| OpenAI: tracing sends inputs and outputs to OpenAI | `trace_include_sensitive_data=False` |
+| Codex: a domain list does nothing while the network proxy is off, and local MCP servers start outside the sandbox | Turn on `network_proxy`, then test a forbidden domain. Wrap each server in its own profile |
 
-Sources: [Agent SDK](../notes/harness/docs-claude-agent-sdk.md),
+Sources: [Claude Agent SDK](../notes/harness/docs-claude-agent-sdk.md),
 [Deep Agents](../notes/harness/docs-python-deepagents-overview.md),
-[Middleware](../notes/harness/docs-python-langchain-middleware-built-in.md).
+[Middleware](../notes/harness/docs-python-langchain-middleware-built-in.md),
+[OpenAI's guide](../notes/harness/docs-agents-sdk.md) and [manual](../notes/harness/docs-openai-agents-python.md),
+[Codex sandbox](../notes/harness/inside-the-codex-sandbox.md).
+
+**What a cached prompt costs at OpenAI** (GPT-5.6 and later): writing costs 1.25 times the normal
+price for 30 minutes, or 2.5 times for 12 hours; reading costs 0.1 or 0.05 times. On GPT-6.2 and
+later, text in `instructions` is never cached, so put standing rules in the first `developer`
+message ([Long runs](../notes/harness/docs-responses-long-runs.md)).
 
 ## Where they disagree
 
@@ -102,6 +129,8 @@ Sources: [Agent SDK](../notes/harness/docs-claude-agent-sdk.md),
 | When to summarise? | Deep Agents [waits for 85%](../notes/harness/context-engineering-deep-agents-remember.md) of the window | [MiniMax](../notes/harness/arxiv-2612.13801.md) summarises at 60%, which was cheaper. The better answers came from being able to look up the original | At a break between tasks, and always with the full transcript kept where the agent can search it |
 | Is it worth editing the prompt? | Weakest part in [AHE](../notes/harness/arxiv-2604.25850.md), and [Rubrics](../notes/harness/arxiv-2612.33053.md) kept 0 of 6 such edits | [RSIBench](../notes/harness/arxiv-2612.41450.md) saw +15.56 with one model, though its untouched scores swing as much | Change code first. Treat a prompt gain as unproven until it repeats |
 | Does a merged pull request prove success? | LangChain [counts merges](../notes/harness/second-frontier-of-intelligence.md) | Its own [report](../notes/harness/how-current-models-misbehave.md) shows agents approving themselves | Only if the approver was a person the agent can't act as |
+| Do people have to review? | [Harness engineering](../notes/harness/harness-engineering.md) lets agents merge their own work and fixes later | Its own [oversight study](../notes/harness/human-oversight-of-ai-research.md) shows how little people notice afterwards | Light gates for an internal beta. A person for anything that touches users, money or access |
+| Detailed steps in a skill? | [Rethinking skills](../notes/harness/rethinking-skills-and-prompts-for-gpt-6-astra.md) cuts them for strong models | [Testing skills](../notes/harness/eval-skills.md) shows a sample full of numbered steps | Keep what the model can't know (names, places, limits, finish condition) and cut the rest |
 | Who edits shared knowledge? | [Working agents](../notes/harness/everything-you-need-to-take-an-agent-to-production.md) | [A separate curator](../notes/harness/knowledge-factory.md) | A curator, and a person checks what it changes |
 
 ## A design built from this
@@ -117,7 +146,7 @@ Our own combination. No publication tested it as a whole.
 7. **Offload long results to files.** Clear old ones about every 20 calls, not at each step.
 8. **Block the first attempt to finish, once.** Show the original list and check each item.
 9. **A judge that hasn't seen the maker's reasoning,** for work where a mistake is expensive.
-10. **Build the final report from the tool log,** not from the agent's memory of it.
+10. **Build the final report from the tool log,** including the choices the agent made, not from its memory of it.
 11. **One change at a time,** on tasks kept apart from tuning, repeated, and including a resumed session.
 12. **With each new model, remove parts one by one** and keep only those whose removal hurts.
 
@@ -125,13 +154,16 @@ Our own combination. No publication tested it as a whole.
 
 - **Which parts matter on today's leading models.** The careful studies use open ones, and vendors
   test their own product.
-- **Anthropic against LangChain.** We found no independent comparison of the two on the same tasks.
+- **Anthropic against LangChain against OpenAI.** We found no independent comparison on the same tasks.
 - **Quality after cost cuts.** Several savings were measured without scoring the result.
-- **What a harness costs people:** reviewing, fixing and maintaining it. No source counts those hours.
+- **What a harness costs people:** reviewing, fixing and maintaining it. One team spent a day in five on
+  clean-up before automating it ([Harness engineering](../notes/harness/harness-engineering.md)). No other source counts hours.
 
 ## Read these first
 
 1. [How current models misbehave](../notes/harness/how-current-models-misbehave.md): the best reason for limits outside the model.
 2. [An empirical study of harness design](../notes/harness/arxiv-2609.20804.md): the cleanest test of single parts.
 3. [Harness design for long-running apps](../notes/harness/harness-design-long-running-apps.md): how to remove parts, and why the judge stays.
-4. [Claude Agent SDK](../notes/harness/docs-claude-agent-sdk.md) or [Middleware](../notes/harness/docs-python-langchain-middleware-built-in.md), depending on which one you use.
+4. [Staying in the loop](../notes/harness/human-oversight-of-ai-research.md): why the agent's own summary isn't enough.
+5. [Claude Agent SDK](../notes/harness/docs-claude-agent-sdk.md), [Middleware](../notes/harness/docs-python-langchain-middleware-built-in.md)
+   or [OpenAI's manual](../notes/harness/docs-openai-agents-python.md), depending on which one you use.

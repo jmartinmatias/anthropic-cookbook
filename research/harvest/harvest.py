@@ -2,6 +2,7 @@
 
     python3 research/harvest/harvest.py new            list what is not in the library yet, into INBOX.md
     python3 research/harvest/harvest.py fetch URL      save the readable text of one page in .cache/
+    python3 research/harvest/harvest.py fetch NAME     save all pages of one entry in bundles.json
     python3 research/harvest/harvest.py fetch --notes  save the text behind every note again
     python3 research/harvest/harvest.py index          rebuild the tables in README.md
 
@@ -10,17 +11,21 @@ Standard library and curl only. Cached text stays out of the repository.
 import concurrent.futures as cf
 import datetime as dt
 import email.utils
+import hashlib
 import html
+import io
 import json
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 import urllib.parse
 from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONF = json.loads((ROOT / "harvest/sources.json").read_text())
+BUNDLES = json.loads((ROOT / "harvest/bundles.json").read_text())  # notes that cover several pages of documentation
 THEMES = {"persistent-agents": "Persistent agents", "harness": "Harness and SDK", "local-ai": "Local AI"}
 
 
@@ -83,7 +88,37 @@ def notes():
             yield f, meta, line[1].strip() if line else ""
 
 
+def from_pypi(name, version, files):
+    """Pages of documentation shipped inside a source package: {file: text}. Checked against PyPI's own hash."""
+    _, meta = get(f"https://pypi.org/pypi/{name}/{version}/json")
+    src = next(u for u in json.loads(meta)["urls"] if u["packagetype"] == "sdist")
+    raw = subprocess.run(["curl", "-sSL", "-m", "120", src["url"]], capture_output=True).stdout
+    if hashlib.sha256(raw).hexdigest() != src["digests"]["sha256"]:
+        raise RuntimeError(f"{name} {version}: hash does not match")
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        members = {m.name.split("/", 1)[-1]: m for m in tar.getmembers() if m.isfile()}
+        return {f: tar.extractfile(members[f]).read().decode("utf-8", "replace") for f in files}
+
+
+def bundle(name):
+    spec = BUNDLES[name]
+    if isinstance(spec, dict):
+        docs = from_pypi(spec["pypi"], spec["version"], spec["files"])
+        pages = [(f"{spec['pypi']} {spec['version']}: {f}", 200, text) for f, text in docs.items()]
+    else:
+        pages = [(u, *get(u)) for u in spec]
+    bad = [f"{code} {u}" for u, code, _ in pages if code != 200]
+    if bad:
+        return f"FAILED {name}: " + ", ".join(bad)
+    out = ROOT / ".cache" / f"{name}.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n\n".join(f"URL: {u}\nHTTP: {code}\n\n{text}" for u, code, text in pages) + "\n")
+    return f"{len(out.read_text().split())} words {out.relative_to(ROOT)}, {len(pages)} pages"
+
+
 def fetch(url, folder=None, slug=None):
+    if (name := url if url in BUNDLES else f"{folder}/{slug}") in BUNDLES:
+        return bundle(name)
     if "huggingface.co" in url:
         return f"skipped {url}: model cards are read through the Hugging Face connector"
     src = re.sub(r"arxiv\.org/(abs|pdf)/", "arxiv.org/html/", url)
@@ -128,7 +163,7 @@ def scan(s):
         for item in re.findall(r"<item>(.*?)</item>", page, re.S):
             pick = lambda tag: html.unescape(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", (re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", item, re.S) or [0, ""])[1])).strip()
             when = email.utils.parsedate_to_datetime(pick("pubDate")).date().isoformat() if pick("pubDate") else ""
-            if when >= since:
+            if when >= since or not when:  # some feeds, such as Google's, carry no dates
                 found.append((when, pick("title"), pick("link"), theme_of(pick("title"), s["folder"])))
     else:
         code, page = get(s["url"])

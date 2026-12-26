@@ -10,6 +10,7 @@
     {"name": "Anthropic engineering", "kind": "links", "url": "https://www.anthropic.com/engineering", "match": "^/(engineering|research)/[a-zA-Z0-9-]+$", "base": "https://www.anthropic.com", "folder": "an"},
     {"name": "Claude articles", "kind": "rss", "url": "https://claude.com/resources/articles/rss.xml", "folder": "an"},
     {"name": "OpenAI news", "kind": "rss", "url": "https://openai.com/news/rss.xml", "folder": "oa", "days": 60},
+    {"name": "Google developers", "kind": "rss", "url": "https://developers.googleblog.com/rss/", "folder": "gg", "days": 60},
     {"name": "OpenAI developers", "kind": "links", "url": "https://developers.openai.com/blog", "match": "^/blog/[a-z0-9-]+$", "base": "https://developers.openai.com", "folder": "oa"},
     {"name": "arXiv: agent harness", "kind": "arxiv", "query": "\"agent harness\"", "folder": "ax"},
     {"name": "arXiv: persistent agents", "kind": "arxiv", "query": "\"persistent agents\"", "folder": "ax"},
