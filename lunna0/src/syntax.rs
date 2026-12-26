@@ -1,6 +1,6 @@
 //! Text to kernel terms and back. Not trusted for soundness, but it decides
 //! what a statement says, so read printed statements rather than comments.
-use crate::kernel::{Context, DataDecl, Level, Node, Number, Path, Shape, Term};
+use crate::kernel::{Context, DataType, Level, Node, Number, Path, Shape, Term};
 use crate::signature;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -439,7 +439,7 @@ fn numbered(n: &str) -> Option<(&str, &str)> {
 }
 
 fn reserved(n: &str) -> bool {
-    KEYWORDS.contains(&n) || matches!(n, "fun" | "Prop" | "Type" | "Sort" | "by" | "_")
+    KEYWORDS.contains(&n) || matches!(n, "fun" | "Prop" | "Type" | "Sort" | "by" | "with" | "_")
 }
 
 fn describe(t: &Tok) -> String {
@@ -467,8 +467,9 @@ fn fold(pos: Pos, binders: Vec<(String, Expr)>, body: Expr, make: Binder) -> Exp
 struct Resolver<'a> {
     scope: Vec<String>,
     known: Known<'a>,
-    /// The data type being declared, and its levels.
-    own: Option<(&'a str, &'a [Rc<str>])>,
+    /// The data types being declared, and their levels.
+    own: &'a [DataText],
+    levels: &'a [Rc<str>],
     unknowns: u32,
 }
 
@@ -526,7 +527,7 @@ impl Resolver<'_> {
                     }
                     return Ok(Term::new(Node::Var(i as u32)));
                 }
-                let own = self.own.filter(|(name, _)| name == n).map(|(_, levels)| levels);
+                let own = self.own.iter().any(|t| *t.name == **n).then_some(self.levels);
                 let Some(wanted) = own.map(<[_]>::len).or_else(|| (self.known)(n)) else {
                     return Err(SyntaxError {
                         code: "unknown-name",
@@ -591,9 +592,29 @@ pub struct Parsed {
     pub about: Vec<String>,
     /// How many parameters a data type has.
     pub params: usize,
+    /// The data types that are declared here: one, or several joined by `with`.
+    types: Vec<DataText>,
+    unknowns: u32,
+}
+
+struct DataText {
+    name: Rc<str>,
+    ty: Expr,
     /// Full names, and types that start with the parameters.
     constructors: Vec<(Rc<str>, Expr)>,
-    unknowns: u32,
+}
+
+/// `| c : A` for each constructor of `name`.
+fn constructors(p: &mut Parser, name: &str, start: Pos, binders: &[(String, Expr)]) -> Result<Vec<(Rc<str>, Expr)>, SyntaxError> {
+    let mut all = vec![];
+    while p.is("|") {
+        p.next();
+        let short = p.name()?;
+        p.expect(":")?;
+        let ty = fold(start, binders.to_vec(), p.expr()?, ExprKind::Pi);
+        all.push((format!("{name}.{short}").into(), ty));
+    }
+    Ok(all)
 }
 
 fn paths(p: &mut Parser) -> Result<Vec<String>, SyntaxError> {
@@ -641,7 +662,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     let (start, binders) = (p.pos(), p.binders()?);
     p.expect(":")?;
     let ty = fold(start, binders.clone(), p.expr()?, ExprKind::Pi);
-    let mut constructors = vec![];
+    let mut types = vec![];
     let (mut value, mut command, mut key) = (None, None, None);
     let (mut files, mut about) = (vec![], vec![]);
     match keyword.as_str() {
@@ -650,12 +671,19 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
             value = Some(fold(start, binders.clone(), p.expr()?, ExprKind::Lam));
         }
         "data" => {
-            while p.is("|") {
+            let first = constructors(&mut p, &name, start, &binders)?;
+            types.push(DataText { name: name.as_str().into(), ty: ty.clone(), constructors: first });
+            while p.is("with") {
                 p.next();
-                let short = p.name()?;
+                let name = p.name()?;
+                let (start, own) = (p.pos(), p.binders()?);
+                if own.len() != binders.len() {
+                    return error(start, format!("types that are declared together share their parameters: the first one has {}, and `{name}` has {}", binders.len(), own.len()));
+                }
                 p.expect(":")?;
-                let ty = fold(start, binders.clone(), p.expr()?, ExprKind::Pi);
-                constructors.push((format!("{name}.{short}").into(), ty));
+                let ty = fold(start, own.clone(), p.expr()?, ExprKind::Pi);
+                let constructors = constructors(&mut p, &name, start, &own)?;
+                types.push(DataText { name: name.into(), ty, constructors });
             }
         }
         "approval" => {
@@ -703,7 +731,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         files,
         about,
         params: binders.len(),
-        constructors,
+        types,
         unknowns: p.unknowns,
     })
 }
@@ -720,35 +748,52 @@ impl Parsed {
     }
 
     fn resolver<'a>(&'a self, known: Known<'a>) -> Resolver<'a> {
-        Resolver { scope: vec![], known, own: None, unknowns: self.unknowns }
+        Resolver { scope: vec![], known, own: &[], levels: &self.levels, unknowns: self.unknowns }
     }
 
-    /// All the names that a data type brings: itself, its recursor and constructors.
-    pub fn data_names(&self) -> Vec<Rc<str>> {
-        let own = [self.name.as_str().into(), format!("{}.rec", self.name).into()];
-        own.into_iter().chain(self.constructors.iter().map(|(n, _)| n.clone())).collect()
+    /// Can a name come in with these data types? They bring their constructors and
+    /// recursors: `T.rec`, and `T.rec_1` and so on if other types hold them.
+    pub fn brings(&self, name: &str) -> bool {
+        let more = |first: &DataText| name.strip_prefix(&*first.name).is_some_and(|n| n.starts_with(".rec_"));
+        self.types.first().is_some_and(more)
+            || self.types.iter().any(|t| {
+                *t.name == *name
+                    || name.strip_prefix(&*t.name) == Some(".rec")
+                    || t.constructors.iter().any(|(c, _)| **c == *name)
+            })
     }
 
-    pub fn resolve_data(&self, known: Known) -> Result<ResolvedData, SyntaxError> {
+    /// The names of the types that come after the first one, by `with`.
+    pub fn others(&self) -> impl Iterator<Item = &str> {
+        self.types.iter().skip(1).map(|t| &*t.name)
+    }
+
+    pub fn resolve_data(&self, known: Known) -> Result<Vec<DataType>, SyntaxError> {
         let mut r = self.resolver(known);
-        let ty = r.term(&self.ty)?;
-        r.own = Some((&self.name, &self.levels));
-        let mut constructors = vec![];
-        for (name, ty) in &self.constructors {
-            constructors.push((name.clone(), r.term(ty)?));
+        let types = self.types.iter().map(|t| r.term(&t.ty)).collect::<Result<Vec<_>, _>>()?;
+        r.own = &self.types;
+        let mut all = vec![];
+        for (t, ty) in self.types.iter().zip(types) {
+            let mut constructors = vec![];
+            for (name, ty) in &t.constructors {
+                constructors.push((name.clone(), r.term(ty)?));
+            }
+            all.push(DataType { name: t.name.clone(), ty, constructors });
         }
-        Ok(ResolvedData { ty, constructors })
+        Ok(all)
     }
 
     /// Finds the text for a kernel path, so the kernel needs no positions.
     pub fn position(&self, path: &Path) -> Option<Pos> {
-        let mut steps = path.iter();
+        let count = |from: usize, word: &str| path[from..].iter().take_while(|s| **s == word).count();
+        let k = count(0, "with");
+        let mut steps = path[k..].iter();
         let mut e = match *steps.next()? {
-            "type" => &self.ty,
+            "type" => self.types.get(k).map_or(&self.ty, |t| &t.ty),
             "constructor" => {
-                let skip = path.iter().skip(1).take_while(|s| **s == "next").count();
-                steps = path[skip + 1..].iter();
-                &self.constructors.get(skip)?.1
+                let skip = count(k + 1, "next");
+                steps = path[k + skip + 1..].iter();
+                &self.types.get(k)?.constructors.get(skip)?.1
             }
             _ => self.value.as_ref()?,
         };
@@ -762,23 +807,6 @@ impl Parsed {
             };
         }
         Some(e.pos)
-    }
-}
-
-pub struct ResolvedData {
-    pub ty: Term,
-    pub constructors: Vec<(Rc<str>, Term)>,
-}
-
-impl ResolvedData {
-    pub fn decl<'a>(&'a self, p: &'a Parsed) -> DataDecl<'a> {
-        DataDecl {
-            name: &p.name,
-            levels: &p.levels,
-            params: p.params,
-            ty: &self.ty,
-            constructors: &self.constructors,
-        }
     }
 }
 

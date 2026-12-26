@@ -9,7 +9,7 @@
 //!          def|theorem name count level-name* type value
 //!          data name count level-name* params type count (name type)* recursor
 //!   recursor   count level-name* type (fields rule)*
-use crate::kernel::{Env, Level, Node, Shape, Term};
+use crate::kernel::{DataDecl, DataType, Env, Level, Node, Shape, Term};
 use std::rc::Rc;
 
 pub fn level(l: &Level, out: &mut String) {
@@ -74,31 +74,46 @@ pub fn declaration(word: &str, name: &str, levels: &[Rc<str>], ty: &Term, value:
     out.trim_end().into()
 }
 
-/// The first half of a data type's line, which is what the author wrote.
-pub fn data_head(name: &str, levels: &[Rc<str>], params: usize, ty: &Term, constructors: &[(Rc<str>, Term)]) -> String {
-    let mut out = format!("data {name} ");
-    names(levels, &mut out);
-    out.push_str(&format!("{params} "));
-    term(ty, &mut out);
-    out.push_str(&format!("{} ", constructors.len()));
-    for (c, ty) in constructors {
-        out.push_str(&format!("{c} "));
-        term(ty, &mut out);
+/// The first half of the line for data types, which is what the author wrote.
+pub fn data_head(d: &DataDecl) -> String {
+    let mut out = format!("data {} ", d.types[0].name);
+    names(d.levels, &mut out);
+    out.push_str(&format!("{} {} ", d.params, d.types.len()));
+    for t in d.types {
+        out.push_str(&format!("{} ", t.name));
+        term(&t.ty, &mut out);
+        out.push_str(&format!("{} ", t.constructors.len()));
+        for (c, ty) in &t.constructors {
+            out.push_str(&format!("{c} "));
+            term(ty, &mut out);
+        }
     }
     out
 }
 
-/// A data type that `env` has admitted, with the recursor that it was given.
-pub fn data(env: &Env, name: &str, params: usize, constructors: &[Rc<str>]) -> Option<String> {
-    let d = env.get(name)?;
-    let cs: Option<Vec<_>> = constructors.iter().map(|c| Some((c.clone(), env.get(c)?.ty.clone()))).collect();
-    let mut out = data_head(name, &d.levels, params, &d.ty, &cs?);
-    let rec = env.get(&format!("{name}.rec"))?;
-    names(&rec.levels, &mut out);
-    term(&rec.ty, &mut out);
-    for (_, fields, rule) in rec.rules() {
-        out.push_str(&format!("{fields} "));
-        term(rule, &mut out);
+/// Data types that `env` has admitted, with all the recursors that they were given.
+pub fn data(env: &Env, d: &DataDecl) -> Option<String> {
+    let ty = |name: &Rc<str>| Some(env.get(name)?.ty.clone());
+    let mut types = vec![];
+    for t in d.types {
+        let constructors = t.constructors.iter().map(|(c, _)| Some((c.clone(), ty(c)?))).collect::<Option<_>>()?;
+        types.push(DataType { name: t.name.clone(), ty: ty(&t.name)?, constructors });
+    }
+    let mut out = data_head(&DataDecl { types: &types, ..*d });
+    let own = d.types.iter().map(|t| format!("{}.rec", t.name));
+    let held = (1..).map(|i| format!("{}.rec_{i}", d.types[0].name)).take_while(|n| env.get(n).is_some());
+    let recursors: Vec<String> = own.chain(held).collect();
+    names(&env.get(&recursors[0])?.levels, &mut out);
+    out.push_str(&format!("{} ", recursors.len()));
+    for name in recursors {
+        let rec = env.get(&name)?;
+        out.push_str(&format!("{name} "));
+        term(&rec.ty, &mut out);
+        out.push_str(&format!("{} ", rec.rules().len()));
+        for rule in rec.rules() {
+            out.push_str(&format!("{} {} ", rule.constructor, rule.fields));
+            term(&rule.result, &mut out);
+        }
     }
     Some(out.trim_end().into())
 }

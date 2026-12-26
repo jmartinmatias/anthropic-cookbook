@@ -89,7 +89,7 @@ fn a_proof_keeps_its_witness() {
 fn only_records_have_parts() {
     reject("not-a-record", &after("def f (n : Nat) : Nat := Nat.1 n"));
     reject("not-a-record", &after("def f (n : Nat) (v : Vec Nat n) : Nat := Vec.1 v"));
-    reject("not-a-record", &after("data At : Nat -> Type\n| mk : Nat -> At 0\ndef f (a : At 0) : Nat := At.1 a"));
+    reject("not-a-record", &after("data Zero : Nat -> Type\n| mk : Nat -> Zero 0\ndef f (a : Zero 0) : Nat := Zero.1 a"));
     reject("not-a-record", &after("def f (p : Pair Nat Nat) : Nat := add.1 p"));
     reject("not-a-record", &after("def f (p : Pair Nat Nat) : Nat := Pair.mk.1 p"));
     reject("self-reference", "data T : Type\n| mk : (T.1 Prop) -> T");

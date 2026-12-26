@@ -46,6 +46,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `axiom N : T` | assume it |
 | `def N : T := t` | define it; it can be unfolded |
 | `data N : T` and lines `\| c : T` | a data type with its constructors `N.c` and its recursor `N.rec` |
+| `with M : T` and lines `\| c : T` | after `data`: another type that holds the first one or is held by it |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
@@ -62,6 +63,17 @@ found from the context, or given: `id {1}`. `Prop` is `Sort 0`, and `Type u` is 
 
 A recursor is both how to compute with a data type and how to do induction on it.
 `check` prints its type.
+
+A type can also sit in another one: a folder holds a list of folders.
+
+```
+data Folder : Type
+| folder : List Folder -> Folder
+```
+
+Then there is a recursor for each type that takes part: `Folder.rec` for folders and
+`Folder.rec_1` for lists of folders. They share their cases, so one proof covers both.
+Write such a field out as `List Folder`: a form that only shows after computing is refused.
 
 A data type with one constructor and no indices is a record. `Pair.1 p` is the first part
 of p, counted after the parameters, and a record equals any other with the same parts. A
@@ -103,7 +115,7 @@ it can serve as an agent's finish condition.
 | File | Job | Trusted for |
 |---|---|---|
 | `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
-| `src/kernel/data.rs` | checks data types and makes their recursors | every proof |
+| `src/kernel/data.rs` | checks data types, also those that hold each other, and makes their recursors | every proof |
 | `src/kernel/record.rs` | parts of records, and when two records are equal | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
@@ -118,11 +130,11 @@ Start with `infer` in the kernel: it is the whole logic, one rule for each kind 
 types compute to the same thing.
 
 The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, universes
-with levels, definitions, and data types with parameters and indices. Any two proofs of
-one statement are equal, so nothing can depend on which proof was given.
+with levels, definitions, and data types with parameters and indices, which may hold each
+other. Any two proofs of one statement are equal, so nothing can depend on which was given.
 
-Still missing, and needed to read Mathlib: mutual and nested data types, and quotients.
-There are no implicit arguments and no tactics either.
+Still missing, and needed to read Mathlib: quotients. There are no implicit arguments and
+no tactics either.
 
 ## The second opinion
 
@@ -136,8 +148,9 @@ alarm means that Lunna 0 accepts something that Lean refuses, or makes another r
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
-`referee/planted.py` checks that silence means something. It plants 35 bugs in copies of
-the kernel: 29 raise an alarm, 3 fail at once, and 3 are stopped by another check.
+`referee/planted.py` checks that silence means something. It plants 49 bugs in copies of
+the kernel: 37 raise an alarm, 5 fail at once, 6 are stopped by another check, and one
+shows because true things are refused.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

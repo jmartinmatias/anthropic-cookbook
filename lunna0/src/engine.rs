@@ -3,7 +3,7 @@
 //! replay a history and get the same verdicts, failures included.
 use crate::export;
 use crate::json::{Json, obj};
-use crate::kernel::{Context, Env, Failure, Kind, Path, Term};
+use crate::kernel::{Added, Context, DataDecl, Env, Failure, Kind, Path, Term};
 use crate::signature;
 use crate::syntax::{self, Parsed, SyntaxError};
 use std::collections::BTreeMap;
@@ -25,6 +25,8 @@ pub struct Engine {
     generation: u64,
     seq: u64,
     names: BTreeMap<String, Name>,
+    /// For a type that came by `with`: the first type of that declaration.
+    first: BTreeMap<String, String>,
     /// Source of each failed try, with its generation and record number.
     tried: BTreeMap<String, (u64, u64)>,
 }
@@ -151,10 +153,11 @@ impl Engine {
         all.sort();
         let line = |source: &str| -> Option<String> {
             let p = syntax::parse(source).ok()?;
-            if p.keyword == "data" {
-                return export::data(&self.env, &p.name, p.params, &p.data_names()[2..]);
-            }
             let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
+            if p.keyword == "data" {
+                let types = p.resolve_data(&known).ok()?;
+                return export::data(&self.env, &DataDecl { levels: &p.levels, params: p.params, types: &types });
+            }
             let (ty, value) = p.resolve(&known).ok()?;
             let (ty, value) = self.env.solve(&p.levels, &ty, value.as_ref(), MAX_BUDGET).ok()?;
             let word = if p.has_value { p.keyword.as_str() } else { "axiom" };
@@ -388,7 +391,9 @@ impl Engine {
                 || self.names.get(name).is_some_and(|n| n.admitted.is_some() || n.declared.is_some())
         };
         if data {
-            if let Some(part) = p.data_names().iter().find(|n| taken(n)) {
+            self.first.extend(p.others().map(|t| (t.to_string(), name.to_string())));
+            let all = self.env.names().chain(self.names.keys().map(|n| n.as_str()));
+            if let Some(part) = all.filter(|n| p.brings(n) && taken(n)).min() {
                 return Err(refuse(name, "name-taken", format!("`{part}` is already declared"), "Choose another name. Records are never replaced."));
             }
         } else if taken(name) && !(proof && goal.is_some() && entry.unwrap().admitted.is_none()) {
@@ -398,8 +403,9 @@ impl Engine {
         let known = |n: &str| self.env.get(n).map(|d| d.levels.len());
         let fail = |f| report(p, f, budget);
         if data {
-            let r = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
-            let steps = self.env.add_data(&r.decl(p), budget).map_err(fail)?;
+            let types = p.resolve_data(&known).map_err(|e| self.syntax_error(name, e))?;
+            let decl = DataDecl { levels: &p.levels, params: p.params, types: &types };
+            let Added { steps, names } = self.env.add_data(&decl, budget).map_err(fail)?;
             let seq = self.seq;
             self.names.entry(name.into()).or_default().admitted = Some((seq, source.into()));
             let show = |n: &str| syntax::show(&self.env.get(n).unwrap().ty, &vec![]);
@@ -407,7 +413,7 @@ impl Engine {
             return Ok(verdict("admitted", name)
                 .with("kind", "data")
                 .with("statement", show(name))
-                .with("gives", p.data_names()[1..].iter().map(part).collect::<Vec<Json>>())
+                .with("gives", names[1..].iter().map(part).collect::<Vec<Json>>())
                 .with("steps", steps)
                 .with("rests_on", self.rests_on(name)));
         }
@@ -511,14 +517,18 @@ impl Engine {
             return at(refuse(name, e.code, e.message, "Fix the text at this position. The other declarations were still checked."));
         };
         if missing == name {
-            return at(refuse(name, "self-reference", format!("`{name}` can't be used in its own proof"), "Build it from other declarations. To recurse over data, use its recursor, such as `Nat.rec`."));
+            return at(refuse(name, "self-reference", format!("`{name}` is what is being declared, so it can't be used here"), "Build it from other declarations. Only the constructors of a data type may use the type itself. To recurse over data, use its recursor, such as `Nat.rec`."));
         }
-        // A part such as `Nat.succ` is missing because of `Nat`.
-        let whole = missing.rsplit_once('.').map(|(whole, _)| whole);
-        let missing = match whole {
-            Some(w) if !self.names.contains_key(missing) && self.names.contains_key(w) && self.env.get(w).is_none() => w,
-            _ => missing.as_str(),
-        };
+        // A part such as `Nat.succ` is missing because of `Nat`, and a type that
+        // came by `with` because of the first one.
+        let mut missing = missing.as_str();
+        if !self.names.contains_key(missing) {
+            let whole = if self.first.contains_key(missing) { missing } else { missing.rsplit_once('.').map_or(missing, |(w, _)| w) };
+            let cause = self.first.get(whole).filter(|_| !self.names.contains_key(whole)).map_or(whole, |f| f);
+            if self.names.contains_key(cause) && self.env.get(cause).is_none() {
+                missing = cause;
+            }
+        }
         let Some(n) = self.names.get(missing) else {
             return at(refuse(name, "unknown-name", e.message, "Check the spelling, or declare it earlier in the file."));
         };
@@ -722,7 +732,9 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "no-such-part" => ("this record has fewer parts", "Parts are counted from 1, in the order of the constructor's fields after the parameters."),
         "hidden-part" => ("a proof doesn't give out data, such as the witness of an `Exists`", "Prove a statement from it with the recursor, or use a data type in `Type` that keeps the value."),
         "wrong-result" => ("a constructor must build the type itself, with the parameters as declared", "End it in the type shown in `expected`, followed by its indices if it has any. Write this out, since a constructor's type is not computed."),
-        "not-positive" => ("this type takes itself as an input, which would allow proofs of anything", "The type may only stand at the end of a field: `A -> T` is fine, `T -> A` is not. Nesting it in another type, such as `List T`, is not supported yet."),
+        "not-positive" => ("this type is used where it could take itself as an input, which would allow proofs of anything", "The type may only stand at the end of a field, or in the parameters of another data type there: `A -> T` and `List T` are fine, `T -> A` is not. Write `List T` out, since it isn't computed."),
+        "held-by-variable" => ("another data type holds this one, and is given one of the constructor's own fields", "Only the parameters may be used there: with a field n, `Vec T n` is fine if n is an index, and not if it is a parameter."),
+        "universe-mismatch" => ("types that are declared together, or that hold each other, must be in the same universe", "Compare `expected` with `found`, and raise the smaller one."),
         "universe-too-small" => ("this field is too big for the universe of its data type", "Raise the universe of the data type to the one shown in `found`."),
         _ => ("the kernel refused this", "Report this as a bug in Lunna."),
     }

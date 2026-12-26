@@ -60,14 +60,16 @@ partial def term : P Expr := do
 def levelNames : P (List Name) := do many (← num) (return .mkSimple (← word))
 
 structure Rec where
-  levels : List Name
+  name : Name
   type : Expr
-  rules : List (Nat × Expr)
+  rules : List (Name × Nat × Expr)
+  deriving Inhabited
 
 structure Item where
   name : Name
   decl : Declaration
-  recursor : Option Rec := none
+  /-- The levels of the recursors that Lunna made, and the recursors. -/
+  made : Option (List Name × List Rec) := none
 
 def item : P Item := do
   let kind ← word
@@ -81,14 +83,18 @@ def item : P Item := do
     return ⟨name, .defnDecl { name, levelParams, type, value, hints := .abbrev, safety := .safe }, none⟩
   | "data" =>
     let params ← num
-    let type ← term
-    let ctors ← many (← num) (return { name := ← _root_.name, type := ← term : Constructor })
-    let decl := .inductDecl levelParams params [{ name, type, ctors }] false
+    let types ← many (← num) do
+      let (name, type) := (← _root_.name, ← term)
+      let ctors ← many (← num) (return { name := ← _root_.name, type := ← term : Constructor })
+      return { name, type, ctors : InductiveType }
+    let decl := .inductDecl levelParams params types false
     if (← get).isEmpty then return ⟨name, decl, none⟩
     let levels ← levelNames
-    let type ← term
-    let rules ← many ctors.length (return (← num, ← term))
-    return ⟨name, decl, some { levels, type, rules }⟩
+    let recs ← many (← num) do
+      let (name, type) := (← _root_.name, ← term)
+      let rules ← many (← num) (return (← _root_.name, ← num, ← term))
+      return { name, type, rules : Rec }
+    return ⟨name, decl, some (levels, recs)⟩
   | w => throw s!"not a declaration: {w}"
 
 def same (env : Environment) (a b : Expr) : Bool :=
@@ -97,19 +103,33 @@ def same (env : Environment) (a b : Expr) : Bool :=
   | .error _ => false
 
 /-- Is Lunna's recursor the one that Lean makes? -/
-def compareRec (env : Environment) (type : Name) (r : Rec) : Option String := Id.run do
-  let some (.recInfo l) := env.find? (type ++ `rec) | return some "Lean has no recursor"
-  if l.levelParams.length != r.levels.length then return some "one recursor makes data, the other only proofs"
-  let rename (e : Expr) := e.instantiateLevelParams r.levels (l.levelParams.map .param)
+def compareRec (env : Environment) (levels : List Name) (r : Rec) : Option String := Id.run do
+  -- `Environment.find?` doesn't know of `T.rec_1` here, though Lean's kernel does.
+  let some (.recInfo l) := env.toKernelEnv.find? r.name | return some s!"Lean has no recursor {r.name}"
+  if l.levelParams.length != levels.length then return some "one recursor makes data, the other only proofs"
+  let rename (e : Expr) := e.instantiateLevelParams levels (l.levelParams.map .param)
   if !same env (rename r.type) l.type then return some s!"recursors differ:\n  {rename r.type}\n  {l.type}"
-  for (mine, theirs) in r.rules.zip l.rules do
-    if mine.1 != theirs.nfields || !same env (rename mine.2) theirs.rhs then
-      return some s!"rules differ:\n  {rename mine.2}\n  {theirs.rhs}"
+  if l.rules.length != r.rules.length then return some "one recursor has more rules"
+  for ((ctor, fields, rule), theirs) in r.rules.zip l.rules do
+    if ctor != theirs.ctor || fields != theirs.nfields || !same env (rename rule) theirs.rhs then
+      return some s!"rules differ:\n  {rename rule}\n  {theirs.rhs}"
   return none
+
+/-- The same for all recursors, of which neither side may have more. -/
+def compareRecs (env : Environment) (made : List Name × List Rec) : Option String := Id.run do
+  let first := made.2.head!.name
+  if (env.toKernelEnv.find? (first.getPrefix ++ .mkSimple s!"rec_{(made.2.filter (·.name.getPrefix == first.getPrefix)).length}")).isSome then
+    return some "Lean has more recursors"
+  made.2.findSome? (compareRec env made.1)
+
+def Item.names (i : Item) : List Name :=
+  match i.decl with
+  | .inductDecl _ _ ts _ => ts.map (·.name)
+  | _ => [i.name]
 
 /-- The declaration for fixed levels instead of parameters. -/
 def Item.instance (i : Item) (levels : List Level) : Declaration :=
-  let own (n : Name) := n == i.name || i.name.isPrefixOf n
+  let own (n : Name) := i.names.any (·.isPrefixOf n)
   let fix (ps : List Name) (e : Expr) := (e.instantiateLevelParams ps levels).replace fun
     | .const n _ => if own n then some (.const n []) else none
     | _ => none
@@ -165,7 +185,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok new =>
       if lunna == "yes" then
         env := new
-        match item.recursor.bind (compareRec new item.name) with
+        match item.made.bind (compareRecs new) with
         | none => both := both + 1
         | some why => alarms := alarms + 1; IO.println s!"ALARM {why}\n{line}"
       else
@@ -176,12 +196,12 @@ def main (args : List String) : IO UInt32 := do
         | _ => false
       if onAbsent then
         skipped := skipped + 1
-        absent := absent.insert item.name
+        absent := item.names.foldl .insert absent
       else if lunna != "yes" then neither := neither + 1
       else if reason e == "gave up" then unsure := unsure + 1
       else if acceptsNumbers env item then
         laws := laws + 1
-        absent := absent.insert item.name
+        absent := item.names.foldl .insert absent
       else alarms := alarms + 1; IO.println s!"ALARM Lean says: {reason e}\n{line}"
   IO.println s!"both accept {both}, both refuse {neither}, Lean gave up {unsure}, right by a law of levels that Lean lacks {laws}, skipped {skipped}, ALARMS {alarms}"
   for (code, n, shortest) in gaps do

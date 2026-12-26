@@ -52,8 +52,6 @@ fn a_type_that_takes_itself_is_refused() {
     reject("not-positive", &format!("{f}data Bad : Prop\n| mk : ((Bad -> False) -> False) -> Bad"));
     // Hidden behind a definition.
     reject("not-positive", &format!("{f}def Not (A : Type) : Type := A -> Prop\ndata Bad : Type\n| mk : Not Bad -> Bad"));
-    // Not wrong, but not supported yet.
-    reject("not-positive", &after("data Rose : Type\n| mk : List Rose -> Rose"));
     accept(&format!("{NAT}data Tree : Type\n| leaf : Tree\n| node : (Nat -> Tree) -> Tree"));
 }
 
@@ -166,7 +164,7 @@ fn printed_text_reads_back() {
             let Json::Str(g) = g else { panic!() };
             let (name, statement) = g.split_once(" : ").unwrap();
             // The recursor has one level more, in front, if it can make data.
-            let more = if name.ends_with(".rec") && statement.contains("Sort v") {
+            let more = if name.contains(".rec") && statement.contains("Sort v") {
                 let new = if statement.contains("Sort v1") { "v1" } else { "v" };
                 if levels.is_empty() { format!("{{{new}}}") } else { levels.replacen('{', &format!("{{{new}, "), 1) }
             } else {

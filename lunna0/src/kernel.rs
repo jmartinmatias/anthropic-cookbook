@@ -11,7 +11,7 @@ mod data;
 mod level;
 mod number;
 mod record;
-pub use data::DataDecl;
+pub use data::{Added, DataDecl, DataType, Rule};
 pub use level::{Level, MAX_SIZE, Shape};
 pub use number::Number;
 
@@ -48,6 +48,8 @@ struct Cell {
     /// Has level parameters or unknown levels.
     poly: bool,
     has_hole: bool,
+    /// Has a variable that `data.rs` opened.
+    has_free: bool,
 }
 
 impl Node {
@@ -82,7 +84,13 @@ impl Term {
             Node::Part(_, _, a) => a.has_hole(),
             _ => false,
         };
-        Term(Rc::new(Cell { node, loose, poly, has_hole }))
+        let has_free = match &node {
+            Node::Free(..) => true,
+            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.has_free || b.0.has_free,
+            Node::Part(_, _, a) => a.0.has_free,
+            _ => false,
+        };
+        Term(Rc::new(Cell { node, loose, poly, has_hole, has_free }))
     }
     pub fn node(&self) -> &Node {
         &self.0.node
@@ -106,11 +114,6 @@ impl Term {
         args.reverse();
         (head, args)
     }
-    fn mentions(&self, name: &str) -> bool {
-        let mut found = false;
-        self.visit(&mut |n| found |= n.name().is_some_and(|c| **c == *name));
-        found
-    }
     pub fn has_unknown_level(&self) -> bool {
         let mut found = false;
         self.visit(&mut |n| match n {
@@ -121,15 +124,18 @@ impl Term {
         found
     }
 
+    /// Shows every part to `f`. A part that is shared by many places is seen
+    /// once: a short text can compute to one that is astronomically long.
     fn visit(&self, f: &mut impl FnMut(&Node)) {
-        f(self.node());
-        match self.node() {
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => {
-                a.visit(f);
-                b.visit(f);
+        let (mut seen, mut todo) = (HashSet::new(), vec![self]);
+        while let Some(t) = todo.pop() {
+            match t.node() {
+                Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Part(..) if !seen.insert(Rc::as_ptr(&t.0)) => continue,
+                Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => todo.extend([a, b]),
+                Node::Part(_, _, a) => todo.push(a),
+                _ => {}
             }
-            Node::Part(_, _, a) => a.visit(f),
-            _ => {}
+            f(t.node());
         }
     }
     fn has_hole(&self) -> bool {
@@ -162,6 +168,7 @@ pub struct Decl {
     pub ty: Term,
     value: Option<Term>,
     recursor: Option<Rc<data::Recursor>>,
+    family: Option<Rc<data::Family>>,
     role: Option<number::Role>,
     record: Option<Rc<record::Record>>,
     order: usize,
@@ -207,6 +214,10 @@ pub struct Env {
 }
 
 impl Env {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.decls.keys().map(|n| &**n)
+    }
+
     pub fn get(&self, name: &str) -> Option<&Decl> {
         self.decls.get(name)
     }
@@ -281,8 +292,18 @@ impl Env {
         value: Option<&Term>,
         budget: u64,
     ) -> Result<(Term, Option<Term>), Failure> {
+        self.solve_counted(levels, ty, value, budget).map(|(ty, value, _)| (ty, value))
+    }
+
+    fn solve_counted(
+        &self,
+        levels: &[Rc<str>],
+        ty: &Term,
+        value: Option<&Term>,
+        budget: u64,
+    ) -> Result<(Term, Option<Term>, u64), Failure> {
         if !ty.has_unknown_level() && !value.is_some_and(Term::has_unknown_level) {
-            return Ok((ty.clone(), value.cloned()));
+            return Ok((ty.clone(), value.cloned(), 0));
         }
         let mut c = Checker::new(self, levels, budget);
         c.solver = Some(Solver::default());
@@ -303,7 +324,8 @@ impl Env {
             _ => None,
         };
         let ty = c.replace_levels(ty, &fill)?;
-        Ok((ty, value.map(|v| c.replace_levels(v, &fill)).transpose()?))
+        let value = value.map(|v| c.replace_levels(v, &fill)).transpose()?;
+        Ok((ty, value, c.steps))
     }
 
     /// Takes back an attested fact and everything that rests on it, and returns
@@ -382,9 +404,8 @@ impl Decl {
         self.role.as_ref().and_then(number::Role::operation)
     }
 
-    /// If this is a recursor, how it computes: each constructor's name, its
-    /// number of fields, and `fun params motive minors fields => result`.
-    pub fn rules(&self) -> &[(Rc<str>, usize, Term)] {
+    /// If this is a recursor, how it computes: one rule for each constructor.
+    pub fn rules(&self) -> &[Rule] {
         self.recursor.as_ref().map_or(&[], |r| &r.rules)
     }
 
@@ -395,6 +416,7 @@ impl Decl {
             ty: ty.clone(),
             value: None,
             recursor: None,
+            family: None,
             role: None,
             record: None,
             order: 0,
@@ -666,15 +688,28 @@ impl<'e> Checker<'e> {
                 Some((_, ty)) => Ok(ty.clone()),
                 None => Err(self.reject("unbound-variable", None, None)),
             },
-            // f : (x : A) -> B and a : A give f a : B[x := a].
-            Node::App(f, a) => {
-                let fty = self.at("fn", |c| c.infer(f))?;
-                let fty = self.whnf(&fty)?;
-                let Node::Pi(_, dom, cod) = fty.node() else {
-                    return Err(self.reject("not-a-function", None, Some(fty)));
-                };
-                self.at("arg", |c| c.check(a, dom))?;
-                self.instantiate(cod, a, 0)
+            // f : (x : A) -> B and a : A give f a : B[x := a]. For `f a b c`, the
+            // type `ty` waits for all the arguments in `given`, to put them in at once.
+            Node::App(..) => {
+                let (head, args) = t.spine();
+                let here = self.path.len();
+                self.path.resize(here + args.len(), "fn");
+                let (mut ty, mut given) = (self.infer(head)?, vec![]);
+                for a in args {
+                    self.path.pop();
+                    if !matches!(ty.node(), Node::Pi(..)) {
+                        ty = self.instantiate(&ty, &std::mem::take(&mut given), 0)?;
+                        ty = self.whnf(&ty)?;
+                    }
+                    let Node::Pi(_, dom, cod) = ty.node() else {
+                        return Err(self.reject("not-a-function", None, Some(ty)));
+                    };
+                    let dom = self.instantiate(dom, &given, 0)?;
+                    self.at("arg", |c| c.check(a, &dom))?;
+                    given.push(a.clone());
+                    ty = cod.clone();
+                }
+                self.instantiate(&ty, &given, 0)
             }
             Node::Lam(x, dom, body) => {
                 self.at("domain", |c| c.sort_of(dom))?;
@@ -737,15 +772,19 @@ impl<'e> Checker<'e> {
         match t.node() {
             Node::App(..) => {
                 let (head, args) = t.spine();
-                let mut ty = self.type_of(head)?;
+                let (mut ty, mut given) = (self.type_of(head)?, vec![]);
                 for a in args {
-                    ty = self.whnf(&ty)?;
+                    if !matches!(ty.node(), Node::Pi(..)) {
+                        ty = self.instantiate(&ty, &std::mem::take(&mut given), 0)?;
+                        ty = self.whnf(&ty)?;
+                    }
                     let Node::Pi(_, _, cod) = ty.node() else {
                         return Err(self.reject("internal", None, Some(ty)));
                     };
-                    ty = self.instantiate(cod, a, 0)?;
+                    given.push(a.clone());
+                    ty = cod.clone();
                 }
-                Ok(ty)
+                self.instantiate(&ty, &given, 0)
             }
             Node::Lam(x, dom, body) => {
                 let cod = self.under(x, dom, |c| c.type_of(body))?;
@@ -912,29 +951,33 @@ impl<'e> Checker<'e> {
         }))
     }
 
-    /// Replaces variable `depth` by `arg` and closes the gap.
-    fn instantiate(&mut self, t: &Term, arg: &Term, depth: u32) -> Res<Term> {
-        if t.loose() <= depth {
+    /// Puts `args` in for the variables from `depth` on, and closes the gap. The
+    /// last one is for `depth` itself, which belongs to the nearest binder.
+    fn instantiate(&mut self, t: &Term, args: &[Term], depth: u32) -> Res<Term> {
+        if t.loose() <= depth || args.is_empty() {
             return Ok(t.clone());
         }
         self.tick()?;
         Ok(Term::new(match t.node() {
-            Node::Var(i) if *i == depth => return self.shift(arg, depth, 0),
-            Node::Var(i) => Node::Var(i - 1), // i > depth, since loose > depth
+            // i is not below `depth`, or `t` would have ended above.
+            Node::Var(i) => match args.iter().rev().nth((i - depth) as usize) {
+                Some(arg) => return self.shift(arg, depth, 0),
+                None => Node::Var(i - args.len() as u32),
+            },
             Node::App(f, a) => {
-                Node::App(self.instantiate(f, arg, depth)?, self.instantiate(a, arg, depth)?)
+                Node::App(self.instantiate(f, args, depth)?, self.instantiate(a, args, depth)?)
             }
             Node::Lam(x, d, b) => Node::Lam(
                 x.clone(),
-                self.instantiate(d, arg, depth)?,
-                self.instantiate(b, arg, depth + 1)?,
+                self.instantiate(d, args, depth)?,
+                self.instantiate(b, args, depth + 1)?,
             ),
             Node::Pi(x, d, b) => Node::Pi(
                 x.clone(),
-                self.instantiate(d, arg, depth)?,
-                self.instantiate(b, arg, depth + 1)?,
+                self.instantiate(d, args, depth)?,
+                self.instantiate(b, args, depth + 1)?,
             ),
-            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.instantiate(a, arg, depth)?),
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.instantiate(a, args, depth)?),
             _ => return Ok(t.clone()),
         }))
     }
@@ -952,9 +995,14 @@ impl<'e> Checker<'e> {
                     args.push(a.clone());
                     f.clone()
                 }
-                Node::Lam(_, _, body) if !args.is_empty() => {
-                    let a = args.pop().unwrap();
-                    self.instantiate(body, &a, 0)?
+                Node::Lam(..) if !args.is_empty() => {
+                    let (mut body, mut given) = (&head, vec![]);
+                    while let Node::Lam(_, _, b) = body.node() {
+                        let Some(a) = args.pop() else { break };
+                        given.push(a);
+                        body = b;
+                    }
+                    self.instantiate(body, &given, 0)?
                 }
                 _ => break,
             };

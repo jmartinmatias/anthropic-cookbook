@@ -12,8 +12,8 @@ pub(super) struct Record {
     pub constructor: Rc<str>,
     pub params: usize,
     pub fields: usize,
-    /// It holds itself, so taking it apart might never end. It has parts, but
-    /// the second law is left out.
+    /// It holds itself, or a type declared along with it does, so taking it apart
+    /// might never end. It has parts, but the second law is left out.
     pub recursive: bool,
 }
 
@@ -47,7 +47,7 @@ impl<'e> Checker<'e> {
         let mut rest = self.with_levels(&made.ty, &made.levels, levels)?;
         for p in &args {
             let Node::Pi(_, _, cod) = rest.node() else { return Err(self.reject("internal", None, None)) };
-            rest = self.instantiate(cod, p, 0)?;
+            rest = self.instantiate(cod, std::slice::from_ref(p), 0)?;
         }
         let of_proof = self.is_prop(&ty)? == Some(true);
         for j in 0.. {
@@ -58,7 +58,7 @@ impl<'e> Checker<'e> {
             if j == i {
                 return Ok(dom.clone());
             }
-            rest = self.instantiate(cod, &part(name, j, whole), 0)?;
+            rest = self.instantiate(cod, &[part(name, j, whole)], 0)?;
         }
         Err(self.reject("internal", None, None))
     }
@@ -135,7 +135,7 @@ impl<'e> Checker<'e> {
         let ty = self.type_of(a)?;
         let ty = self.whnf(&ty)?;
         let Node::Const(c, _) = ty.spine().0.node() else { return Ok(false) };
-        let empty = self.env.record(c).is_some_and(|r| r.of == *c && r.fields == 0);
+        let empty = self.env.record(c).is_some_and(|r| r.of == *c && r.fields == 0 && !r.recursive);
         Ok(empty && self.same_type(a, b)?)
     }
 

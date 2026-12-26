@@ -153,19 +153,20 @@ impl Env {
 
     /// Marks a data type whose constructors are `zero : T` and `succ : T -> T`.
     pub(super) fn mark_numbers(&mut self, d: &DataDecl) {
-        let [(zero, zero_ty), (succ, succ_ty)] = d.constructors else { return };
-        let is_it = |t: &Term| matches!(t.node(), Node::Const(c, _) if **c == *d.name);
+        let [data] = d.types else { return };
+        let [(zero, zero_ty), (succ, succ_ty)] = &data.constructors[..] else { return };
+        let is_it = |t: &Term| matches!(t.node(), Node::Const(c, _) if *c == data.name);
         let shape = d.levels.is_empty()
             && d.params == 0
-            && matches!(d.ty.node(), Node::Sort(l) if *l == Level::num(1))
+            && matches!(data.ty.node(), Node::Sort(l) if *l == Level::num(1))
             && is_it(zero_ty)
             && matches!(succ_ty.node(), Node::Pi(_, a, b) if is_it(a) && is_it(b));
         if !shape {
             return;
         }
-        let name: Rc<str> = d.name.into();
+        let name = &data.name;
         for (part, role) in [
-            (d.name, Role::Type { zero: zero.clone(), succ: succ.clone() }),
+            (name, Role::Type { zero: zero.clone(), succ: succ.clone() }),
             (zero, Role::Zero(name.clone())),
             (succ, Role::Succ(name.clone())),
         ] {

@@ -59,6 +59,42 @@ data Tree {u, v} (A : Type u) (B : A -> Type v) : Type {max u v}
 data Acc {u} (A : Sort u) (R : A -> A -> Prop) : A -> Prop
 | intro : (x : A) -> ((y : A) -> R y x -> Acc A R y) -> Acc A R x
 
+-- Types that hold each other, declared together or by way of another type.
+data Rose {u} (A : Type u) : Type u
+| node : A -> List (Rose A) -> Rose A
+
+data Even : Nat -> Prop
+| zero : Even 0
+| next : (n : Nat) -> Odd n -> Even (Nat.succ n)
+with Odd : Nat -> Prop
+| next : (n : Nat) -> Even n -> Odd (Nat.succ n)
+
+data Dir {u} (A : Type u) : Type u
+| dir : A -> Files A -> Dir A
+with Files (A : Type u) : Type u
+| none : Files A
+| more : Dir A -> Files A -> Files A
+
+-- What may not hold every type.
+data Neg {u} (A : Type u) : Type u
+| mk : (A -> Nat) -> Neg A
+
+data At {u} (A : Type u) : A -> Type u
+| mk : (a : A) -> At A a
+
+data Sized {u} (A : Type u) (n : Nat) : Type u
+| mk : A -> Sized A n
+
+-- One value each. An index or a partner that holds itself keeps them from being records.
+data Here : Nat -> Type
+| mk : Here 0
+
+data One : Type
+| mk : One
+with Loop : Type
+| mk : One -> Loop
+| more : Loop -> Loop
+
 def add (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) m (fun (k r : Nat) => Nat.succ r) n
 def mul (m n : Nat) : Nat := Nat.rec (fun (t : Nat) => Nat) Nat.zero (fun (k r : Nat) => add r m) n
 def sub (m n : Nat) : Nat :=
