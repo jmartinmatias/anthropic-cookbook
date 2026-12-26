@@ -30,7 +30,7 @@ change a goal. An agent can only prove things and run the declared commands.
 
 ```
 axiom release_rule : (b : Build) -> TestsPass b -> SizeOk b -> Releasable b
-evidence tests42 : TestsPass build42 by "sh build42/test.sh"
+evidence tests42 : TestsPass build42 by "sh build42/test.sh" using "build42/test.sh"
 goal ship42 : Releasable build42
 ```
 
@@ -45,6 +45,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `def N : T := t` | define it; it can be unfolded |
 | `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
 | `evidence N : T by "command"` | true once the command passes |
+| `... using "file" "file"` | and these files are pinned: if one changes, the run does not count |
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
@@ -88,9 +89,10 @@ universe variables. That is why it can't read Mathlib yet.
 
 ## What it does not promise
 
-- **A passing command is not a proof.** If an agent can edit the test script, it can make
-  the test pass. Keep the scripts that a policy names out of its reach. Pinning them by
-  hash is the next thing to build.
+- **A passing command is not a proof.** Pin the files that decide the result with `using`,
+  or an agent can make the test pass by editing it. Only the files you list are pinned,
+  not the helpers they load or the tools they call. They are compared before and after
+  the run, so a file that is swapped and put back while it runs goes unseen.
 - **Evidence does not expire.** It holds for the moment of the run. Name what was tested,
   such as `build42`, and don't change it afterwards.
 - **The ledger shows edits, but does not prevent a rewrite.** Someone who can write the

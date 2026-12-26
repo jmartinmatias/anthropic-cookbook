@@ -38,6 +38,8 @@ struct Name {
 struct Evidence {
     ty: Term,
     command: String,
+    /// Path and SHA-256 of each pinned file, as it was when declared.
+    pins: Vec<(String, String)>,
     failed_runs: u64,
     last_run: Option<Json>,
 }
@@ -68,6 +70,10 @@ impl Engine {
         Some(&self.names.get(name)?.evidence.as_ref()?.command)
     }
 
+    pub fn pins(&self, name: &str) -> &[(String, String)] {
+        self.names.get(name).and_then(|n| n.evidence.as_ref()).map_or(&[], |e| &e.pins)
+    }
+
     /// Is this exact declaration already in force? Then there is nothing to record.
     pub fn in_force(&self, source: &str) -> Option<String> {
         let name = syntax::parse(source).ok()?.name;
@@ -88,12 +94,12 @@ impl Engine {
                 if budget < 1 || budget as u64 > MAX_BUDGET {
                     return Err(format!("the budget must be from 1 to {MAX_BUDGET}"));
                 }
-                Ok(self.declare(need("source")?, budget as u64))
+                Ok(self.declare(need("source")?, budget as u64, &hashes(input)))
             }
             "run" => {
                 let exit = input.num("exit").ok_or("the input has no `exit`")?;
                 need("log_sha256")?;
-                Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?))
+                Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?, &hashes(input)))
             }
             "seal" => {
                 self.sealed = true;
@@ -105,7 +111,7 @@ impl Engine {
 
     // ---- runs
 
-    fn run(&mut self, name: &str, command: &str, exit: i64, log: &str) -> Json {
+    fn run(&mut self, name: &str, command: &str, exit: i64, log: &str, files: &[(String, String)]) -> Json {
         let seq = self.seq;
         let Some(ev) = self.names.get_mut(name).and_then(|n| n.evidence.as_mut()) else {
             return refuse(name, "unknown-evidence", "no such evidence is declared", "Declare it before the seal.");
@@ -115,6 +121,22 @@ impl Engine {
         }
         if self.env.get(name).is_some() {
             return refuse(name, "already-established", "an earlier run passed", "Use the fact by its name.");
+        }
+        // Before the exit code: a changed test says nothing, passed or not.
+        for (path, pinned) in &ev.pins {
+            let now = files.iter().find(|(p, _)| p == path).map_or("", |(_, h)| h.as_str());
+            if now != pinned {
+                let what = if now.is_empty() { "is gone" } else { "has changed" };
+                return refuse(
+                    name,
+                    "pinned-file-changed",
+                    format!("`{path}` {what} since the policy was declared, so its result does not count"),
+                    "Put the file back as it was, and fix the program instead.",
+                )
+                .with("file_changed", path.as_str())
+                .with("expected", pinned.as_str())
+                .with("found", now);
+            }
         }
         if exit != 0 {
             ev.failed_runs += 1;
@@ -140,7 +162,7 @@ impl Engine {
 
     // ---- declarations
 
-    fn declare(&mut self, source: &str, budget: u64) -> Json {
+    fn declare(&mut self, source: &str, budget: u64, files: &[(String, String)]) -> Json {
         let repeat = self.tried.get(source).filter(|(g, _)| *g == self.generation).map(|t| t.1);
         let parsed = syntax::parse(source);
         let name = match &parsed {
@@ -149,7 +171,7 @@ impl Engine {
         };
         let mut result = match parsed {
             Err(e) => self.syntax_error(&name, e),
-            Ok(p) => self.judge(&p, source, budget).unwrap_or_else(|failure| failure),
+            Ok(p) => self.judge(&p, source, budget, files).unwrap_or_else(|failure| failure),
         };
         let v = result.str("verdict").unwrap_or("").to_string();
         if matches!(v.as_str(), "admitted" | "declared") {
@@ -158,7 +180,7 @@ impl Engine {
         }
         if let Some(first) = repeat {
             result = result.with("repeat_of", first);
-        } else {
+        } else if result.str("code") != Some("pinned-file-missing") {
             self.tried.insert(source.into(), (self.generation, self.seq));
         }
         if !name.is_empty() {
@@ -169,7 +191,13 @@ impl Engine {
         result
     }
 
-    fn judge(&mut self, p: &Parsed, source: &str, budget: u64) -> Result<Json, Json> {
+    fn judge(
+        &mut self,
+        p: &Parsed,
+        source: &str,
+        budget: u64,
+        files: &[(String, String)],
+    ) -> Result<Json, Json> {
         let name = p.name.as_str();
         let entry = self.names.get(name);
         let proof = p.has_value;
@@ -194,6 +222,15 @@ impl Engine {
         if let Some(goal) = &goal {
             self.env.check_same(&ty, goal, budget).map_err(fail)?;
         }
+        let mut pins = vec![];
+        for path in &p.files {
+            match files.iter().find(|(f, h)| f == path && !h.is_empty()) {
+                Some(pin) => pins.push(pin.clone()),
+                None => {
+                    return Err(refuse(name, "pinned-file-missing", format!("`{path}` can't be read, so it can't be pinned"), "Check the path. It counts from the folder that lunna runs in."));
+                }
+            }
+        }
         let shown = syntax::show(&ty, &vec![]);
         let kind = match p.keyword.as_str() {
             "axiom" => Kind::Axiom,
@@ -208,7 +245,7 @@ impl Engine {
                 match &p.command {
                     Some(c) => {
                         n.evidence =
-                            Some(Evidence { ty, command: c.clone(), failed_runs: 0, last_run: None })
+                            Some(Evidence { ty, command: c.clone(), pins, failed_runs: 0, last_run: None })
                     }
                     None => n.goal = Some(ty),
                 }
@@ -305,6 +342,7 @@ impl Engine {
                     ("name", name.as_str().into()),
                     ("statement", syntax::show(&ev.ty, &vec![]).into()),
                     ("command", ev.command.as_str().into()),
+                    ("pins", ev.pins.iter().map(|(p, _)| p.as_str().into()).collect::<Vec<Json>>().into()),
                     ("passed", n.admitted.is_some().into()),
                     ("failed_runs", ev.failed_runs.into()),
                 ]));
@@ -322,6 +360,14 @@ impl Engine {
             ("failing", failing.into()),
         ])
     }
+}
+
+/// The files of an input, as path and SHA-256. An unreadable file has no hash.
+fn hashes(input: &Json) -> Vec<(String, String)> {
+    let Some(Json::List(l)) = input.get("files") else { return vec![] };
+    l.iter()
+        .map(|f| (f.str("path").unwrap_or("").into(), f.str("sha256").unwrap_or("").into()))
+        .collect()
 }
 
 fn second_word(source: &str) -> String {

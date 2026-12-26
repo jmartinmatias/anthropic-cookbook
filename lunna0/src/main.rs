@@ -92,11 +92,15 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
             println!("{}", obj([("verdict", "unchanged".into()), ("name", name.into())]));
             continue;
         }
-        let input = obj([
+        let files = syntax::parse(&source).map(|p| p.files).unwrap_or_default();
+        let mut input = obj([
             ("op", "declare".into()),
             ("source", source.into()),
             ("budget", budget.into()),
         ]);
+        if !files.is_empty() {
+            input = input.with("files", fingerprints(files.iter()));
+        }
         let r = ledger.append(actor, input)?;
         // Positions in a record count from its declaration. This gives the file's.
         println!("{}", r.clone().with("file", file).with("starts_at_line", line as u64));
@@ -113,22 +117,44 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
 
 fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
     // The lock is not held during the command, so other agents can go on.
-    let command = Ledger::open(path, false)?.engine.command(name).map(String::from);
+    let (command, pins) = {
+        let l = Ledger::open(path, false)?;
+        (l.engine.command(name).map(String::from), l.engine.pins(name).to_vec())
+    };
     let Some(command) = command else {
         return Ok(usage(&format!("no evidence `{name}` is declared")));
     };
-    let out = Command::new("sh").args(["-c", &command]).output().map_err(|e| e.to_string())?;
-    let log = [out.stdout, out.stderr].concat();
+    let pinned = fingerprints(pins.iter().map(|(p, _)| p));
+    let wanted: Vec<Json> = pins.iter().map(|(p, h)| fingerprint(p, h)).collect();
+    // A changed test is not even run. The engine refuses it and names the file.
+    let (exit, log, files) = if pinned != Json::List(wanted) {
+        (-1, vec![], pinned)
+    } else {
+        let out = Command::new("sh").args(["-c", &command]).output().map_err(|e| e.to_string())?;
+        // No code means killed by a signal, and surely no pass. The files are
+        // read again, in case the command or another agent changed them.
+        let after = fingerprints(pins.iter().map(|(p, _)| p));
+        (out.status.code().unwrap_or(-1) as i64, [out.stdout, out.stderr].concat(), after)
+    };
     let input = obj([
         ("op", "run".into()),
         ("name", name.into()),
         ("command", command.into()),
-        // Killed by a signal: no exit code, and surely no pass.
-        ("exit", (out.status.code().unwrap_or(-1) as i64).into()),
+        ("exit", exit.into()),
         ("log_sha256", sha256::hex(&log).into()),
         ("log_tail", tail(&String::from_utf8_lossy(&log)).into()),
+        ("files", files),
     ]);
     let r = Ledger::open(path, false)?.append(actor, input)?;
     println!("{r}");
     Ok((r.str("verdict") != Some("attested")) as i32)
+}
+
+fn fingerprint(path: &str, hash: &str) -> Json {
+    obj([("path", path.into()), ("sha256", hash.into())])
+}
+
+fn fingerprints<'a>(paths: impl Iterator<Item = &'a String>) -> Json {
+    let read = |p: &String| std::fs::read(p).map(|b| sha256::hex(&b)).unwrap_or_default();
+    Json::List(paths.map(|p| fingerprint(p, &read(p))).collect())
 }

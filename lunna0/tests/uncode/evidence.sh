@@ -19,7 +19,7 @@ axiom gate : Brick
 axiom Tested : Brick -> Prop
 axiom Usable : Brick -> Prop
 axiom rule : (b : Brick) -> Tested b -> Usable b
-evidence gate_tested : Tested gate by "python3 -B -m pytest -q -p no:cacheprovider implementations/python/level-3/gate/test_gate.py"
+evidence gate_tested : Tested gate by "python3 -B -m pytest -q -p no:cacheprovider implementations/python/level-3/gate/test_gate.py" using "implementations/python/level-3/gate/test_gate.py"
 goal gate_usable : Usable gate
 P
 echo 'theorem gate_usable : Usable gate := rule gate gate_tested' > proof.lunna0

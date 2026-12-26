@@ -369,6 +369,8 @@ pub struct Parsed {
     pub has_value: bool,
     value: Option<Expr>,
     pub command: Option<String>,
+    /// The files that this evidence pins.
+    pub files: Vec<String>,
 }
 
 pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
@@ -389,7 +391,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     let name = p.name()?;
     p.expect(":")?;
     let ty = p.expr()?;
-    let (mut value, mut command) = (None, None);
+    let (mut value, mut command, mut files) = (None, None, vec![]);
     match keyword.as_str() {
         "def" | "theorem" => {
             p.expect(":=")?;
@@ -402,13 +404,23 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
                 Tok::Str(s) if !s.trim().is_empty() => command = Some(s),
                 _ => return error(pos, "expected a command, such as \"cargo test\""),
             }
+            if p.is("using") {
+                p.next();
+                while let Tok::Str(f) = p.peek().clone() {
+                    p.next();
+                    files.push(f);
+                }
+                if files.is_empty() {
+                    return error(p.pos(), "expected a file to pin, such as \"tests/run.sh\"");
+                }
+            }
         }
         _ => {}
     }
     if *p.peek() != Tok::End {
         return error(p.pos(), format!("unexpected {}", describe(p.peek())));
     }
-    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command })
+    Ok(Parsed { keyword, name, ty, has_value: value.is_some(), value, command, files })
 }
 
 impl Parsed {

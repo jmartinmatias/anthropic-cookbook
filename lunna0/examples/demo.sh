@@ -31,14 +31,19 @@ $lunna run tests42 --actor agent
 say "5. The same claim now comes back with the test's own log"
 $lunna check "$here/agent_attempt.lunna0" --actor agent
 
-say "6. It fixes the program, and both commands pass"
+say "6. It rewrites the test to always pass, but the test is pinned"
+cp build42/test.sh test.bak; echo 'exit 0' > build42/test.sh
+$lunna run tests42 --actor agent
+mv test.bak build42/test.sh
+
+say "7. It fixes the program, and both commands pass"
 echo 'echo "hello"' > build42/app.sh
 $lunna run tests42 --actor agent
 $lunna run size42 --actor agent
 
-say "7. The proof is admitted, with what it rests on"
+say "8. The proof is admitted, with what it rests on"
 $lunna check "$here/agent_attempt.lunna0" --actor agent
 
-say "8. Anyone can replay the history against the sealed policy"
+say "9. Anyone can replay the history against the sealed policy"
 $lunna status
 $lunna replay --anchor "$anchor"

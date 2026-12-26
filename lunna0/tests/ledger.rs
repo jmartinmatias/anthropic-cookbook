@@ -164,3 +164,40 @@ fn agents_can_share_a_ledger() {
     }
     assert_eq!(d.lunna(&["replay"]).1[0].num("records"), Some(9));
 }
+
+#[test]
+fn a_pinned_test_cannot_be_rewritten() {
+    let d = Dir::new("pins");
+    let test = d.0.join("t.sh");
+    let put = |s: &str| std::fs::write(&test, s).unwrap();
+    let policy = "axiom Ok : Prop\nevidence e : Ok by \"sh t.sh\" using \"t.sh\"";
+
+    assert_eq!(d.check(policy).1[1].str("code"), Some("pinned-file-missing"));
+    let honest = "test -e fixed || exit 1";
+    put(honest);
+    assert_eq!(d.check(policy).0, 0);
+    d.lunna(&["seal"]);
+    let code = || d.lunna(&["run", "e"]).1[0].str("code").map(String::from);
+    assert_eq!(code().as_deref(), Some("command-failed"));
+
+    put("touch ran; exit 0"); // say yes
+    assert_eq!(code().as_deref(), Some("pinned-file-changed"));
+    assert!(!d.0.join("ran").exists());
+    put(""); // erase the questions
+    assert_eq!(code().as_deref(), Some("pinned-file-changed"));
+    std::fs::remove_file(&test).unwrap(); // tear up the paper
+    assert_eq!(code().as_deref(), Some("pinned-file-changed"));
+
+    put(honest);
+    std::fs::write(d.0.join("fixed"), "").unwrap();
+    assert_eq!(code(), None);
+    assert_eq!(d.lunna(&["replay"]).0, 0);
+}
+
+#[test]
+fn a_command_cannot_change_its_own_pinned_file() {
+    let d = Dir::new("selfedit");
+    std::fs::write(d.0.join("t.sh"), "echo exit 0 > t.sh").unwrap();
+    d.check("axiom Ok : Prop\nevidence e : Ok by \"sh t.sh\" using \"t.sh\"");
+    assert_eq!(d.lunna(&["run", "e"]).1[0].str("code"), Some("pinned-file-changed"));
+}
