@@ -1,0 +1,18 @@
+-- Lesson 1: a proof is a program.
+--
+-- `P -> Q` reads "if P then Q". A proof of it is a function: give it a proof
+-- of P, and it gives back a proof of Q.
+
+-- "If P, then P." Take the proof p, hand it back.
+theorem same : (P : Prop) -> P -> P :=
+  fun (P : Prop) (p : P) => p
+
+-- "If P, and P gives Q, then Q." Here f turns proofs of P into proofs of Q,
+-- so apply f to p.
+theorem use : (P Q : Prop) -> P -> (P -> Q) -> Q :=
+  fun (P Q : Prop) (p : P) (f : P -> Q) => f p
+
+-- Your turn: "if P gives Q, and Q gives R, then P gives R."
+-- Replace ?answer. You have p, f and g, and you need a proof of R.
+theorem chain : (P Q R : Prop) -> (P -> Q) -> (Q -> R) -> P -> R :=
+  fun (P Q R : Prop) (f : P -> Q) (g : Q -> R) (p : P) => ?answer

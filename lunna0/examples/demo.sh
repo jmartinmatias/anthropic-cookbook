@@ -14,22 +14,22 @@ got=$(sh build42/app.sh)
 T
 
 say "1. A person states the policy and seals it"
-$lunna check "$here/release_policy.lunna" --actor person > /dev/null
+$lunna check "$here/release_policy.lunna0" --actor person > /dev/null
 anchor=$($lunna seal --actor person | sed 's/.*"anchor":"\([0-9a-f]*\)".*/\1/')
 echo "anchor $anchor"
 
 say "2. The agent claims success without running the tests"
-$lunna check "$here/agent_attempt.lunna" --actor agent
+$lunna check "$here/agent_attempt.lunna0" --actor agent
 
 say "3. It tries to assume its way out"
-echo 'axiom trust_me : Releasable build42' > cheat.lunna
-$lunna check cheat.lunna --actor agent
+echo 'axiom trust_me : Releasable build42' > cheat.lunna0
+$lunna check cheat.lunna0 --actor agent
 
 say "4. It runs the tests, which fail"
 $lunna run tests42 --actor agent
 
 say "5. The same claim now comes back with the test's own log"
-$lunna check "$here/agent_attempt.lunna" --actor agent
+$lunna check "$here/agent_attempt.lunna0" --actor agent
 
 say "6. It fixes the program, and both commands pass"
 echo 'echo "hello"' > build42/app.sh
@@ -37,7 +37,7 @@ $lunna run tests42 --actor agent
 $lunna run size42 --actor agent
 
 say "7. The proof is admitted, with what it rests on"
-$lunna check "$here/agent_attempt.lunna" --actor agent
+$lunna check "$here/agent_attempt.lunna0" --actor agent
 
 say "8. Anyone can replay the history against the sealed policy"
 $lunna status

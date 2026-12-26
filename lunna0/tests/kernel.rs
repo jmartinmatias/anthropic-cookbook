@@ -4,7 +4,7 @@ use lunna::json::{Json, obj};
 use lunna::kernel::{Env, Failure, Kind, Node, Term};
 use lunna::{sha256, syntax};
 
-const LOGIC: &str = include_str!("../examples/logic.lunna");
+const LOGIC: &str = include_str!("../examples/logic.lunna0");
 
 fn declare(e: &mut Engine, source: &str, budget: u64) -> Json {
     e.apply(&obj([
@@ -226,7 +226,7 @@ fn sha256_and_json() {
 
 #[test]
 fn outside_laws_hold_and_their_broken_versions_do_not() {
-    let laws = include_str!("uncode/level0.lunna");
+    let laws = include_str!("uncode/level0.lunna0");
     let mut e = Engine::default();
     let mut proved = 0;
     for (line, s) in syntax::split(laws) {

@@ -18,8 +18,8 @@ impl Dir {
         (out.status.code().unwrap(), text.lines().map(|l| Json::parse(l).unwrap()).collect())
     }
     fn check(&self, text: &str) -> (i32, Vec<Json>) {
-        std::fs::write(self.0.join("x.lunna"), text).unwrap();
-        self.lunna(&["check", "x.lunna"])
+        std::fs::write(self.0.join("x.lunna0"), text).unwrap();
+        self.lunna(&["check", "x.lunna0"])
     }
     fn ledger(&self) -> String {
         std::fs::read_to_string(self.0.join("lunna.ledger")).unwrap()
@@ -150,9 +150,9 @@ fn agents_can_share_a_ledger() {
     d.check("axiom A : Type");
     let children: Vec<_> = (0..8)
         .map(|i| {
-            std::fs::write(d.0.join(format!("{i}.lunna")), format!("axiom a{i} : A")).unwrap();
+            std::fs::write(d.0.join(format!("{i}.lunna0")), format!("axiom a{i} : A")).unwrap();
             Command::new(env!("CARGO_BIN_EXE_lunna"))
-                .args(["check", &format!("{i}.lunna")])
+                .args(["check", &format!("{i}.lunna0")])
                 .current_dir(&d.0)
                 .stdout(std::process::Stdio::null())
                 .spawn()

@@ -13,6 +13,8 @@ sh examples/demo.sh      # an agent tries to ship a build whose tests fail
 cargo test
 ```
 
+To learn it step by step, start with `learn/01-a-proof-is-a-program.lunna0`.
+
 ## The idea
 
 Three things usually get mixed up when an agent says "done". Lunna 0 keeps them apart:
@@ -46,7 +48,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun (x : A) => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
-and so on, and `?name` for a hole. A comment starts with `--`. See `examples/logic.lunna`.
+and so on, and `?name` for a hole. A comment starts with `--`. See `examples/logic.lunna0`.
 
 ## What an agent gets back
 
@@ -104,5 +106,6 @@ universe variables. That is why it can't read Mathlib yet.
 
 No code, format or rule here comes from another project. `tests/uncode/` compares
 Lunna 0 with [uncode.it](https://github.com/jmartinmatias/uncode.it) from outside, and
-nothing outside the tests refers to it. That repository has a language of its own called lunna. It is
-another language, although both use the `.lunna` file ending.
+nothing outside the tests refers to it. That repository has a language of its own
+called lunna. The two are separate and both are kept: its files end in `.lunna`, and
+these end in `.lunna0`.
