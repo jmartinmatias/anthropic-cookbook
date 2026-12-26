@@ -12,10 +12,10 @@ read: full, body and appendices with prompts (reference list only searched; the 
 
 # From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses
 
-**In one line:** Making the editing agent first write down what behaviour should change, when, and when not, then letting it edit the harness, gave better unseen-task scores than editing straight from failed runs, by about 1 to 5 points over the nearest rival.
+**In one line:** Making the editing agent first write down what behaviour should change, when, and when not, then letting it edit the harness, gave better unseen-task scores than editing straight from failed runs, by about 2 to 5 points over the nearest rival.
 
 ## Abstract
-The paper, from Meituan and three universities, studies agents that improve their own harness without new model weights. Its method, rubric-guided harness evolution (RHE), puts a short written requirement between the evidence from failed runs and the code change. A linked memory keeps the evidence, the requirement, and what past edits achieved. RHE is compared with three other methods on SWE-bench Verified and AppWorld with GPT-5, GLM-5 and MiniMax-M2.5. It scores highest in all six pairs on both seen and unseen tasks. The gain on unseen tasks over the starting harness runs from about 1 to 16 points. The ablations and the transfer tests rest on the smallest model and on differences of a few tasks, and the paper itself says three runs do not establish significance.
+The paper, from Meituan and three universities, studies agents that improve their own harness without new model weights. Its method, rubric-guided harness evolution (RHE), puts a short written requirement between the evidence from failed runs and the code change. A linked memory keeps the evidence, the requirement, and what past edits achieved. RHE is compared with three other methods on SWE-bench Verified and AppWorld with GPT-5, GLM-5 and MiniMax-M2.5. It scores highest in all six pairs on both seen and unseen tasks. The gain on unseen tasks over the starting harness runs from about 1 to 16 points. The ablations and the transfer tests rest on one model, MiniMax-M2.5, and on differences of a few tasks, and the paper itself says three runs do not establish significance.
 
 ## Problem
 Existing methods go from a failed run directly to an edit. The reason for the edit is then tied to one task and one component, so it is hard to reuse, and the next round cannot tell a wrong goal from a poor implementation of a right goal.
