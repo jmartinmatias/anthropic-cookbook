@@ -26,6 +26,9 @@ pub(super) struct Recursor {
     /// For each constructor its name, its number of fields, and
     /// `fun params motive minors fields => ...`.
     pub(super) rules: Vec<(Rc<str>, usize, Term)>,
+    /// A statement with one constructor and no fields, such as `Eq`. All its
+    /// proofs equal that constructor, so a proof need not be computed.
+    one_proof: bool,
 }
 
 /// An argument of a constructor that holds the type itself: `(xs) -> T params indices`.
@@ -191,8 +194,14 @@ impl Checker<'_> {
         Ok(Some((x, rest)))
     }
 
+    /// The same for a type that is already written so. Parameters and constructors
+    /// have to show their form, so that nothing depends on what else counts as equal.
+    fn open_written(&mut self, t: &Term) -> Res<Option<(Term, Term)>> {
+        if matches!(t.node(), Node::Pi(..)) { self.open(t) } else { Ok(None) }
+    }
+
     /// The type of a variable made by `fresh`.
-    fn type_of(&self, free: &Term) -> Term {
+    fn type_of_free(&self, free: &Term) -> Term {
         let Node::Free(i, _) = free.node() else { unreachable!("only for variables") };
         self.frees[*i as usize].1.clone()
     }
@@ -202,7 +211,7 @@ impl Checker<'_> {
         let mut body = body;
         for x in vars.iter().flat_map(|v| v.iter()).rev() {
             let Node::Free(i, name) = x.node() else { unreachable!("only for variables") };
-            body = Term::new(make(name.clone(), self.type_of(x), self.close(&body, *i, 0)?));
+            body = Term::new(make(name.clone(), self.type_of_free(x), self.close(&body, *i, 0)?));
         }
         Ok(body)
     }
@@ -226,17 +235,21 @@ impl Checker<'_> {
     fn plan(&mut self, d: &DataDecl, ty: &Term, constructors: &[Term]) -> Res<Plan> {
         self.path = vec!["type"];
         let (mut params, mut indices, mut rest) = (vec![], vec![], ty.clone());
+        while params.len() < d.params {
+            let Some((x, next)) = self.open_written(&rest)? else {
+                return Err(self.reject("malformed-declaration", None, None));
+            };
+            params.push(x);
+            rest = next;
+        }
         while let Some((x, next)) = self.open(&rest)? {
-            if params.len() < d.params { params.push(x) } else { indices.push(x) }
+            indices.push(x);
             rest = next;
         }
         let end = self.whnf(&rest)?;
         let Node::Sort(level) = end.node() else {
             return Err(self.reject("not-a-data-type", None, Some(end)));
         };
-        if params.len() != d.params {
-            return Err(self.reject("malformed-declaration", None, None));
-        }
         let own: Rc<[Level]> = d.levels.iter().map(|l| Level::param(l)).collect();
         let this = Term::new(Node::Const(d.name.into(), own.clone())).apps(&params);
         let data = Subject { name: d.name, this: &this, params: &params, indices: indices.len() };
@@ -317,16 +330,16 @@ impl Checker<'_> {
             rule_types.push(self.bind(Node::Pi, &groups, ty)?);
         }
         let major = params.len() + 1 + minors.len() + indices.len();
-        let recursor = Recursor { params: params.len(), major, rules };
+        let one_proof = level.is_zero() && matches!(&built[..], [b] if b.fields.is_empty());
+        let recursor = Recursor { params: params.len(), major, rules, one_proof };
         Ok(Plan { levels, ty: rec_ty, recursor, rule_types })
     }
 
     fn constructor(&mut self, data: &Subject, level: &Level, name: &Rc<str>, ty: &Term) -> Res<Built> {
         let mut rest = ty.clone();
         for p in data.params {
-            let t = self.whnf(&rest)?;
-            let wanted = self.type_of(p);
-            let Node::Pi(_, dom, cod) = t.node() else {
+            let wanted = self.type_of_free(p);
+            let Node::Pi(_, dom, cod) = rest.node() else {
                 return Err(self.reject("malformed-declaration", None, None));
             };
             if !self.equal(dom, &wanted)? {
@@ -336,8 +349,8 @@ impl Checker<'_> {
             self.path.push("codomain");
         }
         let (mut fields, mut inner) = (vec![], vec![]);
-        while let Some((x, next)) = self.open(&rest)? {
-            let dom = self.type_of(&x);
+        while let Some((x, next)) = self.open_written(&rest)? {
+            let dom = self.type_of_free(&x);
             let sort = self.sort_of(&dom)?;
             // Prop may speak about anything. A bigger universe holds only what fits.
             if !level.is_zero() && !self.spending(|fuel| sort.at_most(level, fuel))? {
@@ -351,10 +364,9 @@ impl Checker<'_> {
             rest = next;
             self.path.push("codomain");
         }
-        let end = self.whnf(&rest)?;
-        match self.is_this(data, &end)? {
+        match self.is_this(data, &rest)? {
             Some(indices) => Ok(Built { name: name.clone(), fields, inner, indices }),
-            None => Err(self.reject("wrong-result", Some(data.this.clone()), Some(end))),
+            None => Err(self.reject("wrong-result", Some(data.this.clone()), Some(rest))),
         }
     }
 
@@ -366,7 +378,7 @@ impl Checker<'_> {
         }
         let (mut xs, mut rest) = (vec![], dom.clone());
         while let Some((x, next)) = self.open(&rest)? {
-            if self.type_of(&x).mentions(data.name) {
+            if self.type_of_free(&x).mentions(data.name) {
                 return Err(self.reject("not-positive", None, Some(dom.clone())));
             }
             xs.push(x);
@@ -394,7 +406,8 @@ impl Checker<'_> {
             return Ok(None);
         }
         for (arg, p) in args.iter().zip(data.params) {
-            if !self.equal(arg, p)? {
+            // The same variable, not just an equal one: any two proofs are equal.
+            if !matches!((arg.node(), p.node()), (Node::Free(i, _), Node::Free(j, _)) if i == j) {
                 return Ok(None);
             }
         }
@@ -409,13 +422,29 @@ impl Checker<'_> {
         for f in &b.fields {
             let Node::Free(id, _) = f.node() else { unreachable!() };
             let shown = b.indices.iter().any(|i| matches!(i.node(), Node::Free(j, _) if j == id));
-            let ty = self.type_of(f);
+            let ty = self.type_of_free(f);
             let sort = self.sort_of(&ty)?;
             if !shown && !self.same_level(&sort, &Level::zero())? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// For a type with one possible proof: that proof, if it proves what `major`
+    /// does. `h : Eq A a b` is `refl` only where a and b are the same.
+    fn the_one_proof(&mut self, r: &Recursor, major: &Term) -> Res<Option<Term>> {
+        if !r.one_proof || major.has_hole() {
+            return Ok(None);
+        }
+        let ty = self.type_of(major)?;
+        let ty = self.whnf(&ty)?;
+        let (head, args) = ty.spine();
+        let Node::Const(_, levels) = head.node() else { return Ok(None) };
+        let constructor = Term::new(Node::Const(r.rules[0].0.clone(), levels.clone()));
+        let proof = constructor.apps(args[..r.params].iter().copied());
+        let proves = self.type_of(&proof)?;
+        Ok(self.equal(&proves, &ty)?.then_some(proof))
     }
 
     /// One step of a recursor whose argument is a constructor.
@@ -426,7 +455,10 @@ impl Checker<'_> {
         let Some(r) = &decl.recursor else { return Ok(None) };
         let Some(major) = args.get(r.major) else { return Ok(None) };
         self.tick()?;
-        let major = self.whnf(major)?;
+        let major = match self.the_one_proof(r, major)? {
+            Some(proof) => proof,
+            None => self.whnf(major)?,
+        };
         let (inside, made_by, parts);
         if let Node::Num(t, n) = major.node() {
             let Some(open) = self.open_number(t, n)? else { return Ok(None) };

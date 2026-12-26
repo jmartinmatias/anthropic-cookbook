@@ -193,7 +193,10 @@ impl Gen {
             return var(*self.r.pick(&types));
         }
         let few = fuel == 0;
-        match self.r.below(if few { 6 } else { 13 }) {
+        if self.r.chance(8) {
+            return constant("claim", &[]);
+        }
+        match self.r.below(if few { 6 } else { 14 }) {
             0 => constant("Bool", &[]),
             5 => constant("Tag", &[self.unknown()]),
             1 | 2 => constant("Nat", &[]),
@@ -206,6 +209,12 @@ impl Gen {
                 let b = self.a_type(ctx, l, fuel - 1);
                 ctx.pop();
                 pi(a, b)
+            }
+            13 => {
+                // That two types are the same, which a cast goes along.
+                let (a, b) = (self.a_type(ctx, &Level::num(1), 0), self.a_type(ctx, &Level::num(1), 0));
+                let b = if self.r.chance(70) { a.clone() } else { b };
+                apps(constant("Eq", &[Level::num(2)]), &[new(Node::Sort(Level::num(1))), a, b])
             }
             9 | 10 => {
                 let any = Level::num(1);
@@ -311,20 +320,86 @@ impl Gen {
         Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &[], &ty, Some(&proof))))
     }
 
+    /// Claims of equality that hold for some choices only.
+    fn try_equal(&mut self, name: &str) -> Option<String> {
+        let c = |n: &str| constant(n, &[]);
+        let eq = |l: &Level, t: &Term, a: Term, b: Term| apps(constant("Eq", &[l.clone()]), &[t.clone(), a, b]);
+        let refl = |l: &Level, t: &Term, a: Term| apps(constant("Eq.refl", &[l.clone()]), &[t.clone(), a]);
+        let one = Level::num(1);
+        let (ty, value) = match self.r.below(4) {
+            // Two types, or two functions, that differ in one place or none.
+            3 => {
+                let doms: Vec<Term> = (0..3).map(|_| self.a_type(&mut vec![], &one, 1)).collect();
+                let t = pi(doms[0].clone(), pi(doms[1].clone(), doms[2].clone()));
+                let other = match self.r.below(4) {
+                    0 => t.clone(),
+                    i => {
+                        let mut doms = doms;
+                        doms[i - 1] = self.a_type(&mut vec![], &one, 1);
+                        pi(doms[0].clone(), pi(doms[1].clone(), doms[2].clone()))
+                    }
+                };
+                let types = new(Node::Sort(one.clone()));
+                (eq(&Level::num(2), &types, t.clone(), other), refl(&Level::num(2), &types, t))
+            }
+            // Two variables of a type that may be a statement.
+            0 => {
+                let l = self.level();
+                let doms = [new(Node::Sort(l.clone())), var(0), var(1)];
+                let wrap = |t: Term, make: fn(Term, Term) -> Term| doms.iter().rev().fold(t, |t, d| make(d.clone(), t));
+                (wrap(eq(&l, &var(2), var(1), var(0)), pi), wrap(refl(&l, &var(2), var(1)), lam))
+            }
+            // A cast along m = n, which is nothing if they are the same.
+            1 => {
+                let mut ctx = vec![c("Nat")];
+                let m = self.term(&mut ctx, &c("Nat"), 2)?;
+                let n = if self.r.chance(50) { m.clone() } else { self.term(&mut ctx, &c("Nat"), 2)? };
+                let x = self.term(&mut ctx, &c("Nat"), 2)?;
+                let h = apps(c("all_same"), &[m.clone(), n.clone()]);
+                let there = apps(c("along"), &[m, n, h, x.clone()]);
+                (pi(c("Nat"), eq(&one, &c("Nat"), there, x.clone())), lam(c("Nat"), refl(&one, &c("Nat"), x)))
+            }
+            // Which of two variables comes first matters, unless they are proofs.
+            _ => {
+                let kinds = [("claim", 0), ("Nat", 1), ("True", 0), ("Bool", 1)];
+                let picks = [*self.r.pick(&kinds), *self.r.pick(&kinds)];
+                let both = |f: &str| {
+                    let side = |(t, l): (&str, u32)| apps(constant(f, &[Level::num(l)]), &[c(t)]);
+                    apps(c("And"), &[side(picks[0]), side(picks[1])])
+                };
+                let (a, b) = (both("each_two"), both(if self.r.chance(80) { "each_other" } else { "each_two" }));
+                let prop = new(Node::Sort(Level::zero()));
+                (eq(&one, &prop, a.clone(), b), refl(&one, &prop, a))
+            }
+        };
+        let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
+        let (ty, value) = self.env.solve(&levels, &ty, Some(&value), BUDGET).ok().map(|(t, v)| (t, v.unwrap()))
+            .unwrap_or_else(|| (guess(&ty, &mut self.r), guess(&value, &mut self.r)));
+        let verdict = self.env.add(name, Kind::Theorem, &levels, &ty, Some(&value), BUDGET).map(|_| ());
+        Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &levels, &ty, Some(&value))))
+    }
+
     fn try_term(&mut self, name: &str) -> Option<String> {
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
         let mut ctx = vec![];
         let (ty, value) = if self.r.chance(45) {
             // Two terms, and the claim that they compute to the same.
-            let of = match self.r.below(8) {
+            let of = match self.r.below(10) {
+                8 => constant("claim", &[]),
+                9 => self.a_type(&mut ctx, &Level::zero(), 1),
                 0..=2 => constant("Bool", &[]),
                 3..=5 => constant("Nat", &[]),
                 6 => Term::app(constant("List", &[Level::zero()]), constant("Bool", &[])),
                 _ => pi(constant("Bool", &[]), constant("Bool", &[])),
             };
             let binders = self.r.below(3);
-            let doms: Vec<Term> = (0..binders).map(|_| self.a_type(&mut ctx, &Level::num(1), 0)).collect();
-            ctx.extend(doms.iter().cloned());
+            let mut doms: Vec<Term> = vec![];
+            for _ in 0..binders {
+                let fuel = self.r.below(2);
+                doms.push(self.a_type(&mut ctx, &Level::num(1), fuel));
+                ctx.push(doms.last().unwrap().clone());
+            }
+            let of = shift(&of, binders);
             let one = Level::num(1);
             let a = self.term(&mut ctx, &of, 5)?;
             let b = if self.r.chance(15) { self.spoiled(&a) } else { self.term(&mut ctx, &of, 3)? };
@@ -441,6 +516,14 @@ impl Gen {
         apps(constant(name, &levels), &args)
     }
 
+    /// `(doms) -> end`, with a part that shows only after computing.
+    fn hidden(&mut self, end: Term, doms: &[Term]) -> Term {
+        let at = self.r.below(doms.len() + 1);
+        let arrows = |end: Term, doms: &[Term]| doms.iter().rev().fold(end, |t, d| pi(d.clone(), t));
+        let inner = lam(constant("Nat", &[]), shift(&arrows(end, &doms[at..]), 1));
+        arrows(Term::app(inner, constant("Nat.zero", &[])), &doms[..at])
+    }
+
     fn try_data(&mut self, name: &str) -> Option<String> {
         let levels: Vec<Rc<str>> = vec!["u".into(), "v".into()];
         let (params, count) = (self.r.below(3), self.r.below(3));
@@ -453,6 +536,8 @@ impl Gen {
                 pi(a, new(Node::Sort(self.level())))
             } else if self.r.chance(60) {
                 new(Node::Sort(self.level()))
+            } else if self.r.chance(35) {
+                constant("claim", &[])
             } else {
                 self.field(&ctx, &None, 1)
             };
@@ -464,7 +549,7 @@ impl Gen {
             1 => Level::num(1),
             _ => self.level(),
         };
-        let mut ty = telescope(new(Node::Sort(sort)), &ctx);
+        let mut ty = telescope(new(Node::Sort(sort.clone())), &ctx);
         let own = Some((name.to_string(), params, ctx[params..].to_vec()));
         let mut constructors = vec![];
         for i in 0..self.r.below(4) {
@@ -473,11 +558,30 @@ impl Gen {
                 let f = self.field(&inside, &own, 2);
                 inside.push(f);
             }
-            let end = if self.r.chance(97) { self.own(&inside, &own) } else { constant("Nat", &[]) };
-            constructors.push((Rc::from(format!("{name}.c{i}")), telescope(end, &inside)));
+            // Now and then a field takes the place of a parameter of its type.
+            let stand_in = (params > 0 && self.r.chance(10)).then(|| self.r.below(params));
+            if let Some(p) = stand_in {
+                inside.push(shift(&inside[p], inside.len() - p));
+            }
+            let mut end = if self.r.chance(97) { self.own(&inside, &own) } else { constant("Nat", &[]) };
+            if let Some(p) = stand_in {
+                let (mut head, mut args) = (end.clone(), vec![]);
+                while let Node::App(f, a) = head.node() {
+                    args.insert(0, a.clone());
+                    head = f.clone();
+                }
+                if p < args.len() {
+                    args[p] = var(0);
+                    end = apps(head, &args);
+                }
+            }
+            let written = if self.r.chance(6) { self.hidden(end, &inside) } else { telescope(end, &inside) };
+            constructors.push((Rc::from(format!("{name}.c{i}")), written));
         }
         if self.r.chance(6) {
             ty = self.spoiled(&ty);
+        } else if self.r.chance(6) {
+            ty = self.hidden(new(Node::Sort(sort)), &ctx);
         }
         if self.r.chance(12) && !constructors.is_empty() {
             let i = self.r.below(constructors.len());
@@ -631,6 +735,7 @@ fn run() {
         let line = match g.r.below(20) {
             0..=5 => g.try_data(&name),
             6 | 7 => g.try_sum(&name),
+            8 | 9 => g.try_equal(&name),
             _ => g.try_term(&name),
         };
         if let Some(line) = line {

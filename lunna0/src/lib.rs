@@ -9,4 +9,4 @@ pub mod signature;
 pub mod syntax;
 
 /// Goes into every record. Raise it whenever a verdict or message can change.
-pub const VERSION: &str = "lunna-0.6.0";
+pub const VERSION: &str = "lunna-0.7.0";

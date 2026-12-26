@@ -113,11 +113,11 @@ Start with `infer` in the kernel: it is the whole logic, one rule for each kind 
 types compute to the same thing.
 
 The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, universes
-with levels, definitions, and data types with parameters and indices.
+with levels, definitions, and data types with parameters and indices. Any two proofs of
+one statement are equal, so nothing can depend on which proof was given.
 
-Still missing, and needed to read Mathlib: mutual and nested data types, quotients, proof
-irrelevance, computing on a proof of equality without looking at it, and eta for
-structures. There are no implicit arguments and no tactics either.
+Still missing, and needed to read Mathlib: mutual and nested data types, quotients, and
+eta for structures. There are no implicit arguments and no tactics either.
 
 ## The second opinion
 
@@ -128,9 +128,11 @@ computation rules with the ones that Lean makes.
 `referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
 alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
 
-So far there was no alarm in more than 600,000 random declarations.
-`referee/planted.py` checks that silence means something. It plants 20 bugs in copies of
-the kernel: 15 raise an alarm, 3 fail at once, and 2 are stopped by another check.
+The last run had no alarm in 400,000 random declarations. An earlier one found a real
+mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
+
+`referee/planted.py` checks that silence means something. It plants 27 bugs in copies of
+the kernel: 22 raise an alarm, 3 fail at once, and 2 are stopped by another check.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

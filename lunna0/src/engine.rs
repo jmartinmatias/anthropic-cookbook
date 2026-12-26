@@ -717,7 +717,7 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
         "no-numbers" => ("numbers need a `Nat` with exactly the constructors `zero : Nat` and `succ : Nat -> Nat`, in this order", "Declare it like that, or count with your own constructors."),
         "not-a-data-type" => ("a data type must end in a universe", "End its type in Type, Prop or `Type u`."),
-        "wrong-result" => ("a constructor must build the type itself, with the parameters as declared", "End it in the type shown in `expected`, followed by its indices if it has any."),
+        "wrong-result" => ("a constructor must build the type itself, with the parameters as declared", "End it in the type shown in `expected`, followed by its indices if it has any. Write this out, since a constructor's type is not computed."),
         "not-positive" => ("this type takes itself as an input, which would allow proofs of anything", "The type may only stand at the end of a field: `A -> T` is fine, `T -> A` is not. Nesting it in another type, such as `List T`, is not supported yet."),
         "universe-too-small" => ("this field is too big for the universe of its data type", "Raise the universe of the data type to the one shown in `found`."),
         _ => ("the kernel refused this", "Report this as a bug in Lunna."),

@@ -44,6 +44,7 @@ struct Cell {
     loose: u32,
     /// Has level parameters or unknown levels.
     poly: bool,
+    has_hole: bool,
 }
 
 impl Term {
@@ -60,7 +61,12 @@ impl Term {
             Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.poly || b.0.poly,
             _ => false,
         };
-        Term(Rc::new(Cell { node, loose, poly }))
+        let has_hole = match &node {
+            Node::Hole(_) => true,
+            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.has_hole() || b.has_hole(),
+            _ => false,
+        };
+        Term(Rc::new(Cell { node, loose, poly, has_hole }))
     }
     pub fn node(&self) -> &Node {
         &self.0.node
@@ -110,9 +116,7 @@ impl Term {
         }
     }
     fn has_hole(&self) -> bool {
-        let mut found = false;
-        self.visit(&mut |n| found |= matches!(n, Node::Hole(_)));
-        found
+        self.0.has_hole
     }
 }
 
@@ -472,10 +476,14 @@ struct Checker<'e> {
     solver: Option<Solver>,
     /// Name and type of each `Free` variable.
     frees: Vec<(Rc<str>, Term)>,
-    /// Results of `whnf` by the address of the term, which is kept so that the
-    /// address stays its own.
-    seen: HashMap<*const Cell, (Term, Term)>,
+    /// Results of `whnf` and `proof_type`, by the address of the term and the
+    /// context it stands in. The term is kept, so that the address stays its own.
+    seen: HashMap<Place, (Term, Term)>,
+    proofs: HashMap<Place, (Term, Option<Term>)>,
     ctx: Context,
+    /// A number for each context that was entered, to tell them apart.
+    ctx_id: u64,
+    last_ctx_id: u64,
     path: Path,
     goals: Vec<Goal>,
     steps: u64,
@@ -483,6 +491,7 @@ struct Checker<'e> {
 }
 
 type Res<T> = Result<T, Failure>;
+type Place = (*const Cell, u64);
 
 const EXPLAIN_BUDGET: u64 = 20_000;
 
@@ -494,7 +503,10 @@ impl<'e> Checker<'e> {
             solver: None,
             frees: vec![],
             seen: HashMap::new(),
+            proofs: HashMap::new(),
             ctx: vec![],
+            ctx_id: 0,
+            last_ctx_id: 0,
             path: vec![],
             goals: vec![],
             steps: 0,
@@ -524,6 +536,7 @@ impl<'e> Checker<'e> {
         // Only an explanation, so it has its own small budget and may fail.
         let mut c = Checker::new(self.env, &self.levels, EXPLAIN_BUDGET);
         c.frees = self.frees.clone();
+        c.ctx = self.ctx.clone();
         // Levels that are still unknown here are not what is wrong.
         c.solver = Some(Solver::default());
         let mut known = |t: &Term| match &self.solver {
@@ -566,10 +579,19 @@ impl<'e> Checker<'e> {
     }
 
     fn under<T>(&mut self, name: &Rc<str>, ty: &Term, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let outer = self.ctx_id;
+        self.last_ctx_id += 1;
+        self.ctx_id = self.last_ctx_id;
         self.ctx.push((name.clone(), ty.clone()));
         let r = f(self)?;
         self.ctx.pop();
+        self.ctx_id = outer;
         Ok(r)
+    }
+
+    /// Closed terms mean the same in every context.
+    fn place(&self, t: &Term) -> Place {
+        (Rc::as_ptr(&t.0), if t.loose() == 0 { 0 } else { self.ctx_id })
     }
 
     // ---- typing rules
@@ -682,6 +704,76 @@ impl<'e> Checker<'e> {
             return Ok(());
         }
         Err(self.mismatch(expected, &found))
+    }
+
+    // ---- types of what is already checked
+
+    /// The type of a well-typed term, found without checking it again.
+    fn type_of(&mut self, t: &Term) -> Res<Term> {
+        self.tick()?;
+        match t.node() {
+            Node::App(..) => {
+                let (head, args) = t.spine();
+                let mut ty = self.type_of(head)?;
+                for a in args {
+                    ty = self.whnf(&ty)?;
+                    let Node::Pi(_, _, cod) = ty.node() else {
+                        return Err(self.reject("internal", None, Some(ty)));
+                    };
+                    ty = self.instantiate(cod, a, 0)?;
+                }
+                Ok(ty)
+            }
+            Node::Lam(x, dom, body) => {
+                let cod = self.under(x, dom, |c| c.type_of(body))?;
+                Ok(Term::new(Node::Pi(x.clone(), dom.clone(), cod)))
+            }
+            Node::Pi(x, dom, cod) => {
+                let u = self.universe_of(dom)?;
+                let v = self.under(x, dom, |c| c.universe_of(cod))?;
+                Ok(Term::new(Node::Sort(u.imax(v))))
+            }
+            // For the rest, `infer` has nothing to check either.
+            _ => self.infer(t),
+        }
+    }
+
+    fn universe_of(&mut self, ty: &Term) -> Res<Level> {
+        let sort = self.type_of(ty)?;
+        let sort = self.whnf(&sort)?;
+        match sort.node() {
+            Node::Sort(l) => Ok(l.clone()),
+            _ => Err(self.reject("internal", None, Some(sort))),
+        }
+    }
+
+    /// If `t` is a proof: the statement that it proves.
+    fn proof_type(&mut self, t: &Term) -> Res<Option<Term>> {
+        self.tick()?;
+        // A type or a number is never a proof, and a hole has no type of its own.
+        if t.has_hole() || matches!(t.node(), Node::Sort(_) | Node::Pi(..) | Node::Num(..)) {
+            return Ok(None);
+        }
+        let place = self.place(t);
+        if let Some((_, known)) = self.proofs.get(&place) {
+            return Ok(known.clone());
+        }
+        let ty = self.type_of(t)?;
+        let level = self.universe_of(&ty)?;
+        let level = self.solver.as_ref().map_or(level.clone(), |s| s.fill(&level));
+        let is_proof = !level.never_zero()
+            && !level.has_meta()
+            && self.spending(|fuel| level.same(&Level::zero(), fuel))?;
+        let found = is_proof.then_some(ty);
+        self.proofs.insert(place, (t.clone(), found.clone()));
+        Ok(found)
+    }
+
+    /// All proofs of one statement are equal: what counts is that there is one.
+    fn same_proofs(&mut self, a: &Term, b: &Term) -> Res<bool> {
+        let Some(p) = self.proof_type(a)? else { return Ok(false) };
+        let Some(q) = self.proof_type(b)? else { return Ok(false) };
+        self.equal(&p, &q)
     }
 
     // ---- levels
@@ -864,7 +956,7 @@ impl<'e> Checker<'e> {
 
     /// Computes until the outermost shape is visible.
     fn whnf(&mut self, t: &Term) -> Res<Term> {
-        let key = Rc::as_ptr(&t.0);
+        let key = self.place(t);
         if let Some((_, done)) = self.seen.get(&key) {
             return Ok(done.clone());
         }
@@ -888,6 +980,11 @@ impl<'e> Checker<'e> {
         if Rc::ptr_eq(&a.0, &b.0) {
             return Ok(true);
         }
+        let before = self.solver.as_ref().map(Solver::mark);
+        if self.same_proofs(a, b)? {
+            return Ok(true);
+        }
+        self.undo(before);
         let mut a = self.core(a)?;
         let mut b = self.core(b)?;
         loop {
@@ -896,9 +993,7 @@ impl<'e> Checker<'e> {
             if self.same_shape(&a, &b)? {
                 return Ok(true);
             }
-            if let (Some(s), Some(mark)) = (&mut self.solver, before) {
-                s.undo(mark);
-            }
+            self.undo(before);
             if let Some(n) = self.fast(&a)? {
                 a = n;
                 continue;
@@ -914,6 +1009,13 @@ impl<'e> Checker<'e> {
                 (None, Some((_, nb))) => b = self.core(&nb)?,
                 (None, None) => return Ok(false),
             }
+        }
+    }
+
+    /// Forgets the levels that a failed try has set.
+    fn undo(&mut self, to: Option<(usize, usize)>) {
+        if let (Some(s), Some(mark)) = (&mut self.solver, to) {
+            s.undo(mark);
         }
     }
 
@@ -940,13 +1042,13 @@ impl<'e> Checker<'e> {
                 true
             }
             (Node::App(f, x), Node::App(g, y)) => self.same_shape(f, g)? && self.equal(x, y)?,
-            (Node::Lam(_, d, x), Node::Lam(_, e, y)) | (Node::Pi(_, d, x), Node::Pi(_, e, y)) => {
-                self.equal(d, e)? && self.equal(x, y)?
+            (Node::Lam(n, d, x), Node::Lam(_, e, y)) | (Node::Pi(n, d, x), Node::Pi(_, e, y)) => {
+                self.equal(d, e)? && self.under(n, d, |c| c.equal(x, y))?
             }
             // f and fun x => f x are the same function.
-            (Node::Lam(_, _, body), _) => {
+            (Node::Lam(x, dom, body), _) => {
                 let applied = Term::app(self.shift(b, 1, 0)?, Term::new(Node::Var(0)));
-                self.equal(body, &applied)?
+                self.under(x, dom, |c| c.equal(body, &applied))?
             }
             (_, Node::Lam(..)) => self.same_shape(b, a)?,
             _ => false,

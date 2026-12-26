@@ -67,13 +67,6 @@ fn conversion() {
 }
 
 #[test]
-fn theorems_stay_shut_and_definitions_open() {
-    let p = "axiom P : Prop\naxiom p : P\naxiom Q : P -> Prop\naxiom h : Q p\n";
-    accept(&format!("{p}def d : P := p\ntheorem t : Q d := h"));
-    reject("type-mismatch", &format!("{p}theorem d : P := p\ntheorem t : Q d := h"));
-}
-
-#[test]
 fn statements_have_the_right_kind() {
     reject("not-a-proposition", "axiom A : Type\naxiom a : A\ntheorem t : A := a");
     reject("not-a-type", "axiom A : Type\naxiom a : A\naxiom b : a");

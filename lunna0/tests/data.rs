@@ -76,9 +76,8 @@ fn a_proof_does_not_tell_which_case_it_is() {
     reject("type-mismatch", &after(&format!("{} (fun (p : True) => Bool.no) (fun (p : True) => Bool.yes) o", pick("Bool"))));
     // Nor the witness of `Exists`.
     reject("type-mismatch", &after("def f (P : Nat -> Prop) (e : Exists Nat P) : Nat := Exists.rec Nat P (fun (e : Exists Nat P) => Nat) (fun (n : Nat) (p : P n) => n) e"));
-    // From False, all follows. Equality can move data between equal types.
+    // From False, all follows.
     accept(&after("def f {u} (A : Sort u) (h : False) : A := False.rec (fun (h : False) => A) h"));
-    accept(&after("def cast (A B : Type) (h : Eq Type A B) (a : A) : B := Eq.rec Type A (fun (X : Type) (h : Eq Type A X) => X) a B h"));
 }
 
 #[test]
@@ -86,6 +85,14 @@ fn malformed_data_is_refused_and_leaves_nothing_behind() {
     reject("not-a-data-type", &format!("{NAT}data T : Nat -> Nat"));
     reject("wrong-result", &format!("{NAT}data T : Type\n| mk : Nat"));
     reject("wrong-result", "data T (A : Type) : Type\n| mk : T (A -> A)");
+    // The parameter itself, although x and y are equal as proofs.
+    reject("wrong-result", "axiom P : Prop\ndata T (x : P) : Prop\n| mk : (y : P) -> T y");
+    reject("not-positive", "axiom P : Prop\ndata T (x : P) : Prop\n| mk : (y : P) -> T y -> T x");
+    accept("axiom P : Prop\ndata T : P -> Prop\n| mk : (y : P) -> T y");
+    // A constructor's form is written out, also where computing would give it.
+    reject("wrong-result", &format!("{NAT}data T : Type\n| mk : (fun (n : Nat) => Nat -> T) Nat.zero"));
+    // The form of the type itself may have a name.
+    accept(&format!("{NAT}def Family : Type 1 := Nat -> Type\ndata T : Family\n| mk : (n : Nat) -> T n"));
     reject("name-taken", "data T : Type\n| mk : T\n| mk : T");
     reject("name-taken", "data T : Type\n| rec : T");
     reject("name-taken", "axiom T.mk : Prop\ndata T : Type\n| mk : T");

@@ -64,6 +64,22 @@ def big.add : Nat -> Nat -> Nat := add
 def big.mul : Nat -> Nat -> Nat := mul
 def big.sub : Nat -> Nat -> Nat := sub
 
+-- Proofs: any two of one statement are equal.
+axiom claim : Prop
+axiom proof1 : claim
+axiom proof2 : claim
+axiom use : claim -> Nat
+def cast {u} (A B : Sort u) (h : Eq (Sort u) A B) (a : A) : B :=
+  Eq.rec (Sort u) A (fun (X : Sort u) (t : Eq (Sort u) A X) => X) a B h
+def along (m n : Nat) (h : Eq Nat m n) (x : Nat) : Nat := Eq.rec Nat m (fun (k : Nat) (t : Eq Nat m k) => Nat) x n h
+axiom all_same : (m n : Nat) -> Eq Nat m n
+-- The variables are shared by every use, whatever A is.
+def each_two {u} (A : Sort u) : Prop := (x y : A) -> Eq A x y
+def each_other {u} (A : Sort u) : Prop := (x y : A) -> Eq A y x
+axiom bools : Eq Type Bool Bool
+axiom nats : (n : Nat) -> Eq Type Nat Nat
+axiom strange : Eq Type Nat Bool
+
 def not (b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.yes Bool.no b
 def and (a b : Bool) : Bool := Bool.rec (fun (t : Bool) => Bool) Bool.no b a
 def even (n : Nat) : Bool := Nat.rec (fun (t : Nat) => Bool) Bool.yes (fun (k : Nat) (b : Bool) => not b) n
