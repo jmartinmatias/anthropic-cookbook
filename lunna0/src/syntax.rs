@@ -1,12 +1,24 @@
 //! Text to kernel terms and back. Not trusted for soundness, but it decides
 //! what a statement says, so read printed statements rather than comments.
-use crate::kernel::{Context, DataType, Level, Node, Number, Path, Shape, Term};
+use crate::kernel::{Author, Context, DataType, Does, Level, Node, Number, Path, Shape, Step, Term, Turn, Unread};
 use crate::signature;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 pub const KEYWORDS: [&str; 8] =
     ["axiom", "def", "theorem", "data", "quotient", "evidence", "approval", "goal"];
+/// What a step of a proof can start with, next to `| name`. See `steps.rs`.
+pub const STEPS: [&str; 6] = ["take", "use", "split", "rewrite", "have", "auto"];
+/// What others call these steps.
+const ELSEWHERE: [(&str, &str); 6] = [
+    ("take", "intro intros assume fix"),
+    ("use", "exact apply refine eapply exists constructor left right show"),
+    ("split", "cases rcases obtain induction destruct elim match case"),
+    ("rewrite", "rw simp subst unfold"),
+    ("have", "assert suffices let"),
+    ("auto", "rfl reflexivity assumption trivial decide tauto omega simpa exact? aesop"),
+];
 const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
 /// The type that numbers in the text have.
@@ -92,9 +104,11 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 }
                 _ if two == "--" => break,
                 _ if two == "->" => (Tok::Sym("->"), 2),
+                _ if two == "<-" => (Tok::Sym("<-"), 2),
                 _ if two == "=>" => (Tok::Sym("=>"), 2),
                 _ if two == ":=" => (Tok::Sym(":="), 2),
                 '→' => (Tok::Sym("->"), 1),
+                '←' => (Tok::Sym("<-"), 1),
                 ':' => (Tok::Sym(":"), 1),
                 '(' => (Tok::Sym("("), 1),
                 ')' => (Tok::Sym(")"), 1),
@@ -164,6 +178,8 @@ enum ExprKind {
     App(Box<Expr>, Box<Expr>),
     Lam(Bound, Box<Expr>),
     Pi(Bound, Box<Expr>),
+    /// `by`, and the number of its block of steps.
+    Steps(u32),
 }
 
 #[derive(Clone)]
@@ -191,6 +207,14 @@ struct Parser {
     levels: Vec<Rc<str>>,
     level_room: u32,
     unknowns: u32,
+    /// Is this a value? What a statement says must not depend on a search.
+    in_value: bool,
+    /// After `by`, and in no parentheses. There, a term ends before the next step, and
+    /// another `by` would take the steps that follow.
+    bare: bool,
+    blocks: Vec<Vec<Step>>,
+    /// The terms in all steps, and marks for steps without one.
+    words: Vec<Expr>,
 }
 
 impl Parser {
@@ -275,6 +299,9 @@ impl Parser {
             self.expect("=>")?;
             let body = self.expr()?;
             fold(pos, binders, body, ExprKind::Lam)
+        } else if self.is("by") {
+            self.next();
+            Expr { pos, kind: self.steps()? }
         } else if self.binder_ahead() {
             let binders = self.binder()?;
             self.expect("->")?;
@@ -294,6 +321,101 @@ impl Parser {
         };
         self.depth -= 1;
         Ok(e)
+    }
+
+    /// What stands after `by`: one step or more, up to a `)` or the end.
+    fn steps(&mut self) -> Result<ExprKind, SyntaxError> {
+        if !self.in_value {
+            return error(self.pos(), "only a proof or a value can be built by steps, and not what is stated");
+        }
+        if self.bare {
+            return error(self.pos(), "put this `by` in parentheses, as in `(by auto)`, so that it is clear which steps belong to it. After `have h : T`, you can also leave out `:= ...`, and the next steps show T");
+        }
+        self.bare = true;
+        let mut all = vec![];
+        loop {
+            let pos = self.pos();
+            let mark = ExprKind::Blank("step".into());
+            let word = match self.peek() {
+                Tok::Ident(w) => STEPS.iter().find(|s| *s == w).copied(),
+                Tok::Sym("|") => Some("|"),
+                _ => None,
+            };
+            let Some(word) = word else {
+                if !all.is_empty() && (self.is(")") || *self.peek() == Tok::End) {
+                    break;
+                }
+                let hint = if let Tok::Ident(w) = self.peek() { elsewhere(w) } else { None };
+                let hint = hint.map_or(String::new(), |s| format!(". Here, this is `{s}`"));
+                return error(pos, format!("expected a step ({}, or | with the name of a goal), found {}{hint}", STEPS.join(", "), describe(self.peek())));
+            };
+            self.next();
+            let (at, does) = match word {
+                "take" => (self.word(Expr { pos, kind: mark }), Does::Take(self.names()?)),
+                "use" => (self.words()?, Does::Use),
+                "split" => (self.words()?, Does::Split),
+                "rewrite" => {
+                    let back = self.is("<-");
+                    if back {
+                        self.next();
+                    }
+                    (self.words()?, Does::Rewrite(back))
+                }
+                "have" => {
+                    let name = self.variable()?;
+                    self.expect(":")?;
+                    let in_value = std::mem::replace(&mut self.in_value, false);
+                    let ty = self.words()?;
+                    self.in_value = in_value;
+                    let value = if self.is(":=") {
+                        self.next();
+                        Some(self.words()?)
+                    } else {
+                        None
+                    };
+                    (ty, Does::Have(name.as_str().into(), value))
+                }
+                "auto" => {
+                    let at = self.word(Expr { pos, kind: mark });
+                    let mut facts = vec![];
+                    while let Some(e) = self.atom()? {
+                        facts.push(self.word(e));
+                    }
+                    (at, Does::Auto(facts))
+                }
+                _ => {
+                    let name = self.name()?;
+                    (self.word(Expr { pos, kind: mark }), Does::Case(name.as_str().into(), self.names()?))
+                }
+            };
+            all.push(Step { at, does });
+        }
+        self.bare = false;
+        self.blocks.push(all);
+        Ok(ExprKind::Steps(self.blocks.len() as u32 - 1))
+    }
+
+    fn word(&mut self, e: Expr) -> u32 {
+        self.words.push(e);
+        self.words.len() as u32 - 1
+    }
+
+    fn words(&mut self) -> Result<u32, SyntaxError> {
+        let e = self.expr()?;
+        Ok(self.word(e))
+    }
+
+    /// Names for new variables, up to the next step.
+    fn names(&mut self) -> Result<Vec<Rc<str>>, SyntaxError> {
+        let mut all = vec![];
+        while let Tok::Ident(n) = self.peek().clone() {
+            if STEPS.contains(&n.as_str()) {
+                break;
+            }
+            let n = if n == "_" { self.next(); n } else { self.variable()? };
+            all.push(n.as_str().into());
+        }
+        Ok(all)
     }
 
     /// `(x : A) {y : B}`, or nothing.
@@ -445,13 +567,16 @@ impl Parser {
         let kind = match self.peek().clone() {
             Tok::Sym("(") => {
                 self.next();
+                let bare = std::mem::replace(&mut self.bare, false);
                 let e = self.expr()?;
+                self.bare = bare;
                 self.expect(")")?;
                 return Ok(Some(e));
             }
             Tok::Hole(n) => ExprKind::Hole(n),
             Tok::Num(n) => ExprKind::Num(n),
             Tok::Ident(n) if n == "_" => ExprKind::Blank(n),
+            Tok::Ident(n) if self.bare && STEPS.contains(&n.as_str()) => return Ok(None),
             Tok::Sym("@") => {
                 self.next();
                 let text = self.name()?;
@@ -486,6 +611,11 @@ impl Parser {
         self.next();
         Ok(Some(Expr { pos, kind }))
     }
+}
+
+/// What a step is called here that has another name elsewhere.
+pub fn elsewhere(word: &str) -> Option<&'static str> {
+    ELSEWHERE.iter().find(|(_, all)| all.split(' ').any(|w| w == word)).map(|(here, _)| *here)
 }
 
 /// `Pair.1` as `Pair` and `1`.
@@ -616,10 +746,9 @@ struct Resolver<'a> {
     /// The data types being declared, and their levels.
     own: &'a [DataText],
     levels: &'a [Rc<str>],
-    unknowns: u32,
-    /// How many blanks there are so far, and how much room they have left.
-    blanks: u32,
-    room: u32,
+    next: Unread,
+    /// Inside of a step a hole is a goal.
+    in_steps: bool,
 }
 
 impl Resolver<'_> {
@@ -655,21 +784,36 @@ impl Resolver<'_> {
         Err(SyntaxError::unknown(of, pos))
     }
 
+    /// Something that the text doesn't say: its number, and the term for it.
+    fn blank(&mut self, pos: Pos, name: &str) -> Result<(u32, Term), SyntaxError> {
+        let n = self.scope.len() as u32;
+        self.next.room = self.next.room.checked_sub(n + 1).ok_or_else(|| SyntaxError {
+            code: "syntax",
+            pos,
+            message: "too much is left out in one declaration".into(),
+            name: None,
+        })?;
+        self.next.blanks += 1;
+        self.next.size += n as u64;
+        let blank = Term::new(Node::Unknown(self.next.blanks, name.into()));
+        Ok((self.next.blanks, (0..n).rev().fold(blank, |f, i| Term::app(f, Term::new(Node::Var(i))))))
+    }
+
     fn term(&mut self, e: &Expr) -> Result<Term, SyntaxError> {
+        self.next.size += 1;
         Ok(Term::new(match &e.kind {
             ExprKind::Sort(l) => Node::Sort(l.clone()),
+            ExprKind::Hole(h) if self.in_steps => {
+                let (m, t) = self.blank(e.pos, h)?;
+                self.next.holes.push(m);
+                return Ok(t);
+            }
             ExprKind::Hole(h) => Node::Hole(h.as_str().into()),
-            ExprKind::Blank(name) => {
-                let n = self.scope.len() as u32;
-                self.room = self.room.checked_sub(n + 1).ok_or_else(|| SyntaxError {
-                    code: "syntax",
-                    pos: e.pos,
-                    message: "too much is left out in one declaration".into(),
-                    name: None,
-                })?;
-                self.blanks += 1;
-                let blank = Term::new(Node::Unknown(self.blanks, name.as_str().into()));
-                return Ok((0..n).rev().fold(blank, |f, i| Term::app(f, Term::new(Node::Var(i)))));
+            ExprKind::Blank(name) => return Ok(self.blank(e.pos, name)?.1),
+            ExprKind::Steps(block) => {
+                let (m, t) = self.blank(e.pos, "by")?;
+                self.next.scripts.push((m, *block));
+                return Ok(t);
             }
             ExprKind::Num(n) => {
                 if (self.known)(NUMBERS).is_none() {
@@ -700,9 +844,9 @@ impl Resolver<'_> {
                     (Some(l), _) => l.as_slice().into(),
                     (None, Some(own)) => own.iter().map(|l| Level::param(l)).collect(),
                     (None, None) => {
-                        let first = self.unknowns + 1;
-                        self.unknowns += wanted as u32;
-                        (first..=self.unknowns).map(Level::meta).collect()
+                        let first = self.next.levels + 1;
+                        self.next.levels += wanted as u32;
+                        (first..=self.next.levels).map(Level::meta).collect()
                     }
                 };
                 Node::Const(n.as_str().into(), levels)
@@ -756,7 +900,38 @@ pub struct Parsed {
     pub params: usize,
     /// The data types that are declared here: one, or several joined by `with`.
     types: Vec<DataText>,
-    unknowns: u32,
+    /// What is unknown when the text has been read. It goes on from there.
+    pub next: Unread,
+    blocks: Vec<Vec<Step>>,
+    words: Vec<Expr>,
+    /// The terms of steps as they were last read, with all that was left out.
+    read: RefCell<BTreeMap<u32, Expr>>,
+    /// Why one of them could not be read.
+    pub unread: RefCell<Option<SyntaxError>>,
+}
+
+/// Reads the terms of the steps for the kernel.
+pub struct Reader<'a> {
+    pub parsed: &'a Parsed,
+    pub known: Lookup<'a>,
+}
+
+impl Author for Reader<'_> {
+    fn steps(&self, block: u32) -> &[Step] {
+        &self.parsed.blocks[block as usize]
+    }
+
+    fn read(&self, words: u32, names: &[Rc<str>], next: &mut Unread) -> Option<Term> {
+        let p = self.parsed;
+        let scope: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let e = p.words[words as usize].clone();
+        let e = Completer { scope: scope.clone(), known: self.known, own: &[] }.complete(e);
+        let mut r = Resolver { scope, next: std::mem::take(next), in_steps: true, ..p.resolver(self.known) };
+        let t = r.term(&e);
+        *next = r.next;
+        p.read.borrow_mut().insert(words, e);
+        t.map_err(|e| *p.unread.borrow_mut() = Some(e)).ok()
+    }
 }
 
 struct DataText {
@@ -799,7 +974,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     if src.len() > MAX_SOURCE {
         return error((1, 1), format!("a declaration may have {MAX_SOURCE} bytes at most"));
     }
-    let mut p = Parser { toks: lex(src)?, at: 0, depth: 0, levels: vec![], level_room: MAX_LEVELS, unknowns: 0 };
+    let mut p = Parser { toks: lex(src)?, at: 0, depth: 0, levels: vec![], level_room: MAX_LEVELS, unknowns: 0, in_value: false, bare: false, blocks: vec![], words: vec![] };
     let pos = p.pos();
     let keyword = match p.next() {
         Tok::Ident(k) if KEYWORDS.contains(&k.as_str()) => k,
@@ -845,6 +1020,7 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     match keyword.as_str() {
         "def" | "theorem" => {
             p.expect(":=")?;
+            p.in_value = true;
             value = Some(fold(start, binders.clone(), p.expr()?, ExprKind::Lam));
         }
         "data" => {
@@ -904,7 +1080,9 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
         about,
         params: binders.len(),
         types,
-        unknowns: p.unknowns,
+        next: Unread { levels: p.unknowns, room: MAX_LEFT_OUT, ..Unread::default() },
+        blocks: p.blocks,
+        words: p.words,
         ..Parsed::new(keyword, name, ty)
     })
 }
@@ -931,7 +1109,11 @@ impl Parsed {
             equality: None,
             params: 0,
             types: vec![],
-            unknowns: 0,
+            next: Unread::default(),
+            blocks: vec![],
+            words: vec![],
+            read: RefCell::default(),
+            unread: RefCell::default(),
         }
     }
 
@@ -944,11 +1126,12 @@ impl Parsed {
         let mut r = self.resolver(known);
         let ty = r.statement(&self.ty)?;
         let value = self.value.as_ref().map(|v| r.term(v)).transpose()?;
+        self.next = r.next;
         Ok((ty, value))
     }
 
     fn resolver<'a>(&'a self, known: Lookup<'a>) -> Resolver<'a> {
-        Resolver { scope: vec![], known, own: &[], levels: &self.levels, unknowns: self.unknowns, blanks: 0, room: MAX_LEFT_OUT }
+        Resolver { scope: vec![], known, own: &[], levels: &self.levels, next: self.next.clone(), in_steps: false }
     }
 
     /// The names that this brings in, with the arguments that are left out for each.
@@ -1018,10 +1201,17 @@ impl Parsed {
 
     /// Finds the text for a kernel path, so the kernel needs no positions.
     pub fn position(&self, path: &Path) -> Option<Pos> {
+        // A step has its own text, wherever it stands.
+        let own = path.iter().rposition(|s| matches!(s, Turn::Words(_)));
+        if let Some((i, Turn::Words(w))) = own.map(|i| (i, path[i])) {
+            let read = self.read.borrow();
+            return Some(follow(read.get(&w).or(self.words.get(w as usize))?, &path[i + 1..]));
+        }
+        let path: Vec<&str> = path.iter().filter_map(|s| if let Turn::To(to) = s { Some(*to) } else { None }).collect();
         let count = |from: usize, word: &str| path[from..].iter().take_while(|s| **s == word).count();
         let k = count(0, "with");
         let mut steps = path[k..].iter();
-        let mut e = match *steps.next()? {
+        let e = match *steps.next()? {
             "type" => self.types.get(k).map_or(&self.ty, |t| &t.ty),
             "constructor" => {
                 let skip = count(k + 1, "next");
@@ -1030,18 +1220,25 @@ impl Parsed {
             }
             _ => self.value.as_ref()?,
         };
-        for step in steps {
-            e = match (&e.kind, *step) {
-                (ExprKind::App(f, _), "fn") => f,
-                (ExprKind::App(_, a), "arg") => a,
-                (ExprKind::Lam(x, _) | ExprKind::Pi(x, _), "domain") => &x.ty,
-                (ExprKind::Lam(_, b), "body") | (ExprKind::Pi(_, b), "codomain") => b,
-                // Inside of what was filled in, which has no text of its own.
-                _ => break,
-            };
-        }
-        Some(e.pos)
+        Some(follow(e, &steps.map(|s| Turn::To(s)).collect::<Vec<_>>()))
     }
+}
+
+/// The place where these turns lead.
+fn follow(e: &Expr, turns: &[Turn]) -> Pos {
+    let mut e = e;
+    for turn in turns {
+        let Turn::To(to) = turn else { break };
+        e = match (&e.kind, *to) {
+            (ExprKind::App(f, _), "fn") => f,
+            (ExprKind::App(_, a), "arg") => a,
+            (ExprKind::Lam(x, _) | ExprKind::Pi(x, _), "domain") => &x.ty,
+            (ExprKind::Lam(_, b), "body") | (ExprKind::Pi(_, b), "codomain") => b,
+            // Inside of what was filled in, which has no text of its own.
+            _ => break,
+        };
+    }
+    e.pos
 }
 
 // ------------------------------------------------------------- printing
@@ -1119,6 +1316,14 @@ impl Printer<'_> {
             return;
         }
         self.room -= 1;
+        // It stands for a value here, with whatever variables that may use.
+        let mut head = t;
+        while let Node::App(f, _) = head.node() {
+            head = f;
+        }
+        if let Node::Unknown(_, name) = head.node() {
+            return self.out.push_str(if name.starts_with('?') { name } else { "_" });
+        }
         let needs = match t.node() {
             Node::Lam(..) | Node::Pi(..) => 0,
             Node::App(..) | Node::Part(..) => 1,
@@ -1156,7 +1361,7 @@ impl Printer<'_> {
                 self.out.push_str(&n);
             }
             Node::Hole(h) => self.out.push_str(&format!("?{h}")),
-            Node::Unknown(..) => self.out.push('_'),
+            Node::Unknown(..) => unreachable!("handled above"),
             Node::App(f, a) => {
                 self.go(f, 1);
                 self.out.push(' ');

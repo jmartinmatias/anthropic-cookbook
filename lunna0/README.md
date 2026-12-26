@@ -75,6 +75,37 @@ Lunna 0 works out what the rest of the text already says:
 What the text doesn't settle comes back as a goal. A statement is worked out before its
 proof is looked at, so a proof can't change what it proves.
 
+### Proofs by steps
+
+A proof can also say how to find it, after `by`:
+
+```
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n
+  | zero auto
+  | succ k ih
+    rewrite ih
+    auto
+```
+
+| Step | What it does to the first open goal |
+|---|---|
+| `take x y` | `P -> Q` becomes Q, with a proof x of P at hand |
+| `use t` | t shows it; what t still needs becomes new goals |
+| `split t` | one goal for each form that t can have, with the rule of induction |
+| `rewrite h` | h proves `Eq a b`, and a becomes b; `rewrite <- h` goes the other way |
+| `have h : T` | first shows T, then goes on with it |
+| `auto f g` | tries the steps above by itself, also with the facts f and g |
+| `\| NAME x y` | goes to the goal of this name, and names what is new in it |
+
+Nothing has to be right at once. What is still open comes back with what is at hand there,
+so an agent can add one step at a time. If `auto` finds nothing, its goal stays open and
+the steps for other goals still run. A nested `by` stands in parentheses: `f (by auto)`.
+
+The steps only write a proof, which the kernel then checks like any other.
+
+### Data
+
 A recursor is both how to compute with a data type and how to do induction on it.
 `check` prints its type.
 
@@ -107,6 +138,7 @@ of the definition plays no part.
 | Example | Shows |
 |---|---|
 | `examples/logic.lunna0` | logic without data types |
+| `examples/steps.lunna0` | arithmetic, proved by steps |
 | `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
 | `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
 
@@ -118,7 +150,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 |---|---|
 | `admitted`, `declared`, `attested`, `approved`, `sealed`, `unchanged` | go on |
 | `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next`. `differs_at` is the computed part that is off |
-| `incomplete` | right so far: `goals` lists what each `hole` needs, or what was `left_out` and isn't settled, and what is at hand |
+| `incomplete` | nothing wrong so far: `goals` lists what each `goal` or `hole` needs and what is at hand, or what was `left_out` and isn't settled. `auto` says why it gave up, and `skipped` is the first step that had no goal left to work on |
 | `limit` | out of steps, which says nothing about right or wrong |
 | `run-failed` | the command failed |
 | `expired` | what a pass was about has changed: `taken_back` lists the proofs that fell with it |
@@ -141,6 +173,7 @@ it can serve as an agent's finish condition.
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
 | `src/kernel/fill.rs` | works out what was left out | nothing: its answers are checked like any text |
+| `src/kernel/steps.rs`, `steps/` | writes a proof from steps; `auto.rs` searches, `simpler.rs` makes goals readable | nothing: the same |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
@@ -157,7 +190,11 @@ hold each other. Any two proofs of one statement are equal, so nothing can depen
 was given.
 
 Still missing, and needed to read Mathlib: a reader for its files, `let`, text in quotes
-and fast division. There are no tactics either.
+and fast division.
+
+Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
+that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
+doesn't mention it. `auto` never makes up data, so give it: `use Exists.intro 2`.
 
 ## The second opinion
 
@@ -172,9 +209,12 @@ Lean has one quotient, so only `quotient Quot by Eq` can be compared.
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
-`referee/planted.py` checks that silence means something. It plants 56 bugs in copies of
-the kernel: 41 raise an alarm, 6 show because true things are refused, and 9 are stopped
-by another check. The three in `fill.rs` let nothing false in.
+`referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
+at a time and takes back what is refused. Lean agreed with all 1,787 proofs that this found.
+
+`referee/planted.py` checks that silence means something. It plants 63 bugs in copies of
+the kernel: 41 raise an alarm, 6 show because true things are refused, and 16 are stopped
+by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
 are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.

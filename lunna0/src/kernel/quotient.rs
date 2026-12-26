@@ -39,7 +39,7 @@ impl Env {
         if names.iter().any(|n| self.decls.contains_key(n)) {
             return Err(c.reject("name-taken", None, None));
         }
-        c.path = vec!["type"];
+        c.path = vec!["type".into()];
         if !c.is_equality(eq)? {
             return Err(c.reject("not-an-equality", None, None));
         }
@@ -143,7 +143,7 @@ fn plan([name, made_by]: [&Rc<str>; 2], start: &[(&str, Term)], rest: Term, [fie
 impl Checker<'_> {
     /// Is this what everybody means by equality: a data type with nothing in it but
     /// `refl : Eq A a a`? With another relation, `lift` could tell equal things apart.
-    fn is_equality(&mut self, name: &str) -> Res<bool> {
+    pub(super) fn is_equality(&mut self, name: &str) -> Res<bool> {
         let Some(d) = self.env.get(name) else { return Err(self.reject("unknown-name", None, None)) };
         let (Some(refl), [u]) = (d.family.as_ref().and_then(|f| f.only_constructor()), &d.levels[..]) else {
             return Ok(false);

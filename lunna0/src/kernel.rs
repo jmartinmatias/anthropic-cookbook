@@ -13,9 +13,11 @@ mod level;
 mod number;
 mod quotient;
 mod record;
+mod steps;
 pub use data::{Added, DataDecl, DataType, Rule};
 pub use level::{Level, MAX_SIZE, Shape};
 pub use number::Number;
+pub use steps::{Author, Does, Step, Unread};
 
 // ---------------------------------------------------------------- terms
 
@@ -183,8 +185,21 @@ pub struct Decl {
 
 pub type Context = Vec<(Rc<str>, Term)>;
 
-/// Where in a declaration something happened, such as `["value", "body", "arg"]`.
-pub type Path = Vec<&'static str>;
+/// Where in a declaration something happened, such as `value`, `body`, `arg`.
+pub type Path = Vec<Turn>;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Turn {
+    To(&'static str),
+    /// To a term of a proof by steps, by its number. This replaces all turns before it.
+    Words(u32),
+}
+
+impl From<&'static str> for Turn {
+    fn from(to: &'static str) -> Turn {
+        Turn::To(to)
+    }
+}
 
 pub struct Reason {
     pub code: &'static str,
@@ -194,15 +209,32 @@ pub struct Reason {
     pub found: Option<Term>,
     /// Where these two part ways, computed: the innermost pair that differs.
     pub inside: Option<(Term, Term)>,
+    /// If a step failed: the names of the goals that were open.
+    pub open: Vec<Rc<str>>,
+}
+
+/// Why something is missing.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Gap {
+    /// A hole, which the author left on purpose.
+    Hole,
+    /// Left out, and nothing says what it is.
+    LeftOut,
+    /// The steps of a proof end before this is shown.
+    Open,
+    /// `auto` found nothing, or had no steps left.
+    NotFound,
+    Spent,
 }
 
 pub struct Goal {
     pub name: Rc<str>,
-    /// Not a hole, but something that could not be worked out.
-    pub left_out: bool,
+    pub gap: Gap,
     pub path: Path,
     pub context: Context,
     pub ty: Term,
+    /// The first step that wasn't run, since `auto` gave up on all goals that were left.
+    pub skipped: Option<Turn>,
 }
 
 /// The three ways to not be admitted. They call for different next moves, so
@@ -211,6 +243,8 @@ pub enum Failure {
     Rejected(Box<Reason>),
     Incomplete(Vec<Goal>),
     Limit,
+    /// A term in a step can't be read. The author knows why.
+    Unreadable,
 }
 
 #[derive(Default)]
@@ -347,7 +381,7 @@ impl Env {
         budget: u64,
     ) -> Result<(), Failure> {
         let mut c = Checker::new(self, levels, budget);
-        c.path.push("type");
+        c.path.push("type".into());
         c.statement(ty, false)?;
         if !c.goals.is_empty() {
             return Err(Failure::Incomplete(c.goals));
@@ -398,6 +432,7 @@ struct Checker<'e> {
     levels: Vec<Rc<str>>,
     /// Only while looking for what was left out, when nothing can be admitted.
     solver: Option<fill::Solver>,
+    author: Option<&'e dyn Author>,
     /// Name and type of each `Free` variable.
     frees: Vec<(Rc<str>, Term)>,
     /// Results of `whnf` and `proof_type`, by the address of the term and the
@@ -425,6 +460,7 @@ impl<'e> Checker<'e> {
             env,
             levels: levels.to_vec(),
             solver: None,
+            author: None,
             frees: vec![],
             seen: HashMap::new(),
             proofs: HashMap::new(),
@@ -453,6 +489,7 @@ impl<'e> Checker<'e> {
             expected,
             found,
             inside: None,
+            open: vec![],
         }))
     }
 
@@ -493,7 +530,7 @@ impl<'e> Checker<'e> {
     }
 
     fn at<T>(&mut self, step: &'static str, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
-        self.path.push(step);
+        self.path.push(step.into());
         let r = f(self)?;
         self.path.pop();
         Ok(r)
@@ -580,7 +617,7 @@ impl<'e> Checker<'e> {
             Node::App(..) => {
                 let (head, args) = t.spine();
                 let here = self.path.len();
-                self.path.resize(here + args.len(), "fn");
+                self.path.resize(here + args.len(), "fn".into());
                 let (mut ty, mut given) = (self.infer(head)?, vec![]);
                 for a in args {
                     self.path.pop();
@@ -623,7 +660,7 @@ impl<'e> Checker<'e> {
         self.tick()?;
         if let Node::Hole(name) = t.node() {
             let (path, context) = self.here()?;
-            self.goals.push(Goal { name: name.clone(), left_out: false, path, context, ty: expected.clone() });
+            self.goals.push(Goal { name: name.clone(), gap: Gap::Hole, path, context, ty: expected.clone(), skipped: None });
             return Ok(());
         }
         // Going under a `fun` with its expected type gives holes and errors in

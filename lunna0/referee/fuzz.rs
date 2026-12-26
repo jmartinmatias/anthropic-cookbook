@@ -1081,7 +1081,7 @@ fn verdict_word(v: Result<(), Failure>) -> Option<String> {
         Ok(()) => Some("yes".into()),
         Err(Failure::Rejected(r)) => Some(format!("no:{}", r.code)),
         Err(Failure::Limit) => Some("no:limit".into()),
-        Err(Failure::Incomplete(_)) => None,
+        Err(Failure::Incomplete(_) | Failure::Unreadable) => None,
     }
 }
 

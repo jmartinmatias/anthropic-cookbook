@@ -3,9 +3,9 @@
 //! replay a history and get the same verdicts, failures included.
 use crate::export;
 use crate::json::{Json, obj};
-use crate::kernel::{Added, Context, DataDecl, Env, Failure, Kind, Path, Term};
+use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Path, Term};
 use crate::signature;
-use crate::syntax::{self, Known, LeftOut, Parsed, SyntaxError};
+use crate::syntax::{self, Known, LeftOut, Parsed, Reader, SyntaxError};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -180,13 +180,19 @@ impl Engine {
                 return export::data(&self.env, &DataDecl { levels: &p.levels, params: p.params, types: &types });
             }
             let (ty, value) = p.resolve(&known).ok()?;
-            let (ty, value) = self.env.solve(&p.levels, &ty, value.as_ref(), MAX_BUDGET).ok()?;
+            let (ty, value) = self.solve(&p, &ty, value.as_ref(), MAX_BUDGET).ok()?;
             let word = if p.has_value { p.keyword.as_str() } else { "axiom" };
             Some(export::declaration(word, &p.name, &p.levels, &ty, value.as_ref()))
         };
         all.iter()
             .map(|(record, source)| line(source).ok_or(format!("record {record} can't be exported")))
             .collect()
+    }
+
+    /// Finds what was left out, and runs the steps of proofs.
+    fn solve(&self, p: &Parsed, ty: &Term, value: Option<&Term>, budget: u64) -> Result<(Term, Option<Term>), Failure> {
+        let author = Reader { parsed: p, known: &|n| self.known(n) };
+        self.env.solve_steps(&p.levels, ty, value, budget, (&author, p.next.clone()))
     }
 
     /// Is this exact declaration already in force? Then there is nothing to record.
@@ -453,7 +459,7 @@ impl Engine {
         let fail = |f| self.report(p, f, budget);
         let levels = &p.levels;
         // Its result is only a proposal. All that follows checks it.
-        let (ty, value) = self.env.solve(levels, &ty, value.as_ref(), budget).map_err(fail)?;
+        let (ty, value) = self.solve(p, &ty, value.as_ref(), budget).map_err(fail)?;
 
         if let Some((goal_levels, goal)) = &goal {
             if goal_levels != levels {
@@ -566,7 +572,11 @@ impl Engine {
             }
         }
         let Some(n) = self.names.get(missing) else {
-            return at(refuse(name, "unknown-name", e.message, "Check the spelling, or declare it earlier in the file."));
+            let next = match syntax::elsewhere(missing) {
+                Some(step) => format!("If this is meant as a step of a proof: here, that is `{step}`."),
+                None => "Check the spelling, or declare it earlier in the file.".into(),
+            };
+            return at(refuse(name, "unknown-name", e.message, &next));
         };
         if let Some(ev) = &n.evidence {
             let how = format!("{}.", self.how_to_get(missing));
@@ -698,26 +708,40 @@ impl Engine {
                 .with("message", "the check ran out of steps, which says nothing about whether the text is right")
                 .with("next", "Split it into smaller theorems, whose proofs are never unfolded. If this used a small --budget, raise it."),
             Failure::Incomplete(goals) => {
-                let left_out = goals.iter().any(|g| g.left_out);
+                let any = |gap: Gap| goals.iter().any(|g| g.gap == gap);
+                let next = if any(Gap::Open) || any(Gap::NotFound) || any(Gap::Spent) {
+                    "Each goal needs a proof from what it has under `have`. Go to it with `| NAME` at the end of the steps, and go on from there. Where `auto` found nothing, that says nothing about whether the goal holds: split a variable, rewrite with an equation, or name facts that help, as in `auto f g`. The steps from `skipped` on were not run, since no other goal was left for them."
+                } else if any(Gap::LeftOut) {
+                    "The rest doesn't say what `left_out` is. Write it: the type of a variable as in `fun (x : A) => ...`, and an argument after `@`, which lets you write all arguments of a name, as in `@f A x`. A `_` there is worked out."
+                } else {
+                    "Replace each hole by a term of the wanted type."
+                };
                 let mut all: Vec<Json> = vec![];
                 for g in goals {
-                    let kind = if g.left_out { "left_out" } else { "hole" };
-                    let j = obj([
+                    let kind = match g.gap {
+                        Gap::Hole => "hole",
+                        Gap::LeftOut => "left_out",
+                        _ => "goal",
+                    };
+                    let mut j = obj([
                         (kind, (&*g.name).into()),
                         ("wanted", self.show_in(&g.ty, &g.context).into()),
                         ("have", self.context(&g.context)),
                     ]);
-                    let j = place(j, &g.path, p);
+                    match g.gap {
+                        Gap::NotFound => j = j.with("auto", "found nothing"),
+                        Gap::Spent => j = j.with("auto", "ran out of steps"),
+                        _ => {}
+                    }
+                    let mut j = place(j, &g.path, p);
+                    if let Some(step) = &g.skipped {
+                        j = j.with("skipped", place(obj([]), &vec![*step], p));
+                    }
                     // What was worked out may repeat a hole.
                     if !all.contains(&j) {
                         all.push(j);
                     }
                 }
-                let next = if left_out {
-                    "The rest doesn't say what `left_out` is. Write it: the type of a variable as in `fun (x : A) => ...`, and an argument after `@`, which lets you write all arguments of a name, as in `@f A x`. A `_` there is worked out."
-                } else {
-                    "Replace each hole by a term of the wanted type."
-                };
                 verdict("incomplete", name).with("goals", all).with("next", next)
             }
             Failure::Rejected(r) => {
@@ -736,8 +760,15 @@ impl Engine {
                             ("found", self.show_in(got, &r.context).into()),
                         ]));
                 }
+                if !r.open.is_empty() {
+                    j = j.with("open_goals", r.open.iter().map(|g| (&**g).into()).collect::<Vec<Json>>());
+                }
                 place(j.with("have", self.context(&r.context)), &r.path, p)
             }
+            Failure::Unreadable => match p.unread.take() {
+                Some(e) => self.syntax_error(name, e),
+                None => refuse(name, "internal", "a step can't be read", "Report this as a bug in Lunna."),
+            },
         }
     }
 
@@ -768,6 +799,15 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "not-a-proposition" => ("a theorem or evidence must state a Prop", "Use `def` for data, or state a Prop."),
         "hole-without-type" => ("nothing says what type this hole has", "Put the hole where a type is expected, such as an argument."),
         "goal-changed" => ("this does not state what the goal states", "Copy the goal's statement, shown in `expected`."),
+        "nothing-to-take" => ("this goal has no input to take", "`expected` is the goal. Take only as many names as it has inputs, such as x in `(x : A) -> B`."),
+        "nothing-to-split" => ("only a value of a data type can be split", "`found` is the type of this one. Split a variable or a proof whose type was declared with `data`."),
+        "cannot-split" => ("the goal makes no sense for all forms that this value can have", "Its type has a fixed index that the goal depends on. Use the recursor, such as `Nat.rec`, and write its motive."),
+        "not-an-equation" => ("rewriting needs a proof of an equation", "`found` is what this proves. An equation is a statement `Eq a b`."),
+        "nothing-to-rewrite" => ("the goal holds nothing like `found`", "`expected` is the goal. `rewrite <- h` goes from right to left. If the two sides only compute to the same, state the form that you need with `have`."),
+        "cannot-rewrite" => ("after this rewriting the goal would make no sense, since the type of something in it depends on what is replaced", "Rewrite before such a value comes in, or use `Eq.rec` and write its motive."),
+        "no-such-goal" => ("no goal of this name is open", "`open_goals` has the names. A goal is named after the constructor or the input that it is for."),
+        "nothing-left" => ("everything is shown already, so there is nothing for this step to do", "Remove this step and what comes after it."),
+        "goes-in-circles" => ("this would prove the goal by itself", "Give another proof."),
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
         "no-numbers" => ("numbers need a `Nat` with exactly the constructors `zero : Nat` and `succ : Nat -> Nat`, in this order", "Declare it like that, or count with your own constructors."),

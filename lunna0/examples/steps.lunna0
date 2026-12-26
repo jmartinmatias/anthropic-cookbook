@@ -1,0 +1,42 @@
+-- Proofs by steps: after `by` stands how to find the proof, and not the proof itself.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun k r => Nat.succ r) n
+def mul (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k r => add r m) n
+
+-- `split n` leaves a goal for each form of n. In the second, `ih` says that it holds for k.
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n
+  | zero auto
+  | succ k ih
+    rewrite ih
+    auto
+
+-- `auto` finds the small steps itself. More facts can stand after it.
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+
+theorem add_comm (m n : Nat) : Eq (add m n) (add n m) := by
+  split n
+  | zero auto zero_add
+  | succ k ih auto succ_add
+
+theorem add_assoc (a b c : Nat) : Eq (add (add a b) c) (add a (add b c)) := by
+  split c auto auto
+
+theorem mul_add (a b c : Nat) : Eq (mul a (add b c)) (add (mul a b) (mul a c)) := by
+  split c
+  | zero auto
+  | succ k ih
+    rewrite ih
+    auto add_assoc
+
+theorem mul_assoc (a b c : Nat) : Eq (mul (mul a b) c) (mul a (mul b c)) := by
+  split c
+  | zero auto
+  | succ k ih auto mul_add

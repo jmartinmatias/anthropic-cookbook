@@ -28,30 +28,35 @@ pub(super) struct Solver {
     types: HashMap<u32, Term>,
     /// Where each unknown of the text stands.
     places: BTreeMap<u32, Place>,
-    /// The answers in the order they were found, so that a try can be undone.
+    /// The answers in the order they were found, so that a try can be undone, and the
+    /// unknowns that turned up on the way.
     order: Vec<Found>,
     later: Vec<(Level, Level)>,
     stuck: Vec<Rc<Stuck>>,
     /// How many answers there were when `stuck` was last looked at.
     looked: usize,
     work: std::cell::Cell<u64>,
+    pub(super) next: Unread,
 }
 
 #[derive(Clone)]
 enum Found {
     Level(u32),
     Term(u32),
+    New(u32),
 }
 
 #[derive(Clone)]
-struct Place {
-    name: Rc<str>,
-    path: Path,
-    context: Context,
+pub(super) struct Place {
+    pub name: Rc<str>,
+    pub gap: Gap,
+    pub path: Path,
+    pub context: Context,
+    pub skipped: Option<Turn>,
 }
 
 /// An equation that waits for more answers, and where it came up.
-struct Stuck {
+pub(super) struct Stuck {
     a: Term,
     b: Term,
     context: Context,
@@ -59,7 +64,17 @@ struct Stuck {
     path: Path,
 }
 
-pub(super) type Mark = (usize, usize, usize);
+/// How much was known at some point: answers, and equations of both kinds.
+#[derive(Clone, Copy)]
+pub(super) struct Mark {
+    order: usize,
+    later: usize,
+    stuck: usize,
+    looked: usize,
+}
+
+/// The same with the equations themselves, for a try that looks at them again.
+pub(super) struct Saved(Mark, Vec<Rc<Stuck>>);
 
 impl Solver {
     fn get(&self, atom: &Shape) -> Option<Level> {
@@ -80,17 +95,22 @@ impl Solver {
         self.terms.get(&m)
     }
     pub(super) fn mark(&self) -> Mark {
-        (self.order.len(), self.later.len(), self.stuck.len())
+        Mark { order: self.order.len(), later: self.later.len(), stuck: self.stuck.len(), looked: self.looked }
     }
     pub(super) fn undo(&mut self, to: Mark) {
-        for found in self.order.drain(to.0..) {
+        for found in self.order.drain(to.order..) {
             match found {
                 Found::Level(m) => drop(self.levels.remove(&m)),
                 Found::Term(m) => drop(self.terms.remove(&m)),
+                Found::New(m) => {
+                    self.types.remove(&m);
+                    self.places.remove(&m);
+                }
             }
         }
-        self.later.truncate(to.1);
-        self.stuck.truncate(to.2);
+        self.later.truncate(to.later);
+        self.stuck.truncate(to.stuck);
+        self.looked = to.looked;
     }
     fn set(&mut self, m: u32, l: Level) {
         self.levels.insert(m, l);
@@ -151,7 +171,19 @@ impl Env {
         value: Option<&Term>,
         budget: u64,
     ) -> Result<(Term, Option<Term>), Failure> {
-        self.solve_counted(levels, ty, value, budget).map(|(ty, value, _)| (ty, value))
+        self.solve_counted(levels, ty, value, budget, None).map(|(ty, value, _)| (ty, value))
+    }
+
+    /// The same, where proofs by steps are read with the help of `author`.
+    pub fn solve_steps(
+        &self,
+        levels: &[Rc<str>],
+        ty: &Term,
+        value: Option<&Term>,
+        budget: u64,
+        author: (&dyn Author, Unread),
+    ) -> Result<(Term, Option<Term>), Failure> {
+        self.solve_counted(levels, ty, value, budget, Some(author)).map(|(ty, value, _)| (ty, value))
     }
 
     pub(super) fn solve_counted(
@@ -160,13 +192,18 @@ impl Env {
         ty: &Term,
         value: Option<&Term>,
         budget: u64,
+        author: Option<(&dyn Author, Unread)>,
     ) -> Result<(Term, Option<Term>, u64), Failure> {
         let whole = |t: &Term| !t.has_unknown_level() && !t.has_unknown();
         if whole(ty) && value.is_none_or(whole) {
             return Ok((ty.clone(), value.cloned(), 0));
         }
         let mut c = Checker::new(self, levels, budget);
-        c.solver = Some(Solver::default());
+        let mut solver = Solver::default();
+        if let Some((author, next)) = author {
+            (c.author, solver.next) = (Some(author), next);
+        }
+        c.solver = Some(solver);
         let (ty, value) = c.complete(ty, value).map_err(|f| c.explained(f))?;
         let solver = c.solver.take().unwrap().finish();
         if solver.spent() {
@@ -205,20 +242,22 @@ impl Checker<'_> {
                 }
                 c.prepare(v)?;
                 c.fit(v, Some(&ty))?;
+                let scripts = std::mem::take(&mut c.solver().next.scripts);
+                c.run_all(&scripts)?;
                 c.settle(v)
             })
         });
         Ok((ty, value.transpose()?))
     }
 
-    fn solver(&mut self) -> &mut Solver {
+    pub(super) fn solver(&mut self) -> &mut Solver {
         self.solver.as_mut().unwrap()
     }
 
     // ---- going through the text
 
     /// Gives every unknown in `t` its place, and a type that is unknown as well.
-    fn prepare(&mut self, t: &Term) -> Res<()> {
+    pub(super) fn prepare(&mut self, t: &Term) -> Res<()> {
         if !t.has_unknown() {
             return Ok(());
         }
@@ -227,7 +266,7 @@ impl Checker<'_> {
             Node::App(..) => {
                 let (head, args) = t.spine();
                 let here = self.path.len();
-                self.path.resize(here + args.len(), "fn");
+                self.path.resize(here + args.len(), "fn".into());
                 self.prepare(head)?;
                 for a in args {
                     self.path.pop();
@@ -245,11 +284,12 @@ impl Checker<'_> {
                 let scope: Vec<Term> = (0..self.ctx.len() as u32).rev().map(|i| Term::new(Node::Var(i))).collect();
                 let kind = over(Term::new(Node::Sort(Level::meta(m + TYPE))), &self.ctx);
                 let ty = over(Term::new(Node::Unknown(m + TYPE, "_".into())).apps(&scope), &self.ctx);
-                let place = Place { name: name.clone(), path, context };
+                let place = Place { name: name.clone(), gap: Gap::LeftOut, path, context, skipped: None };
                 let s = self.solver();
                 s.types.insert(m + TYPE, kind);
                 s.types.insert(*m, ty);
                 s.places.insert(*m, place);
+                s.order.push(Found::New(*m));
                 Ok(())
             }
             Node::Lam(x, dom, body) => {
@@ -267,7 +307,7 @@ impl Checker<'_> {
 
     /// Finds the type of `t`, and makes it the wanted one if there is one. This
     /// has the rules of `infer` and `check`, in an order that finds more.
-    fn fit(&mut self, t: &Term, want: Option<&Term>) -> Res<Term> {
+    pub(super) fn fit(&mut self, t: &Term, want: Option<&Term>) -> Res<Term> {
         if !t.has_unknown() {
             return match want {
                 Some(w) => self.check(t, w).map(|_| w.clone()),
@@ -313,7 +353,7 @@ impl Checker<'_> {
         }
     }
 
-    fn fit_sort(&mut self, t: &Term) -> Res<Level> {
+    pub(super) fn fit_sort(&mut self, t: &Term) -> Res<Level> {
         let ty = self.fit(t, None)?;
         let ty = self.whnf(&ty)?;
         match self.universe(&ty)? {
@@ -355,7 +395,7 @@ impl Checker<'_> {
                 }
             }
             let Node::Pi(_, dom, cod) = ty.node() else {
-                self.path.resize(here + n - 1 - i, "fn");
+                self.path.resize(here + n - 1 - i, "fn".into());
                 return Err(self.reject("not-a-function", None, Some(ty)));
             };
             if i >= scope {
@@ -386,7 +426,7 @@ impl Checker<'_> {
                 if turn {
                     self.look_again()?;
                 }
-                self.path.resize(here + n - 1 - i, "fn");
+                self.path.resize(here + n - 1 - i, "fn".into());
                 self.at("arg", |c| c.fit(a, Some(dom)))?;
                 self.path.truncate(here);
             }
@@ -396,7 +436,7 @@ impl Checker<'_> {
 
     fn type_of_head(&mut self, head: &Term, args: usize) -> Res<Term> {
         let here = self.path.len();
-        self.path.resize(here + args, "fn");
+        self.path.resize(here + args, "fn".into());
         let ty = if matches!(head.node(), Node::Unknown(..)) { self.infer(head) } else { self.fit(head, None) }?;
         self.path.truncate(here);
         Ok(ty)
@@ -420,6 +460,77 @@ impl Checker<'_> {
         if let (Some(s), Some(mark)) = (&mut self.solver, to) {
             s.undo(mark);
         }
+    }
+
+    pub(super) fn save(&self) -> Saved {
+        let s = self.solver.as_ref().unwrap();
+        Saved(s.mark(), s.stuck.clone())
+    }
+
+    pub(super) fn restore(&mut self, to: &Saved) {
+        self.undo(Some(to.0));
+        self.solver().stuck.clone_from(&to.1);
+    }
+
+    /// How many equations wait.
+    pub(super) fn waiting(&self) -> usize {
+        self.solver.as_ref().map_or(0, |s| s.stuck.len())
+    }
+
+    // ---- new unknowns, and answers that a step gives
+
+    /// Something of type `ty` that is still to be shown, both in this context.
+    pub(super) fn goal(&mut self, name: &Rc<str>, context: Context, ty: &Term) -> Res<u32> {
+        self.steps += (self.path.len() + context.len()) as u64;
+        self.tick()?;
+        let closed = context.iter().rev().fold(ty.clone(), |t, (x, ty)| Term::new(Node::Pi(x.clone(), ty.clone(), t)));
+        let place = Place { name: name.clone(), gap: Gap::Open, path: self.path.clone(), context, skipped: None };
+        let s = self.solver();
+        s.next.blanks += 1;
+        let m = s.next.blanks;
+        s.types.insert(m, closed);
+        s.places.insert(m, place);
+        s.order.push(Found::New(m));
+        Ok(m)
+    }
+
+    pub(super) fn fresh_level(&mut self) -> Level {
+        let s = self.solver();
+        s.next.levels += 1;
+        Level::meta(s.next.levels)
+    }
+
+    pub(super) fn is_open(&self, m: u32) -> bool {
+        self.solver.as_ref().is_some_and(|s| !s.terms.contains_key(&m))
+    }
+
+    pub(super) fn place_of(&mut self, m: u32) -> &mut Place {
+        self.solver().places.get_mut(&m).unwrap()
+    }
+
+    /// What goal m asks for, in its own context.
+    pub(super) fn wanted(&mut self, m: u32) -> Res<Term> {
+        let s = self.solver();
+        let (mut ty, n) = (s.types[&m].clone(), s.places[&m].context.len());
+        for _ in 0..n {
+            let Node::Pi(_, _, cod) = ty.node() else { break };
+            ty = cod.clone();
+        }
+        self.settled(&ty)
+    }
+
+    /// Answers goal m with `t`, which stands in this context: that of m, or a longer one.
+    pub(super) fn finish(&mut self, m: u32, t: &Term) -> Res<()> {
+        let t = self.settled(t)?;
+        if mentions(&t, m) {
+            return Err(self.reject("goes-in-circles", None, None));
+        }
+        self.steps += self.ctx.len() as u64;
+        let answer = self.ctx.iter().rev().fold(t, |t, (x, ty)| Term::new(Node::Lam(x.clone(), ty.clone(), t)));
+        let s = self.solver();
+        s.terms.insert(m, answer);
+        s.order.push(Found::Term(m));
+        Ok(())
     }
 
     /// If `a = b` is about an unknown: takes its answer from it, or lets it wait if
@@ -465,7 +576,8 @@ impl Checker<'_> {
         }
         let before = self.mark();
         let seen = self.attempt(f)?;
-        if self.mark() == before {
+        let same = |a: Mark, b: Mark| (a.order, a.later, a.stuck) == (b.order, b.later, b.stuck);
+        if self.mark().zip(before).is_none_or(|(a, b)| same(a, b)) {
             return Ok(seen);
         }
         self.undo(before);
@@ -528,7 +640,7 @@ impl Checker<'_> {
 
     /// Writes `t` as a function of `args`: each of them becomes a variable. None if
     /// another variable is left. `places` has the args that are variables already.
-    fn over(&mut self, t: &Term, args: &[&Term], places: &HashMap<u32, u32>, depth: u32) -> Res<Option<Term>> {
+    pub(super) fn over(&mut self, t: &Term, args: &[&Term], places: &HashMap<u32, u32>, depth: u32) -> Res<Option<Term>> {
         let var = |i: u32| Term::new(Node::Var(depth + args.len() as u32 - 1 - i));
         if places.len() < args.len() {
             for (i, a) in args.iter().enumerate().rev() {
@@ -634,16 +746,18 @@ impl Checker<'_> {
     /// Finds all that can be found, and puts it into `t`. What is missing after
     /// that is a goal, next to the holes that the author left on purpose.
     fn settle(&mut self, t: &Term) -> Res<Term> {
-        loop {
+        self.follow()?;
+        let s = self.solver();
+        // What a proof by steps still has to show may say what the rest is.
+        let open = |s: &Solver| s.places.iter().any(|(m, p)| p.gap != Gap::LeftOut && !s.terms.contains_key(m));
+        let unfinished = open(s);
+        while !unfinished && self.guess_one(&[true, false])? {
             self.follow()?;
-            if !self.guess_one()? {
-                break;
-            }
         }
-        let known = |s: &Solver, m: &u32| s.terms.contains_key(m);
         let s = self.solver();
         s.stuck.clear();
-        let missing: Vec<u32> = s.places.keys().filter(|m| !known(s, m)).copied().collect();
+        let missing = s.places.iter().filter(|(m, p)| !s.terms.contains_key(m) && (!unfinished || p.gap != Gap::LeftOut));
+        let missing: Vec<u32> = missing.map(|(m, _)| *m).collect();
         if missing.is_empty() {
             return self.settled(t);
         }
@@ -660,7 +774,7 @@ impl Checker<'_> {
                 let Node::Pi(_, _, cod) = ty.node() else { break };
                 ty = cod.clone();
             }
-            goals.push(Goal { name: place.name, left_out: true, path: place.path, context: place.context, ty });
+            goals.push(Goal { name: place.name, gap: place.gap, path: place.path, context: place.context, ty, skipped: place.skipped });
         }
         for g in &mut goals {
             g.ty = self.known(&g.ty);
@@ -670,7 +784,7 @@ impl Checker<'_> {
     }
 
     /// Uses new answers for as long as they lead to more.
-    fn follow(&mut self) -> Res<()> {
+    pub(super) fn follow(&mut self) -> Res<()> {
         while !self.solver().stuck.is_empty() && self.solver().looked < self.solver().order.len() {
             self.look_again()?;
         }
@@ -678,17 +792,16 @@ impl Checker<'_> {
     }
 
     /// Takes the first guess that all waiting equations agree with, the one that it
-    /// comes from included.
-    fn guess_one(&mut self) -> Res<bool> {
-        let (before, all) = (self.mark(), self.solver().stuck.clone());
-        for sure in [true, false] {
-            for k in &all {
-                self.steps += all.len() as u64;
-                if self.back(k, |c| c.guess(&k.a, &k.b, sure))? && self.attempt(Self::follow)?.is_some() {
+    /// comes from included. Whether that has to be `sure` is tried in this order.
+    pub(super) fn guess_one(&mut self, how: &[bool]) -> Res<bool> {
+        let before = self.save();
+        for sure in how {
+            for k in &before.1 {
+                self.steps += before.1.len() as u64;
+                if self.back(k, |c| c.guess(&k.a, &k.b, *sure))? && self.attempt(Self::follow)?.is_some() {
                     return Ok(true);
                 }
-                self.undo(before);
-                self.solver().stuck = all.clone();
+                self.restore(&before);
             }
         }
         Ok(false)
@@ -697,7 +810,7 @@ impl Checker<'_> {
     // ---- putting the answers in
 
     /// `t` with everything that is known so far.
-    fn settled(&mut self, t: &Term) -> Res<Term> {
+    pub(super) fn settled(&mut self, t: &Term) -> Res<Term> {
         let t = self.put_in(t, false, &mut HashMap::new())?;
         let Some(s) = self.solver.take() else { return Ok(t) };
         let r = self.replace_levels(&t, &|l| s.get(l));
@@ -705,7 +818,7 @@ impl Checker<'_> {
         r
     }
 
-    fn put_in(&mut self, t: &Term, tidy: bool, seen: &mut HashMap<*const Cell, (Term, Term)>) -> Res<Term> {
+    pub(super) fn put_in(&mut self, t: &Term, tidy: bool, seen: &mut HashMap<*const Cell, (Term, Term)>) -> Res<Term> {
         if !tidy && !t.has_unknown() {
             return Ok(t.clone());
         }
@@ -763,12 +876,16 @@ impl Checker<'_> {
             ("internal" | "not-a-function" | "not-a-type" | "wrong-record", Some(Node::Unknown(m, _))) => m & !TYPE,
             _ => return Failure::Rejected(r),
         };
+        // It may have come up in a try that was taken back.
+        if !self.solver().places.contains_key(&gap) {
+            return Failure::Rejected(r);
+        }
         self.gaps(&[gap])
     }
 }
 
 /// Is unknown m in `t`?
-fn mentions(t: &Term, m: u32) -> bool {
+pub(super) fn mentions(t: &Term, m: u32) -> bool {
     let mut found = false;
     if t.has_unknown() {
         t.visit(&mut |n| found |= matches!(n, Node::Unknown(k, _) if *k == m));

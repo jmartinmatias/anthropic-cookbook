@@ -8,11 +8,12 @@
 `harmless`: another check in the kernel stops the bug, so nothing false gets in.
 Exits with 0 if each bug ends as listed here.
 """
-import concurrent.futures, os, pathlib, queue, shutil, subprocess, sys, tempfile
+import concurrent.futures, os, pathlib, queue, re, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
 NUMBER, RECORD, QUOTIENT, FILL = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs", "src/kernel/fill.rs"
+STEPS, AUTO, SIMPLER = "src/kernel/steps.rs", "src/kernel/steps/auto.rs", "src/kernel/steps/simpler.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
     ("alarm", "a type may take itself as input", DATA, "if self.mentions(&input, block.own)? {", "if false {"),
@@ -72,6 +73,14 @@ BUGS = [
     ("start", "the search agrees to everything", FILL, "c.compare(a, b))? {\n            return Ok(r);", "c.compare(a, b))? {\n            return Ok(r || true);"),
     ("harmless", "the search forgets what is in scope", FILL, "places.get(&(i - depth)).map(|p| var(*p))", "Some(places.get(&(i - depth)).map_or(t.clone(), |p| var(*p)))"),
     ("harmless", "the search takes answers of the wrong type", FILL, "if agree == Some(false) {\n            self.undo(before);\n        }\n        Ok(agree != Some(false))", "let _ = (agree, before);\n        Ok(true)"),
+    # The same holds for proofs by steps. Here `steps.py` makes the comparison.
+    ("harmless", "auto says yes without a proof", AUTO, "            Some(false) => Some(Gap::NotFound),", "            Some(false) => None,"),
+    ("harmless", "auto forgets what still has to agree", AUTO, "            return Ok(self.waiting() <= how.waiting);", "            return Ok(true);"),
+    ("harmless", "rewrite shows the old goal", STEPS, "        let next = self.instantiate(&body, &[to], 0)?;", "        let next = self.instantiate(&body, &[from.clone()], 0)?;"),
+    ("harmless", "rewrite goes the wrong way", STEPS, "        let (from, to) = if back { (b, a) } else { (a, b) };\n        let mut found", "        let (from, to) = if back { (a, b) } else { (b, a) };\n        let mut found"),
+    ("harmless", "split loses a goal", STEPS, "                new.push(g);\n                minor", "                let _ = g;\n                minor"),
+    ("harmless", "use takes any type", STEPS, "                if self.agree(|c| c.equal(&ty, goal))? {", "                if self.agree(|c| c.equal(&ty, &ty))? {"),
+    ("harmless", "a goal shows less than it asks for", SIMPLER, "        let done = self.within(SIMPLER_BUDGET, |c| c.simplify(&t))?;", "        let done = Some(match t.node() { Node::Pi(_, _, b) if b.loose() == 0 => b.clone(), _ => t.clone() });"),
 ]
 
 
@@ -93,7 +102,15 @@ def plant_in(folder, bug, lean):
             shutil.copy(ROOT / part, folder / part)
     text = (folder / file).read_text()
     (folder / file).write_text(text.replace(old, new))
-    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", "fuzz"], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1", "CARGO_INCREMENTAL": "1"})
+    by_steps = file.startswith("src/kernel/steps")
+    what = ["--bin", "lunna"] if by_steps else ["--example", "fuzz"]
+    subprocess.run(["cargo", "build", "--release", "--quiet", *what], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1", "CARGO_INCREMENTAL": "1"})
+    if by_steps:
+        r = subprocess.run([sys.executable, "referee/steps.py", lean, "2", "400"], cwd=folder, capture_output=True, text=True)
+        if os.environ.get("SHOW"):
+            print(bug[1], r.stdout, r.stderr[-1500:])
+        # It may also stop since a step fails for no reason, which lets nothing false in.
+        return "alarm" if re.search("ALARMS [1-9]", r.stdout) else "harmless"
     found = "harmless"
     first = int(os.environ.get("SEED", 1))
     for seed in range(first, first + int(os.environ.get("SEEDS", 6))):

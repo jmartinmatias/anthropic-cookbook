@@ -37,7 +37,7 @@ pub struct Added {
 
 /// Types that were declared together, for later types that hold them.
 pub(super) struct Family {
-    params: usize,
+    pub(super) params: usize,
     /// Each type with its constructors.
     types: Vec<(Rc<str>, Vec<Rc<str>>)>,
 }
@@ -49,6 +49,14 @@ impl Family {
             [(_, all)] if all.len() == 1 => Some(all[0].clone()),
             _ => None,
         }
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &Rc<str>> {
+        self.types.iter().map(|(name, _)| name)
+    }
+
+    pub(super) fn constructors(&self, name: &str) -> &[Rc<str>] {
+        self.types.iter().find(|(t, _)| **t == *name).map_or(&[], |(_, all)| all)
     }
 }
 
@@ -225,7 +233,7 @@ impl Env {
 
     /// Finds the levels that are left out of a type, and checks the result.
     fn part(&self, levels: &[Rc<str>], ty: &Term, at: Path, left: &mut u64) -> Result<Term, Failure> {
-        let (ty, _, used) = self.solve_counted(levels, ty, None, *left).map_err(|f| relocate(f, &at))?;
+        let (ty, _, used) = self.solve_counted(levels, ty, None, *left, None).map_err(|f| relocate(f, &at))?;
         *left = left.saturating_sub(used);
         let mut c = Checker::new(self, levels, *left);
         c.path = at;
@@ -244,12 +252,12 @@ impl Env {
 /// The path of type k, or of its constructor i: `with` k times, and then `type`,
 /// or `constructor` and `next` i times.
 fn place(k: usize, constructor: Option<usize>) -> Path {
-    let mut p = vec!["with"; k];
+    let mut p = vec![Turn::To("with"); k];
     match constructor {
-        None => p.push("type"),
+        None => p.push("type".into()),
         Some(i) => {
-            p.push("constructor");
-            p.resize(k + i + 1, "next");
+            p.push("constructor".into());
+            p.resize(k + i + 1, "next".into());
         }
     }
     p
@@ -499,7 +507,7 @@ impl Checker<'_> {
                 return Err(self.reject("malformed-declaration", Some(wanted), Some(dom.clone())));
             }
             rest = self.instantiate(cod, std::slice::from_ref(p), 0)?;
-            self.path.push("codomain");
+            self.path.push("codomain".into());
         }
         Ok(rest)
     }
@@ -532,7 +540,7 @@ impl Checker<'_> {
         let written = k < block.own.len();
         self.path = raw.at;
         if written {
-            self.path.extend(block.params.iter().map(|_| "codomain"));
+            self.path.extend(block.params.iter().map(|_| Turn::To("codomain")));
         }
         let (mut fields, mut inner, mut rest) = (vec![], vec![], raw.ty);
         while let Some((x, next)) = self.open_written(&rest)? {
@@ -549,7 +557,7 @@ impl Checker<'_> {
             fields.push(x);
             rest = next;
             if written {
-                self.path.push("codomain");
+                self.path.push("codomain".into());
             }
         }
         match self.is_member(block, k, &rest)? {
