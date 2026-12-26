@@ -1,0 +1,15 @@
+-- Written by a person, then sealed. It says what counts as releasable.
+axiom Build : Type
+axiom build42 : Build
+axiom TestsPass : Build -> Prop
+axiom SizeOk : Build -> Prop
+axiom Releasable : Build -> Prop
+
+axiom release_rule :
+  (b : Build) -> TestsPass b -> SizeOk b -> Releasable b
+
+-- Facts that only a passing run of the named command can establish.
+evidence tests42 : TestsPass build42 by "sh build42/test.sh"
+evidence size42 : SizeOk build42 by "test $(wc -c < build42/app.sh) -lt 1000"
+
+goal ship42 : Releasable build42

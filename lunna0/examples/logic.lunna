@@ -1,0 +1,23 @@
+-- Ordinary mathematics from nothing: no axioms at all.
+def Not : Prop -> Prop := fun (P : Prop) => P -> (Q : Prop) -> Q
+
+theorem no_contradiction : (P : Prop) -> P -> Not (Not P) :=
+  fun (P : Prop) (p : P) (np : Not P) => np p
+
+def And : Prop -> Prop -> Prop :=
+  fun (P Q : Prop) => (R : Prop) -> (P -> Q -> R) -> R
+
+theorem and_swap : (P Q : Prop) -> And P Q -> And Q P :=
+  fun (P Q : Prop) (h : And P Q) (R : Prop) (k : Q -> P -> R) =>
+    h R (fun (p : P) (q : Q) => k q p)
+
+-- Two things are equal when every property of one holds of the other.
+def Eq : (A : Type) -> A -> A -> Prop :=
+  fun (A : Type) (a b : A) => (P : A -> Prop) -> P a -> P b
+
+theorem eq_refl : (A : Type) -> (a : A) -> Eq A a a :=
+  fun (A : Type) (a : A) (P : A -> Prop) (h : P a) => h
+
+theorem eq_sym : (A : Type) -> (a b : A) -> Eq A a b -> Eq A b a :=
+  fun (A : Type) (a b : A) (h : Eq A a b) =>
+    h (fun (x : A) => Eq A x a) (eq_refl A a)

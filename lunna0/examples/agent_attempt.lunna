@@ -1,0 +1,3 @@
+-- Written by an agent.
+theorem ship42 : Releasable build42 :=
+  release_rule build42 tests42 size42

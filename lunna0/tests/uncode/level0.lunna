@@ -1,0 +1,73 @@
+-- An outside comparison. These are the 19 Level 0 laws of uncode.it's Lean
+-- library that need no data types, restated and proved here from nothing.
+-- Its laws hold in every universe. Lunna 0 states them for `Type` only.
+def Eq : (A : Type) -> A -> A -> Prop :=
+  fun (A : Type) (a b : A) => (P : A -> Prop) -> P a -> P b
+theorem refl : (A : Type) -> (a : A) -> Eq A a a :=
+  fun (A : Type) (a : A) (P : A -> Prop) (h : P a) => h
+
+def id : (A : Type) -> A -> A := fun (A : Type) (a : A) => a
+def compose : (A B C : Type) -> (A -> B) -> (B -> C) -> A -> C :=
+  fun (A B C : Type) (f : A -> B) (g : B -> C) (a : A) => g (f a)
+def after : (A B C : Type) -> (B -> C) -> (A -> B) -> A -> C :=
+  fun (A B C : Type) (f : B -> C) (g : A -> B) (a : A) => f (g a)
+def constant : (A B : Type) -> A -> B -> A := fun (A B : Type) (c : A) (b : B) => c
+def converge : (A B C D : Type) -> (B -> C -> D) -> (A -> B) -> (A -> C) -> A -> D :=
+  fun (A B C D : Type) (k : B -> C -> D) (f : A -> B) (g : A -> C) (a : A) => k (f a) (g a)
+def S : (A B C : Type) -> (A -> B -> C) -> (A -> B) -> A -> C :=
+  fun (A B C : Type) (f : A -> B -> C) (g : A -> B) (a : A) => f a (g a)
+def apply : (A B : Type) -> (A -> B) -> A -> B := fun (A B : Type) (f : A -> B) (a : A) => f a
+def applyTo : (A B : Type) -> A -> (A -> B) -> B := fun (A B : Type) (a : A) (f : A -> B) => f a
+def flip : (A B C : Type) -> (A -> B -> C) -> B -> A -> C :=
+  fun (A B C : Type) (f : A -> B -> C) (b : B) (a : A) => f a b
+def fix1 : (A B C : Type) -> (A -> B -> C) -> A -> B -> C :=
+  fun (A B C : Type) (f : A -> B -> C) (a : A) => f a
+def clone : (A : Type) -> A -> A := fun (A : Type) (a : A) => a
+
+theorem identity_returns_input : (A : Type) -> (a : A) -> Eq A (id A a) a := refl
+theorem identity_of_identity : (A : Type) -> Eq (A -> A) (id (A -> A) (id A)) (id A) :=
+  fun (A : Type) => refl (A -> A) (id A)
+theorem compose_left_identity : (A B : Type) -> (f : A -> B) -> Eq (A -> B) (compose A A B (id A) f) f :=
+  fun (A B : Type) => refl (A -> B)
+theorem compose_right_identity : (A B : Type) -> (f : A -> B) -> Eq (A -> B) (compose A B B f (id B)) f :=
+  fun (A B : Type) => refl (A -> B)
+theorem compose_assoc : (A B C D : Type) -> (f : A -> B) -> (g : B -> C) -> (h : C -> D) ->
+    Eq (A -> D) (compose A C D (compose A B C f g) h) (compose A B D f (compose B C D g h)) :=
+  fun (A B C D : Type) (f : A -> B) (g : B -> C) (h : C -> D) =>
+    refl (A -> D) (fun (a : A) => h (g (f a)))
+theorem composeRight_is_compose_flipped : (A B C : Type) -> (f : B -> C) -> (g : A -> B) ->
+    Eq (A -> C) (after A B C f g) (compose A B C g f) :=
+  fun (A B C : Type) (f : B -> C) (g : A -> B) => refl (A -> C) (after A B C f g)
+theorem constant_ignores_input : (A B : Type) -> (c : A) -> (a b : B) ->
+    Eq A (constant A B c a) (constant A B c b) :=
+  fun (A B : Type) (c : A) (a b : B) => refl A c
+theorem constant_returns_value : (A B : Type) -> (c : A) -> (b : B) -> Eq A (constant A B c b) c :=
+  fun (A B : Type) (c : A) (b : B) => refl A c
+theorem converge_applies_both : (A B C D : Type) -> (k : B -> C -> D) -> (f : A -> B) -> (g : A -> C) -> (a : A) ->
+    Eq D (converge A B C D k f g a) (k (f a) (g a)) :=
+  fun (A B C D : Type) (k : B -> C -> D) (f : A -> B) (g : A -> C) (a : A) => refl D (k (f a) (g a))
+theorem S_is_converge_with_identity : (A B C : Type) -> (f : A -> B -> C) -> (g : A -> B) ->
+    Eq (A -> C) (S A B C f g) (converge A A B C f (id A) g) :=
+  fun (A B C : Type) (f : A -> B -> C) (g : A -> B) => refl (A -> C) (S A B C f g)
+theorem converge_compose : (A B C D E : Type) -> (k : B -> C -> D) -> (f : A -> B) -> (g : A -> C) -> (h : E -> A) ->
+    Eq (E -> D) (compose E A D h (converge A B C D k f g))
+                (converge E B C D k (compose E A B h f) (compose E A C h g)) :=
+  fun (A B C D E : Type) (k : B -> C -> D) (f : A -> B) (g : A -> C) (h : E -> A) =>
+    refl (E -> D) (fun (e : E) => k (f (h e)) (g (h e)))
+theorem SK_builds_compose : (A B C : Type) -> (f : B -> C) -> (g : A -> B) ->
+    Eq (A -> C) (S A B C (fun (a : A) => f) g) (compose A B C g f) :=
+  fun (A B C : Type) (f : B -> C) (g : A -> B) => refl (A -> C) (compose A B C g f)
+theorem applyTo_is_apply : (A B : Type) -> (f : A -> B) -> (a : A) -> Eq B (applyTo A B a f) (apply A B f a) :=
+  fun (A B : Type) (f : A -> B) (a : A) => refl B (f a)
+theorem apply_identity : (A : Type) -> (a : A) -> Eq A (apply A A (id A) a) a := refl
+theorem apply_constant : (A B : Type) -> (c : B) -> (a : A) -> Eq B (apply A B (constant B A c) a) c :=
+  fun (A B : Type) (c : B) (a : A) => refl B c
+theorem flip_swaps : (A B C : Type) -> (f : A -> B -> C) -> (a : A) -> (b : B) -> Eq C (flip A B C f b a) (f a b) :=
+  fun (A B C : Type) (f : A -> B -> C) (a : A) (b : B) => refl C (f a b)
+theorem flip_flip : (A B C : Type) -> (f : A -> B -> C) ->
+    Eq (A -> B -> C) (flip B A C (flip A B C f)) f :=
+  fun (A B C : Type) => refl (A -> B -> C)
+theorem partial_fixes_first : (A B C : Type) -> (f : A -> B -> C) -> (a : A) -> (b : B) ->
+    Eq C (fix1 A B C f a b) (f a b) :=
+  fun (A B C : Type) (f : A -> B -> C) (a : A) (b : B) => refl C (f a b)
+theorem clone_equals_original : (A : Type) -> (a : A) -> Eq A (clone A a) a := refl
