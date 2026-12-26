@@ -33,6 +33,8 @@ def name : P Name := do
   | "big.add" => return `Nat.add
   | "big.mul" => return `Nat.mul
   | "big.sub" => return `Nat.sub
+  | "big.div" => return `Nat.div
+  | "big.rest" => return `Nat.mod
   | w => return if kept.contains (w.takeWhile (· != '.')).toString then w.toName else `Lunna ++ w.toName
 
 def many (n : Nat) (p : P α) : P (List α) := (List.range n).mapM fun _ => p

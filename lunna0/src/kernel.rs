@@ -368,6 +368,7 @@ impl Env {
         let value = value.filter(|_| kind == Kind::Def).cloned();
         let role = value.as_ref().and_then(|v| self.recognize(ty, v));
         self.insert(name, Decl { value, assumptions, role, ..Decl::new(kind, levels, ty) });
+        self.grant(name);
         Ok(steps)
     }
 
@@ -462,6 +463,11 @@ impl Decl {
     /// The operation that the kernel computes at once for this definition.
     pub fn fast(&self) -> Option<&'static str> {
         self.role.as_ref().and_then(number::Role::operation)
+    }
+
+    /// The definition that is computed at once since this theorem was proved, and as what.
+    pub fn licence(&self) -> Option<(&str, &'static str)> {
+        self.role.as_ref().and_then(number::Role::licence)
     }
 
     /// If this is a recursor, how it computes: one rule for each constructor.

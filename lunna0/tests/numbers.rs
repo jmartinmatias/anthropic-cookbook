@@ -111,3 +111,81 @@ fn a_failed_calculation_shows_the_part_that_is_off() {
     assert_eq!(r[2].get("closes_goal"), Some(&Json::Bool(true)), "{}", r[2]);
     assert_eq!(e.status().get("done"), Some(&Json::Bool(true)));
 }
+
+const DIVISION: &str = include_str!("../examples/division.lunna0");
+const LICENCES: &str = include_str!("../referee/licences.lunna0");
+
+/// The numbers and proofs of the division example.
+fn proofs() -> &'static str {
+    &DIVISION[DIVISION.find("theorem chain").unwrap()..DIVISION.find("-- These need").unwrap()]
+}
+
+/// A theorem that says what division is, and rests on nothing, is a licence. All
+/// others in `licences.lunna0` are true, and look like one.
+#[test]
+fn only_a_proof_gives_a_licence() {
+    let mut e = Engine::default();
+    let mut given = vec![];
+    for (_, s) in syntax::split(&format!("{START}\n{}\n{LICENCES}", proofs())) {
+        let r = declare(&mut e, &s, DEFAULT_BUDGET);
+        assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
+        if let Some(l) = r.get("from_now_on") {
+            given.push(format!("{}: {} is {}", r.str("name").unwrap(), l.str("name").unwrap(), l.str("computes_as").unwrap()));
+        }
+    }
+    assert_eq!(
+        given,
+        ["div_is_division: div is division", "rest_is_rest: rest is remainder", "big.div_licence: big.div is division",
+         "big.rest_licence: big.rest is remainder", "div_or_7_licence: div_or_7 is division"]
+    );
+    let mut tries = 0;
+    let mut is = |claim: &str| {
+        tries += 1;
+        declare(&mut e, &format!("theorem t{tries} : {claim} := Eq.refl"), DEFAULT_BUDGET).str("verdict") == Some("admitted")
+    };
+    assert!(!is("Eq (div 1000000 7) 142858"));
+    assert!(!is("Eq (by_axiom 7 2) 3"));
+    assert!(!is("Eq (by_condition 7 2) 3"));
+    assert!(!is("Eq (by_relation 7 2) 3"));
+    assert!(!is("Eq (only_q_r 7 2) 3"));
+    assert!(!is("Eq (only_r_s 5 6) 0"));
+    assert!(!is("Eq (only_q_s 7 2) 3"));
+    assert!(!is("Eq (div_or_7 5 0) 0"));
+    assert!(is("Eq (div_or_7 5 0) 7"));
+}
+
+#[test]
+fn division_is_fast_once_it_is_proved() {
+    let claims = &DIVISION[DIVISION.find("-- These need").unwrap()..];
+    let mut e = Engine::default();
+    for (_, s) in syntax::split(DIVISION) {
+        let r = declare(&mut e, &s, DEFAULT_BUDGET);
+        assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
+    }
+    let r = declare(&mut e, "theorem t : Split 1999999 24 83333 8 := Split.rule Eq.refl Eq.refl", DEFAULT_BUDGET);
+    assert_eq!(r.get("differs_at").map(Json::to_string).unwrap(), r#"{"expected":"7","found":"8"}"#);
+    // The same without the licence.
+    let mut e = Engine::default();
+    let before = &DIVISION[..DIVISION.find("theorem div_is_division").unwrap()];
+    syntax::split(before).iter().for_each(|(_, s)| drop(declare(&mut e, s, DEFAULT_BUDGET)));
+    for (_, s) in &syntax::split(claims)[..3] {
+        let r = declare(&mut e, s, DEFAULT_BUDGET);
+        assert_eq!(r.str("verdict"), Some("limit"), "{r}");
+    }
+}
+
+/// What a run has shown may turn out false later, so that is no licence either.
+#[test]
+fn evidence_gives_no_licence() {
+    let mut e = Engine::default();
+    let says = "Eq (almost_mul (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q";
+    syntax::split(START).iter().for_each(|(_, s)| drop(declare(&mut e, s, DEFAULT_BUDGET)));
+    declare(&mut e, &format!("evidence tested : (q r s : Nat) -> {says} by \"true\""), DEFAULT_BUDGET);
+    let run = [("op", "run".into()), ("name", "tested".into()), ("command", "true".into()), ("exit", 0u64.into()), ("log_tail", "".into()), ("log_sha256", "".into())];
+    let r = e.apply(&obj(run)).unwrap();
+    assert_eq!(r.str("verdict"), Some("attested"), "{r}");
+    let r = declare(&mut e, &format!("theorem t (q r s : Nat) : {says} := tested q r s"), DEFAULT_BUDGET);
+    assert_eq!((r.str("verdict"), r.get("from_now_on")), (Some("admitted"), None), "{r}");
+    let r = declare(&mut e, "theorem u : Eq (almost_mul 7 2) 3 := Eq.refl", DEFAULT_BUDGET);
+    assert_eq!(r.str("code"), Some("type-mismatch"), "{r}");
+}

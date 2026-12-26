@@ -140,6 +140,18 @@ of that shape. Calculations are fast where the kernel finds a definition equal t
 addition, multiplication or subtraction. `check` then says so with `computes_as`. The name
 of the definition plays no part.
 
+Division can be written in many ways, so there the kernel asks for a proof. If a theorem
+says, in just this form,
+
+```
+theorem div_is_division (q r s : Nat) :
+    Eq (div (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q
+```
+
+and rests on no axiom and no evidence, then `div` is computed fast `from_now_on`. With r at
+the end instead of q, it is the remainder. r + s + 1 stands for any divisor but 0, and r for
+any rest below it. `examples/division.lunna0` has such a division, and the proofs.
+
 `"ab"` is a text: `String.ofList` around the list of `Char.ofNat 97` and `Char.ofNat 98`. So
 it needs `String`, `Char`, `List` and `Nat` as in `examples/paths.lunna0`. In quotes, `\"`,
 `\\`, `\n`, `\t` and `\r` are what they are in most languages, and `\u{e9}` is é. A character
@@ -152,6 +164,7 @@ follow the same rules, so a backslash in a command is written `\\`.
 | `examples/logic.lunna0` | logic without data types |
 | `examples/steps.lunna0` | arithmetic, proved by steps |
 | `examples/paths.lunna0` | a rule about texts: where an agent may write |
+| `examples/division.lunna0` | division, a proof that it is right, and a bill split fairly |
 | `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
 | `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
 
@@ -203,7 +216,8 @@ with levels, definitions, quotients, and data types with parameters and indices,
 hold each other. Any two proofs of one statement are equal, so nothing can depend on which
 was given.
 
-Still missing, and needed to read Mathlib: a reader for its files and fast division.
+Still missing, and needed to read Mathlib: a reader for its files, and fast powers and
+comparisons.
 
 Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
 that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
@@ -221,6 +235,9 @@ Lean has one quotient, so only `quotient Quot by Eq` can be compared. Lean's ker
 text for a `String` without a look at what `String` is, since its own library declares it.
 Here anyone can, so Lunna 0 looks, and `tests/texts.rs` checks that it does.
 
+`referee/licences.lunna0` has theorems that are true and look as if they said what division is.
+None of them may make its function fast.
+
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs. On a
 few data types that Lunna 0 refuses, Lean's kernel never ends. After five seconds the referee
@@ -229,8 +246,8 @@ counts these as "gave up" and goes on.
 `referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
 at a time and takes back what is refused. Lean agreed with all 1,967 proofs that this found.
 
-`referee/planted.py` checks that silence means something. It plants 75 bugs in copies of
-the kernel: 53 raise an alarm, 5 show because true things are refused, and 17 are stopped
+`referee/planted.py` checks that silence means something. It plants 85 bugs in copies of
+the kernel: 62 raise an alarm, 6 show because true things are refused, and 17 are stopped
 by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

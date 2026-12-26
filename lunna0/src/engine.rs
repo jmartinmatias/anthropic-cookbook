@@ -190,7 +190,7 @@ impl Engine {
     }
 
     /// Finds what was left out, and runs the steps of proofs.
-    fn solve(&self, p: &Parsed, ty: &Term, value: Option<&Term>, budget: u64) -> Result<(Term, Option<Term>), Failure> {
+    pub fn solve(&self, p: &Parsed, ty: &Term, value: Option<&Term>, budget: u64) -> Result<(Term, Option<Term>), Failure> {
         let author = Reader { parsed: p, known: &|n| self.known(n) };
         self.env.solve_steps(&p.levels, ty, value, budget, (&author, p.next.clone()))
     }
@@ -527,6 +527,9 @@ impl Engine {
         if let Some(op) = self.env.get(name).and_then(|d| d.fast()) {
             result = result.with("computes_as", op);
         }
+        if let Some((of, op)) = self.env.get(name).and_then(|d| d.licence()) {
+            result = result.with("from_now_on", obj([("name", of.into()), ("computes_as", op.into())]));
+        }
         Ok(result
             .with("closes_goal", goal.is_some())
             .with("steps", steps)
@@ -811,7 +814,7 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "nothing-to-rewrite" => ("the goal holds nothing like `found`", "`expected` is the goal. `rewrite <- h` goes from right to left. If the two sides only compute to the same, state the form that you need with `have`."),
         "cannot-rewrite" => ("after this rewriting the goal would make no sense, since the type of something in it depends on what is replaced", "Rewrite before such a value comes in, or use `Eq.rec` and write its motive."),
         "no-such-goal" => ("no goal of this name is open", "`open_goals` has the names. A goal is named after the constructor or the input that it is for."),
-        "nothing-left" => ("everything is shown already, so there is nothing for this step to do", "Remove this step and what comes after it."),
+        "nothing-left" => ("no goal is left, so there is nothing for this step to do", "Remove this step and what comes after it. If it is for a `_` in an earlier step, write `?name` there, since only that becomes a goal."),
         "goes-in-circles" => ("this would prove the goal by itself", "Give another proof."),
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),

@@ -35,6 +35,17 @@ BUGS = [
     ("alarm", "a letter has 16 bits", TEXT, "Number::small(c as u64)", "Number::small(c as u16 as u64)"),
     ("alarm", "texts of one length are equal", KERNEL, "(Node::Text(s), Node::Text(t)) => s == t,", "(Node::Text(s), Node::Text(t)) => s.len() == t.len(),"),
     ("alarm", "a text fits any type", KERNEL, "Node::Text(_) => self.infer_text(),", 'Node::Text(_) => Ok(Term::new(Node::Const("False".into(), [].into()))),'),
+    ("alarm", "a licence may rest on an axiom", NUMBER, " || !d.assumptions.is_empty()", ""),
+    ("alarm", "a licence may be about any relation", NUMBER, " && Checker::new(self, &[], MATCH_BUDGET).is_equality(eq).unwrap_or(false)", ""),
+    ("alarm", "a licence may have a condition", NUMBER, " || !over.iter().all(is_nat)", ""),
+    ("alarm", "a licence may be for q = r only", NUMBER, "q == r || ", ""),
+    ("alarm", "a licence may be for q = s only", NUMBER, "q == s || ", ""),
+    ("alarm", "a licence may be for r = s only", NUMBER, " || r == s", ""),
+    ("alarm", "whatever is no quotient is the rest", NUMBER, "else if answer == r { Op::Rest } else { return None }", "else { Op::Rest }"),
+    ("alarm", "a licence counts for 0 as well", NUMBER, "None => return Ok(None),\n            },", "None => Some(Number(vec![])),\n            },"),
+    ("alarm", "a division gives one too many", NUMBER, "right.then_some((times, rest))", "right.then_some((times.add(&Number::small(1))?, rest))"),
+    # Dividing is checked by multiplying, so with this one it only takes longer.
+    ("harmless", "a digit that is too large stays", NUMBER, "while borrow < 0 {", "while borrow < -9 {"),
     ("alarm", "zero is any other thing", NUMBER, "(Node::Const(c, _), None) => Ok(*c == name),", "(_, None) => { let _ = &name; Ok(true) }"),
     ("alarm", "numbers fit any data type", NUMBER, "_ => Err(self.reject(\"no-numbers\", None, None)),", "_ => Ok(constant(t)),"),
     ("alarm", "any two things of one type are equal", KERNEL, "if level.never_zero() {\n            return Ok(Some(false));", "if level.never_zero() {\n            return Ok(Some(true));"),
@@ -83,7 +94,7 @@ BUGS = [
     ("harmless", "a constructor may leave out indices", DATA, "args.len() != params.len() + member.indices.len()", "args.len() < params.len()"),
     # What the search comes up with is checked, so no bug in it can raise an alarm.
     ("harmless", "what was left out may be missing in the end", KERNEL, "t.has_hole() || t.has_unknown();", "t.has_hole();"),
-    ("harmless", "the search agrees to everything", FILL, "c.compare(a, b))? {\n            return Ok(r);", "c.compare(a, b))? {\n            return Ok(r || true);"),
+    ("start", "the search agrees to everything", FILL, "c.compare(a, b))? {\n            return Ok(r);", "c.compare(a, b))? {\n            return Ok(r || true);"),
     ("harmless", "the search forgets what is in scope", FILL, "let Some(value) = self.value_of(i - depth)? else { return Ok(None) };", "let Some(value) = self.value_of(i - depth)? else { return Ok(Some(t.clone())) };"),
     ("harmless", "the search takes answers of the wrong type", FILL, "if agree == Some(false) {\n            self.undo(before);\n        }\n        Ok(agree != Some(false))", "let _ = (agree, before);\n        Ok(true)"),
     # The same holds for proofs by steps. Here `steps.py` makes the comparison.
@@ -107,7 +118,7 @@ def plant(bug, lean, folders):
 
 def plant_in(folder, bug, lean):
     _, _, file, old, new = bug
-    for part in ["src", "referee", "Cargo.toml", "Cargo.lock"]:
+    for part in ["src", "referee", "examples", "Cargo.toml", "Cargo.lock"]:
         # Every file gets today's time, so that cargo sees the last bug go.
         if (ROOT / part).is_dir():
             shutil.copytree(ROOT / part, folder / part, copy_function=shutil.copy, dirs_exist_ok=True)

@@ -6,6 +6,9 @@
 //! Fast arithmetic needs no trust in a name such as `add`. When a definition is
 //! admitted, the kernel compares it with the textbook one, by the same `equal`
 //! that decides everything else. Only if they are equal may it skip the counting.
+//!
+//! Division can be written in too many ways for that. There, the kernel asks for a
+//! proof: a theorem that says what division is, and rests on nothing. See `licence`.
 use super::*;
 
 /// Lowest part first, with no zeros at the end.
@@ -86,6 +89,55 @@ impl Number {
         }
         Number::trim(out)
     }
+    /// How many times b goes into this, and what is left. None if b is 0.
+    pub fn divide(&self, b: &Number) -> Option<(Number, Number)> {
+        // By hand, with digits up to 2^32. First, both are made larger by the same
+        // factor, so that the first digit of b is at least half of what it can be.
+        let factor = 1u64 << b.0.last()?.leading_zeros();
+        let (mut rest, large) = (self.scaled(factor), b.scaled(factor));
+        let len = b.0.len();
+        let first = large[len - 1] as u64;
+        let mut times = vec![0u32; self.0.len()];
+        for i in (0..(self.0.len() + 1).saturating_sub(len)).rev() {
+            // The first digits say how often b fits here, or up to 2 more than that.
+            let mut digit = ((rest[i + len] as u64) << 32 | rest[i + len - 1] as u64) / first;
+            digit = digit.min(u32::MAX as u64);
+            let (mut carry, mut borrow) = (0u64, 0i64);
+            for j in 0..=len {
+                carry += digit * large[j] as u64;
+                let v = rest[i + j] as i64 - (carry as u32) as i64 + borrow;
+                rest[i + j] = v as u32;
+                (carry, borrow) = (carry >> 32, v >> 32);
+            }
+            while borrow < 0 {
+                digit -= 1;
+                let mut carry = 0u64;
+                for j in 0..=len {
+                    carry += rest[i + j] as u64 + large[j] as u64;
+                    rest[i + j] = carry as u32;
+                    carry >>= 32;
+                }
+                borrow += carry as i64;
+            }
+            times[i] = digit as u32;
+        }
+        let times = Number::trim(times)?;
+        let rest = self.sub(&times.mul(b)?);
+        // Nobody has to believe the lines above: this is what it means to divide.
+        let right = times.mul(b)?.add(&rest)? == *self && b.sub(&rest) != Number(vec![]);
+        right.then_some((times, rest))
+    }
+    /// All digits times `by`, which is below 2^32, with one digit more.
+    fn scaled(&self, by: u64) -> Vec<u32> {
+        let mut carry = 0;
+        let mut out: Vec<u32> = vec![];
+        for i in 0..=self.0.len() {
+            carry += self.part(i) * by;
+            out.push(carry as u32);
+            carry >>= 32;
+        }
+        out
+    }
     fn part(&self, i: usize) -> u64 {
         self.0.get(i).copied().unwrap_or(0) as u64
     }
@@ -117,8 +169,10 @@ pub(super) enum Role {
     Type { zero: Rc<str>, succ: Rc<str> },
     Zero(Rc<str>),
     Succ(Rc<str>),
-    /// A definition that is equal to the textbook one.
+    /// A definition that is equal to the textbook one, or that has a licence.
     Fast(Op, Rc<str>),
+    /// A theorem that is the licence for a definition.
+    Licence(Op, Rc<str>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -126,16 +180,28 @@ pub(super) enum Op {
     Add,
     Mul,
     Sub,
+    Div,
+    Rest,
+}
+
+impl Op {
+    fn name(self) -> &'static str {
+        match self {
+            Op::Add => "addition",
+            Op::Mul => "multiplication",
+            Op::Sub => "subtraction",
+            Op::Div => "division",
+            Op::Rest => "remainder",
+        }
+    }
 }
 
 impl Role {
     pub(super) fn operation(&self) -> Option<&'static str> {
-        match self {
-            Role::Fast(Op::Add, _) => Some("addition"),
-            Role::Fast(Op::Mul, _) => Some("multiplication"),
-            Role::Fast(Op::Sub, _) => Some("subtraction"),
-            _ => None,
-        }
+        if let Role::Fast(op, _) = self { Some(op.name()) } else { None }
+    }
+    pub(super) fn licence(&self) -> Option<(&str, &'static str)> {
+        if let Role::Licence(op, of) = self { Some((of, op.name())) } else { None }
     }
 }
 
@@ -214,6 +280,72 @@ impl Env {
         })?;
         Some(Role::Fast(op, t.clone()))
     }
+
+    /// Does a theorem say what division is? It has to be, for a definition f,
+    /// `(q r s : T) -> Eq (f (add (mul (succ (add r s)) q) r) (succ (add r s))) q`,
+    /// or the same with r at the end, for the remainder. `r + s + 1` is any divisor but
+    /// 0, with any r below it, so this leaves one choice only for each f a b.
+    ///
+    /// Then f a b is that number, whether or not anybody has counted it out, and the
+    /// kernel may say so at once. If the theorem rested on an axiom, that could be false.
+    pub(super) fn licence(&self, ty: &Term) -> Option<(Op, Rc<str>, Rc<str>)> {
+        let mut inside = ty;
+        let mut over = vec![];
+        while let Node::Pi(_, a, b) = inside.node() {
+            over.push(a);
+            inside = b;
+        }
+        let (head, args) = inside.spine();
+        let (Node::Const(eq, levels), [t, left, right]) = (head.node(), &args[..]) else { return None };
+        let Node::Const(nat, _) = t.node() else { return None };
+        let is_nat = |t: &&Term| matches!(t.node(), Node::Const(c, _) if c == nat);
+        // With anything else there, such as a proof, it would hold under a condition only.
+        if !matches!(self.role(nat), Some(Role::Type { .. })) || !over.iter().all(is_nat) {
+            return None;
+        }
+        let two = |t: &Term, op: Op| match t.spine() {
+            (f, args) if args.len() == 2 => match f.node() {
+                Node::Const(c, _) if self.role(c) == Some(&Role::Fast(op, nat.clone())) => {
+                    Some((args[0].clone(), args[1].clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let any = |t: &Term| if let Node::Var(i) = t.node() { Some(*i) } else { None };
+        // `succ (add r s)`, as r and s.
+        let divisor = |t: &Term| {
+            let Node::App(f, sum) = t.node() else { return None };
+            let Node::Const(c, _) = f.node() else { return None };
+            let (r, s) = two(sum, Op::Add).filter(|_| self.role(c) == Some(&Role::Succ(nat.clone())))?;
+            Some((any(&r)?, any(&s)?))
+        };
+        let (f, args) = left.spine();
+        let (Node::Const(f, _), [a, b]) = (f.node(), &args[..]) else { return None };
+        let (r, s) = divisor(b)?;
+        let (rounds, left_over) = two(a, Op::Add)?;
+        let (round, q) = two(&rounds, Op::Mul)?;
+        let q = any(&q)?;
+        if any(&left_over)? != r || divisor(&round)? != (r, s) || q == r || q == s || r == s {
+            return None;
+        }
+        let answer = any(right)?;
+        let op = if answer == q { Op::Div } else if answer == r { Op::Rest } else { return None };
+        let free = self.get(f).is_some_and(|d| d.kind == Kind::Def && d.levels.is_empty() && d.role.is_none());
+        let equal = levels[..] == [Level::num(1)] && Checker::new(self, &[], MATCH_BUDGET).is_equality(eq).unwrap_or(false);
+        (free && equal).then(|| (op, f.clone(), nat.clone()))
+    }
+
+    /// Lets the kernel compute what a theorem is a licence for.
+    pub(super) fn grant(&mut self, theorem: &str) {
+        let d = &self.decls[theorem];
+        if d.kind != Kind::Theorem || !d.assumptions.is_empty() {
+            return;
+        }
+        let Some((op, f, nat)) = self.licence(&d.ty) else { return };
+        self.decls.get_mut(&f).unwrap().role = Some(Role::Fast(op, nat));
+        self.decls.get_mut(theorem).unwrap().role = Some(Role::Licence(op, f));
+    }
 }
 
 impl Checker<'_> {
@@ -277,9 +409,18 @@ impl Checker<'_> {
         let Some(Role::Fast(op, ty)) = self.env.role(name) else { return Ok(None) };
         let Some(b) = self.number(b)? else { return Ok(None) };
         let Some(a) = self.number(a)? else { return Ok(None) };
-        self.steps += if *op == Op::Mul { a.cost() * b.cost() * 4 } else { a.cost() + b.cost() };
+        self.steps += match op {
+            Op::Add | Op::Sub => a.cost() + b.cost(),
+            Op::Mul => a.cost() * b.cost() * 4,
+            Op::Div | Op::Rest => a.cost() * b.cost() * 16,
+        };
         self.tick()?;
         let n = match op {
+            // The licence says nothing about 0, so that is left to the definition.
+            Op::Div | Op::Rest => match a.divide(&b) {
+                Some((times, rest)) => Some(if *op == Op::Div { times } else { rest }),
+                None => return Ok(None),
+            },
             Op::Add => a.add(&b),
             Op::Mul => a.mul(&b),
             Op::Sub => Some(a.sub(&b)),
@@ -311,6 +452,8 @@ mod tests {
                 assert_eq!(x.mul(&y).unwrap().to_string(), (p * q).to_string());
                 assert_eq!(x.sub(&y).to_string(), p.saturating_sub(q).to_string());
                 assert_eq!(x == y, a == b);
+                let parts = x.divide(&y).map(|(q, r)| (q.to_string(), r.to_string()));
+                assert_eq!(parts, a.checked_div(b).map(|q| (q.to_string(), (a % b).to_string())));
             }
             assert_eq!(Number::parse(&a.to_string()), Some(Number::small(a)));
         }

@@ -1,0 +1,108 @@
+-- Division: how to count it out, and a proof that this is right. From the proof on, the
+-- kernel computes it like a pocket calculator, also for numbers with hundreds of digits.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def mul (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ r => add r m) n
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.rec (fun _ => Nat) 0 (fun k _ => k) r) n
+
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem add_comm (m n : Nat) : Eq (add m n) (add n m) := by
+  split n
+  | zero auto zero_add
+  | succ k ih auto succ_add
+theorem add_assoc (a b c : Nat) : Eq (add (add a b) c) (add a (add b c)) := by
+  split c auto auto
+
+-- Hands out n coins, one by one, in rounds of k + 1. `left` is how many more fit in this
+-- round, and `full` how many rounds are done.
+def rounds (k n : Nat) : Nat -> Nat -> Nat :=
+  Nat.rec (fun _ => Nat -> Nat -> Nat)
+    (fun full left => full)
+    (fun _ more full left => Nat.rec (fun _ => Nat) (more (Nat.succ full) k) (fun fewer _ => more full fewer) left)
+    n
+
+-- What is divided by 0 gives 0, as in Lean.
+def div (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => rounds k m 0 k) n
+def rest (m n : Nat) : Nat := sub m (mul n (div m n))
+
+-- r coins fit in a round that has room for them, and in one that has room for just them.
+theorem they_fit (k n r left full : Nat) : Eq (rounds k (add n r) full (add left r)) (rounds k n full left) := by
+  split r auto auto
+theorem they_fill (k n r full : Nat) : Eq (rounds k (add n r) full r) (rounds k n full 0) := by
+  split r auto auto
+
+-- r + s + 1 coins are one round, wherever in a round one starts.
+theorem one_round (r s n full : Nat) :
+    Eq (rounds (add r s) (add n (Nat.succ (add r s))) full s) (rounds (add r s) n (Nat.succ full) s) := by
+  have first : Eq (add n (Nat.succ (add r s))) (add (Nat.succ (add n r)) s)
+  | first auto add_assoc succ_add
+  have last : Eq (rounds (add r s) (add n r) (Nat.succ full) (add s r)) (rounds (add r s) n (Nat.succ full) s)
+  | last use they_fit
+  rewrite first
+  rewrite they_fill
+  rewrite <- last
+  rewrite add_comm s r
+  auto
+
+theorem many_rounds (r s q : Nat) :
+    (full : Nat) -> Eq (rounds (add r s) (mul (Nat.succ (add r s)) q) full s) (add full q) := by
+  split q
+  | zero auto
+  | succ q ih
+    take full
+    use chain (one_round r s _ full) (chain (ih (Nat.succ full)) (succ_add full q))
+
+-- q rounds of r + s + 1 coins, and r more. That is every number there is, for every divisor
+-- but 0, so there is no way to be wrong about any of them.
+theorem div_is_division (q r s : Nat) :
+    Eq (div (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) q := by
+  have full_rounds : Eq (rounds (add r s) (mul (Nat.succ (add r s)) q) 0 s) q
+  | full_rounds use chain (many_rounds r s q 0) (zero_add q)
+  have same : Eq (rounds (add r s) (add (mul (Nat.succ (add r s)) q) r) 0 (add s r)) q
+  | same use chain (they_fit _ _ r s 0) full_rounds
+  use chain ?turn same
+  rewrite add_comm s r
+  auto
+
+-- The rest: what is left over.
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+theorem sub_of_sum (m n : Nat) : Eq (sub (add m n) m) n := by
+  split m
+  | zero auto zero_add
+  | succ k ih
+    rewrite succ_add
+    use chain (sub_succ _ k) ih
+theorem rest_is_rest (q r s : Nat) :
+    Eq (rest (add (mul (Nat.succ (add r s)) q) r) (Nat.succ (add r s))) r := by
+  let d := Nat.succ (add r s)
+  have what : Eq (rest (add (mul d q) r) d) (sub (add (mul d q) r) (mul d (div (add (mul d q) r) d)))
+  | what auto
+  use chain what
+  rewrite div_is_division
+  use sub_of_sum
+
+-- These need no counting any more. Without the proofs, they would run out of steps.
+theorem fair_share : Eq (div 1000000 7) 142857 := Eq.refl
+theorem left_over : Eq (rest 1000000 7) 1 := Eq.refl
+theorem large :
+    Eq (div 121932631137021795226185032733622923332237463801111263526900 987654321098765432109876543210)
+      123456789012345678901234567890 := Eq.refl
+
+-- An agent has to split a bill in cents among some people, so that nothing is lost.
+data Split (bill people share extra : Nat) : Prop
+| rule : Eq share (div bill people) -> Eq extra (rest bill people) -> Split bill people share extra
+
+theorem plan : Split 1999999 24 83333 7 := Split.rule Eq.refl Eq.refl
