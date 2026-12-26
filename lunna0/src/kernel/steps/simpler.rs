@@ -18,7 +18,7 @@ impl Checker<'_> {
 
     fn simplify(&mut self, t: &Term) -> Res<Term> {
         self.tick()?;
-        let t = &self.beta(t)?;
+        let t = &self.beta_with(t, false)?;
         Ok(match t.node() {
             Node::Lam(x, d, b) => {
                 let d = self.simplify(d)?;
@@ -29,6 +29,11 @@ impl Checker<'_> {
                 let d = self.simplify(d)?;
                 let b = self.under(x, &d, |c| c.simplify(b))?;
                 Term::new(Node::Pi(x.clone(), d, b))
+            }
+            Node::Let(x, ty, value, b) => {
+                let (ty, value) = (self.simplify(ty)?, self.simplify(value)?);
+                let b = self.under_let(x, &ty, &value, |c| c.simplify(b))?;
+                Term::new(Node::Let(x.clone(), ty, value, b))
             }
             Node::Part(of, i, a) => {
                 let a = self.simplify(a)?;
@@ -96,7 +101,7 @@ impl Checker<'_> {
         let first: Vec<Term> = args[..n].iter().map(|a| (*a).clone()).collect();
         let opened = self.instantiate(&body, &first, 0)?;
         let Some(next) = self.iota(&opened)? else { return Ok(None) };
-        let next = self.beta(&next)?;
+        let next = self.beta_with(&next, false)?;
         let call = Call { rec: opened.clone(), shared: r.shared, function: head.clone(), args: first, changes };
         let Some(next) = self.folded(&next, &call, 0)? else { return Ok(None) };
         Ok(Some(next.apps(args[n..].iter().copied())))
@@ -140,20 +145,8 @@ impl Checker<'_> {
             }
             return Ok(Some(call.function.clone().apps(&now).apps(&all[inner.len()..])));
         }
-        let head = match head.node() {
-            Node::Lam(x, d, b) | Node::Pi(x, d, b) => {
-                let Some(d) = self.folded(d, call, depth)? else { return Ok(None) };
-                let Some(b) = self.folded(b, call, depth + 1)? else { return Ok(None) };
-                let make = if matches!(head.node(), Node::Lam(..)) { Node::Lam } else { Node::Pi };
-                Term::new(make(x.clone(), d, b))
-            }
-            Node::Part(of, i, a) => {
-                let Some(a) = self.folded(a, call, depth)? else { return Ok(None) };
-                Term::new(Node::Part(of.clone(), *i, a))
-            }
-            _ => head.clone(),
-        };
-        Ok(Some(head.apps(&all)))
+        let head = map_if(head, |part, under| self.folded(part, call, depth + under))?;
+        Ok(head.map(|head| head.apps(&all)))
     }
 }
 

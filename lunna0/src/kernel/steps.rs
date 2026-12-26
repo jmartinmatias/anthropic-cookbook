@@ -9,6 +9,7 @@
 //!   - `split x`      it is the recursor of x's type, with a goal for each constructor;
 //!   - `rewrite h`    replaces one side of the equation h by the other;
 //!   - `have h : T`   shows T first, and then goes on with it;
+//!   - `let x := t`   makes x a short name for t;
 //!   - `auto`         searches: it tries the steps above on its own;
 //!   - `| name x y`   goes to the goal of this name, and names what is new there.
 use super::fill::mentions;
@@ -31,6 +32,8 @@ pub enum Does {
     Rewrite(bool),
     /// Its name, and its proof if that is given at once.
     Have(Rc<str>, Option<u32>),
+    /// Its name, and its type if that is given. The term is what the name is for.
+    Let(Rc<str>, Option<u32>),
     Auto(Vec<u32>),
     Case(Rc<str>, Vec<Rc<str>>),
 }
@@ -183,6 +186,7 @@ impl<'e> Checker<'e> {
                 Ok(all)
             })?,
             Does::Have(name, value) => self.inside(g.m, at, |c, goal| c.have(&g, step.at, name, *value, goal))?,
+            Does::Let(name, ty) => self.inside(g.m, at, |c, goal| c.name(&g, step.at, name, *ty, goal))?,
         };
         open.splice(i..=i, new);
         Ok(())
@@ -204,10 +208,10 @@ impl<'e> Checker<'e> {
     }
 
     /// One more variable, until the goal is left.
-    fn enter(&mut self, name: Rc<str>, ty: Term) {
+    fn enter(&mut self, x: Local) {
         self.last_ctx_id += 1;
         self.ctx_id = self.last_ctx_id;
-        self.ctx.push((name, ty));
+        self.ctx.push(x);
     }
 
     /// Runs `f`, and takes back all that it did if it fails.
@@ -258,7 +262,7 @@ impl<'e> Checker<'e> {
     /// The term with this number, as it reads here, with its holes and blocks of steps.
     fn read(&mut self, words: u32) -> Res<(Term, Vec<Open>, Vec<(u32, u32)>)> {
         let Some(author) = self.author else { return Err(self.reject("internal", None, None)) };
-        let names: Vec<Rc<str>> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
+        let names: Vec<Rc<str>> = self.ctx.iter().map(|x| x.name.clone()).collect();
         let mut next = std::mem::take(&mut self.solver().next);
         next.size = names.len() as u64;
         let t = author.read(words, &names, &mut next);
@@ -318,7 +322,7 @@ impl<'e> Checker<'e> {
 
     /// A name for a new variable.
     fn unused(&self, name: &str) -> Rc<str> {
-        another(if name == "_" { "h" } else { name }, |n| self.ctx.iter().any(|(x, _)| **x == *n))
+        another(if name == "_" { "h" } else { name }, |n| self.ctx.iter().any(|x| *x.name == *n))
     }
 
     // ---- | name x y
@@ -327,7 +331,7 @@ impl<'e> Checker<'e> {
         let (first, count) = g.new;
         let place = self.place_of(g.m);
         for (x, name) in place.context[first..first + count].iter_mut().zip(names) {
-            x.0 = name.clone();
+            x.name = name.clone();
         }
         let mut g = Open { aside: false, ..g.clone() };
         if names.len() > count {
@@ -341,18 +345,21 @@ impl<'e> Checker<'e> {
     /// Without names: all inputs that are in sight.
     fn take_inputs(&mut self, g: &Open, goal: &Term, names: &[Rc<str>]) -> Res<Open> {
         let (mut goal, mut taken) = (goal.clone(), 0);
+        let in_sight = |goal: &Term| matches!(goal.node(), Node::Pi(..) | Node::Let(..));
         loop {
-            let more = if names.is_empty() { taken == 0 || matches!(goal.node(), Node::Pi(..)) } else { taken < names.len() };
+            let more = if names.is_empty() { taken == 0 || in_sight(&goal) } else { taken < names.len() };
             if !more {
                 break;
             }
-            let shape = if matches!(goal.node(), Node::Pi(..)) { goal.clone() } else { self.whnf(&goal)? };
-            let Node::Pi(x, dom, cod) = shape.node() else {
-                return Err(self.reject("nothing-to-take", Some(goal), None));
+            let shape = if in_sight(&goal) { goal.clone() } else { self.whnf(&goal)? };
+            let (x, ty, value, rest) = match shape.node() {
+                Node::Pi(x, dom, rest) => (x, dom, None, rest),
+                Node::Let(x, ty, value, rest) => (x, ty, Some(value.clone()), rest),
+                _ => return Err(self.reject("nothing-to-take", Some(goal), None)),
             };
             let name = names.get(taken).cloned().unwrap_or_else(|| self.unused(x));
-            self.enter(name, dom.clone());
-            goal = cod.clone();
+            self.enter(Local { name, ty: ty.clone(), value });
+            goal = rest.clone();
             taken += 1;
         }
         let (rest, new) = self.needs(&g.name, &goal)?;
@@ -399,12 +406,17 @@ impl<'e> Checker<'e> {
 
     // ---- have h : T
 
-    fn have(&mut self, g: &Open, words: u32, name: &Rc<str>, value: Option<u32>, goal: &Term) -> Res<Vec<Open>> {
-        let (ty, mut new, scripts) = self.read(words)?;
+    fn read_type(&mut self, words: u32) -> Res<(Term, Vec<Open>)> {
+        self.path = vec![Turn::Words(words)];
+        let (ty, new, scripts) = self.read(words)?;
         self.fit_sort(&ty)?;
         self.follow()?;
         self.run_all(&scripts)?;
-        let ty = self.settled(&ty)?;
+        Ok((self.settled(&ty)?, new))
+    }
+
+    fn have(&mut self, g: &Open, words: u32, name: &Rc<str>, value: Option<u32>, goal: &Term) -> Res<Vec<Open>> {
+        let (ty, mut new) = self.read_type(words)?;
         let (proof, first) = self.needs(name, &ty)?;
         // (fun (h : T) => ?) ?h
         let goal = self.shift(goal, 1, 0)?;
@@ -418,6 +430,27 @@ impl<'e> Checker<'e> {
                 new.extend(self.give(first.m, &t, &ty, holes, &scripts)?);
             }
         }
+        new.push(then);
+        Ok(new)
+    }
+
+    // ---- let x := t
+
+    fn name(&mut self, g: &Open, words: u32, name: &Rc<str>, ty: Option<u32>, goal: &Term) -> Res<Vec<Open>> {
+        let (ty, mut new) = match ty {
+            Some(ty) => self.read_type(ty).map(|(ty, new)| (Some(ty), new))?,
+            None => (None, vec![]),
+        };
+        self.path = vec![Turn::Words(words)];
+        let (value, more, scripts) = self.read(words)?;
+        let ty = self.fit(&value, ty.as_ref())?;
+        self.follow()?;
+        self.run_all(&scripts)?;
+        new.extend(more);
+        let (ty, value, goal) = (self.settled(&ty)?, self.settled(&value)?, self.shift(goal, 1, 0)?);
+        let (rest, then) = self.under_let(name, &ty, &value, |c| c.needs(&g.name, &goal))?;
+        self.finish(g.m, &Term::new(Node::Let(name.clone(), ty, value, rest)))?;
+        let mut new = in_order(self, new)?;
         new.push(then);
         Ok(new)
     }
@@ -533,7 +566,7 @@ impl<'e> Checker<'e> {
     }
 
     /// The first inputs of a function type.
-    fn inputs(&mut self, ty: &Term, count: usize) -> Res<Context> {
+    fn inputs(&mut self, ty: &Term, count: usize) -> Res<Vec<(Rc<str>, Term)>> {
         let (mut all, mut ty) = (vec![], ty.clone());
         for _ in 0..count {
             if !matches!(ty.node(), Node::Pi(..)) {
@@ -574,18 +607,23 @@ impl<'e> Checker<'e> {
             if replaced[p] || stays[p] {
                 continue;
             }
-            let ty = self.ctx[p].1.clone();
-            let ty = self.shift(&ty, (n - p) as u32, 0)?;
             let refs: Vec<&Term> = args.iter().collect();
-            let Some(ty) = self.over(&ty, &refs, &places, 0)? else { return Err(self.reject("internal", None, None)) };
+            let Some(x) = self.local_over(p, &refs, &places)? else { return Err(self.reject("internal", None, None)) };
             let mut about = false;
             for i in 0..(args.len() - n) as u32 {
-                about |= self.uses(&ty, i)?;
+                about |= self.uses(&x.ty, i)?;
+                if let Some(value) = &x.value {
+                    about |= self.uses(value, i)?;
+                }
             }
-            if about {
+            let at = (n - 1 - p) as u32;
+            if about && x.value.is_some() {
+                // A name for something that changes: the goal gets what it stands for.
+                places.remove(&at);
+            } else if about {
                 hyps.push(p);
-                types.push((self.ctx[p].0.clone(), ty));
-                places.insert((n - 1 - p) as u32, args.len() as u32);
+                types.push((x.name, x.ty));
+                places.insert(at, args.len() as u32);
                 args.push(scope[p].clone());
             }
         }
@@ -596,12 +634,24 @@ impl<'e> Checker<'e> {
         let motive = inputs.into_iter().rev().fold(body, |t, (x, dom)| Term::new(Node::Lam(x, dom, t)));
         let keep = (0..n).filter(|p| !replaced[*p] && !hyps.contains(p)).collect();
         // What has no name of its own is called after what it is a part of.
-        let name = if let Node::Var(i) = t.node() { self.ctx[n - 1 - *i as usize].0.clone() } else { "x".into() };
+        let name = if let Node::Var(i) = t.node() { self.ctx[n - 1 - *i as usize].name.clone() } else { "x".into() };
         Ok((motive, Plan { hyps, keep, replaced, name }))
     }
 
-    /// Which variables the parameters are about, themselves or by way of a type. Since
-    /// all cases have the same parameters, these variables stay as they are.
+    /// Variable p, written as a function of `args`. None if that can't be.
+    fn local_over(&mut self, p: usize, args: &[&Term], places: &HashMap<u32, u32>) -> Res<Option<Local>> {
+        let (x, by) = (self.ctx[p].clone(), (self.ctx.len() - p) as u32);
+        let ty = self.shift(&x.ty, by, 0)?;
+        let Some(ty) = self.over(&ty, args, places, 0)? else { return Ok(None) };
+        let Some(value) = &x.value else { return Ok(Some(Local { ty, ..x })) };
+        let value = self.shift(value, by, 0)?;
+        let value = self.over(&value, args, places, 0)?;
+        Ok(value.is_some().then_some(Local { ty, value, ..x }))
+    }
+
+    /// Which variables the parameters are about, themselves or by way of a type or of
+    /// what `let` made a name for. Since all cases have the same parameters, these
+    /// variables stay as they are.
     fn needed(&mut self, params: &[&Term]) -> Res<Vec<bool>> {
         let n = self.ctx.len();
         let mut stays = vec![false; n];
@@ -612,8 +662,10 @@ impl<'e> Checker<'e> {
             }
             for q in p + 1..n {
                 if stays[q] && !stays[p] {
-                    let ty = self.ctx[q].1.clone();
-                    stays[p] = self.uses(&ty, (q - 1 - p) as u32)?;
+                    let (x, at) = (self.ctx[q].clone(), (q - 1 - p) as u32);
+                    for t in [Some(x.ty), x.value].iter().flatten() {
+                        stays[p] = stays[p] || self.uses(t, at)?;
+                    }
                 }
             }
         }
@@ -629,41 +681,42 @@ impl<'e> Checker<'e> {
             let Node::Pi(x, dom, cod) = ty.node() else { return Err(self.reject("internal", None, None)) };
             let x = if &**x == "_" { &plan.name } else { x };
             // What is replaced gives its name free.
-            let taken = |x: &str| self.ctx.iter().enumerate().any(|(p, (y, _))| **y == *x && !(p < n && plan.replaced[p]));
+            let taken = |x: &str| self.ctx.iter().enumerate().any(|(p, y)| *y.name == *x && !(p < n && plan.replaced[p]));
             let x = another(x, taken);
             if !noise {
                 keep.push(self.ctx.len());
             }
-            self.enter(x, dom.clone());
+            self.enter(Local { name: x, ty: dom.clone(), value: None });
             ty = cod.clone();
         }
-        let first = plan.keep.len();
-        let new = (first, keep.len() - first);
+        let mut new = (0, keep.len() - plan.keep.len());
         for _ in &plan.hyps {
             let Node::Pi(x, dom, cod) = ty.node() else { return Err(self.reject("internal", None, None)) };
             let dom = self.simpler(dom)?;
             keep.push(self.ctx.len());
-            self.enter(x.clone(), dom);
+            self.enter(Local { name: x.clone(), ty: dom, value: None });
             ty = cod.clone();
         }
         let ty = self.simpler(&ty)?;
-        // Without the variables that something else has replaced.
+        // Without the variables that something else has replaced, and names for these.
         let f = self.ctx.len();
-        let kept: Vec<Term> = keep.iter().map(|p| var((f - 1 - p) as u32)).collect();
-        let refs: Vec<&Term> = kept.iter().collect();
-        let (mut context, mut places) = (vec![], HashMap::new());
-        for (j, p) in keep.iter().enumerate() {
+        let all: Vec<Term> = keep.iter().map(|p| var((f - 1 - p) as u32)).collect();
+        let (mut context, mut places, mut kept) = (vec![], HashMap::new(), vec![]);
+        for (p, x) in keep.iter().zip(&all) {
             self.steps += 1;
-            let (x, ty) = self.ctx[*p].clone();
-            let ty = self.shift(&ty, (f - p) as u32, 0)?;
-            let Some(ty) = self.over(&ty, &refs[..j], &places, 0)? else { return Err(self.reject("internal", None, None)) };
-            context.push((x, ty));
-            places.insert((f - 1 - p) as u32, j as u32);
+            match self.local_over(*p, &kept, &places)? {
+                Some(x) => context.push(x),
+                None if self.ctx[*p].value.is_some() => continue,
+                None => return Err(self.reject("internal", None, None)),
+            }
+            places.insert((f - 1 - p) as u32, kept.len() as u32);
+            kept.push(x);
+            new.0 += (*p < n) as usize;
         }
-        let Some(ty) = self.over(&ty, &refs, &places, 0)? else { return Err(self.reject("internal", None, None)) };
+        let Some(ty) = self.over(&ty, &kept, &places, 0)? else { return Err(self.reject("internal", None, None)) };
         let m = self.goal(name, context, &ty)?;
-        let body = self.stands_for(m, name).apps(&kept);
-        let body = self.ctx[n..].iter().rev().fold(body, |t, (x, ty)| Term::new(Node::Lam(x.clone(), ty.clone(), t)));
+        let body = self.stands_for(m, name).apps(kept);
+        let body = close_over(&self.ctx[n..], Node::Lam, body);
         self.ctx.truncate(n);
         self.ctx_id = outer;
         Ok((body, Open { m, name: name.clone(), new, aside: false }))
@@ -770,14 +823,12 @@ impl<'e> Checker<'e> {
                 return Ok(Some(found));
             }
         }
-        match head.node() {
-            Node::Lam(_, d, b) | Node::Pi(_, d, b) => match self.find(d, from, depth)? {
-                None => self.find(b, from, depth + 1),
-                found => Ok(found),
-            },
-            Node::Part(_, _, a) => self.find(a, from, depth),
-            _ => Ok(None),
+        for (part, under) in head.node().parts() {
+            if let Some(found) = self.find(part, from, depth + under)? {
+                return Ok(Some(found));
+            }
         }
+        Ok(None)
     }
 
     /// `t` outside of the nearest `by` variables, unless it is about them.

@@ -9,14 +9,15 @@ use std::rc::Rc;
 pub const KEYWORDS: [&str; 8] =
     ["axiom", "def", "theorem", "data", "quotient", "evidence", "approval", "goal"];
 /// What a step of a proof can start with, next to `| name`. See `steps.rs`.
-pub const STEPS: [&str; 6] = ["take", "use", "split", "rewrite", "have", "auto"];
+pub const STEPS: [&str; 7] = ["take", "use", "split", "rewrite", "have", "let", "auto"];
 /// What others call these steps.
-const ELSEWHERE: [(&str, &str); 6] = [
+const ELSEWHERE: [(&str, &str); 7] = [
     ("take", "intro intros assume fix"),
     ("use", "exact apply refine eapply exists constructor left right show"),
     ("split", "cases rcases obtain induction destruct elim match case"),
     ("rewrite", "rw simp subst unfold"),
-    ("have", "assert suffices let"),
+    ("have", "assert suffices"),
+    ("let", "set pose"),
     ("auto", "rfl reflexivity assumption trivial decide tauto omega simpa exact? aesop"),
 ];
 const MAX_SOURCE: usize = 200_000;
@@ -115,6 +116,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 '{' => (Tok::Sym("{"), 1),
                 '}' => (Tok::Sym("}"), 1),
                 ',' => (Tok::Sym(","), 1),
+                ';' => (Tok::Sym(";"), 1),
                 '+' => (Tok::Sym("+"), 1),
                 '|' => (Tok::Sym("|"), 1),
                 '@' => (Tok::Sym("@"), 1),
@@ -178,6 +180,8 @@ enum ExprKind {
     App(Box<Expr>, Box<Expr>),
     Lam(Bound, Box<Expr>),
     Pi(Bound, Box<Expr>),
+    /// `let x : A := value; body`.
+    Let(Bound, Box<Expr>, Box<Expr>),
     /// `by`, and the number of its block of steps.
     Steps(u32),
 }
@@ -299,6 +303,22 @@ impl Parser {
             self.expect("=>")?;
             let body = self.expr()?;
             fold(pos, binders, body, ExprKind::Lam)
+        } else if self.is("let") {
+            self.next();
+            let name = self.variable()?;
+            // `let f (x : A) := b` is `let f := fun (x : A) => b`.
+            let (start, binders) = (self.pos(), self.binders()?);
+            let ty = self.type_or_blank(&name, start)?;
+            self.expect(":=")?;
+            let value = self.expr()?;
+            if !self.is(";") {
+                return error(self.pos(), format!("expected `;` and what `{name}` is for, as in `let x := 2; f x`, found {}", describe(self.peek())));
+            }
+            self.next();
+            let x = Bound { name, ty: Box::new(fold(start, binders.clone(), ty, ExprKind::Pi)), left_out: false };
+            let value = fold(start, binders, value, ExprKind::Lam);
+            let body = self.expr()?;
+            Expr { pos, kind: ExprKind::Let(x, Box::new(value), Box::new(body)) }
         } else if self.is("by") {
             self.next();
             Expr { pos, kind: self.steps()? }
@@ -323,7 +343,16 @@ impl Parser {
         Ok(e)
     }
 
-    /// What stands after `by`: one step or more, up to a `)` or the end.
+    /// `: A`, or a blank for the type of this name.
+    fn type_or_blank(&mut self, name: &str, pos: Pos) -> Result<Expr, SyntaxError> {
+        if self.is(":") {
+            self.next();
+            return self.expr();
+        }
+        Ok(Expr { pos, kind: ExprKind::Blank(format!("the type of {name}")) })
+    }
+
+    /// What stands after `by`: one step or more, up to a `)`, a `;` or the end.
     fn steps(&mut self) -> Result<ExprKind, SyntaxError> {
         if !self.in_value {
             return error(self.pos(), "only a proof or a value can be built by steps, and not what is stated");
@@ -342,7 +371,7 @@ impl Parser {
                 _ => None,
             };
             let Some(word) = word else {
-                if !all.is_empty() && (self.is(")") || *self.peek() == Tok::End) {
+                if !all.is_empty() && (self.is(")") || self.is(";") || *self.peek() == Tok::End) {
                     break;
                 }
                 let hint = if let Tok::Ident(w) = self.peek() { elsewhere(w) } else { None };
@@ -363,17 +392,30 @@ impl Parser {
                 }
                 "have" => {
                     let name = self.variable()?;
-                    self.expect(":")?;
                     let in_value = std::mem::replace(&mut self.in_value, false);
-                    let ty = self.words()?;
+                    let binders = self.binders()?;
+                    self.expect(":")?;
+                    let ty = self.words_over(&binders, ExprKind::Pi)?;
                     self.in_value = in_value;
                     let value = if self.is(":=") {
                         self.next();
-                        Some(self.words()?)
+                        Some(self.words_over(&binders, ExprKind::Lam)?)
                     } else {
                         None
                     };
                     (ty, Does::Have(name.as_str().into(), value))
+                }
+                "let" => {
+                    let name = self.variable()?;
+                    let binders = self.binders()?;
+                    let ty = if self.is(":") {
+                        self.next();
+                        Some(self.words_over(&binders, ExprKind::Pi)?)
+                    } else {
+                        None
+                    };
+                    self.expect(":=")?;
+                    (self.words_over(&binders, ExprKind::Lam)?, Does::Let(name.as_str().into(), ty))
                 }
                 "auto" => {
                     let at = self.word(Expr { pos, kind: mark });
@@ -401,8 +443,14 @@ impl Parser {
     }
 
     fn words(&mut self) -> Result<u32, SyntaxError> {
+        self.words_over(&[], ExprKind::Lam)
+    }
+
+    /// Words that may use the inputs of a name, as those of f in `let f (x : A) := b`.
+    fn words_over(&mut self, binders: &[Bound], make: Binder) -> Result<u32, SyntaxError> {
+        let pos = self.pos();
         let e = self.expr()?;
-        Ok(self.word(e))
+        Ok(self.word(fold(pos, binders.to_vec(), e, make)))
     }
 
     /// Names for new variables, up to the next step.
@@ -523,14 +571,15 @@ impl Parser {
         }
     }
 
-    /// Is this `(x y : ...` or `{x y : ...`, and not a term or a level?
+    /// Is this `(x y : ...` or `{x y : ...`, and not a level or a term, such as
+    /// `(let x : A := ...`?
     fn binder_ahead(&self) -> bool {
         if !self.is("(") && !self.is("{") {
             return false;
         }
         let rest = &self.toks[self.at + 1..];
         let names = rest.iter().take_while(|(t, _)| matches!(t, Tok::Ident(_))).count();
-        names > 0 && rest[names].0 == Tok::Sym(":")
+        names > 0 && rest[names].0 == Tok::Sym(":") && rest[0].0 != Tok::Ident("let".into())
     }
 
     fn binder(&mut self) -> Result<Vec<Bound>, SyntaxError> {
@@ -624,7 +673,7 @@ fn numbered(n: &str) -> Option<(&str, &str)> {
 }
 
 fn reserved(n: &str) -> bool {
-    KEYWORDS.contains(&n) || matches!(n, "fun" | "Prop" | "Type" | "Sort" | "by" | "with" | "_")
+    KEYWORDS.contains(&n) || matches!(n, "fun" | "let" | "Prop" | "Type" | "Sort" | "by" | "with" | "_")
 }
 
 fn describe(t: &Tok) -> String {
@@ -693,6 +742,11 @@ impl Completer<'_> {
             ExprKind::Pi(x, b) => {
                 let (x, b) = self.binder(x, b);
                 ExprKind::Pi(x, b)
+            }
+            ExprKind::Let(x, value, b) => {
+                let value = Box::new(self.complete(*value));
+                let (x, b) = self.binder(x, b);
+                ExprKind::Let(x, value, b)
             }
             kind => kind,
         };
@@ -867,6 +921,10 @@ impl Resolver<'_> {
             ExprKind::Lam(x, b) => {
                 let (x, d, b) = self.binder(x, b)?;
                 Node::Lam(x, d, b)
+            }
+            ExprKind::Let(x, value, b) => {
+                let (x, d, b) = self.binder(x, b)?;
+                Node::Let(x, d, self.term(value)?, b)
             }
             ExprKind::Pi(x, _) if x.left_out => {
                 return error(x.ty.pos, "only the first arguments of a declaration can be in braces");
@@ -1232,8 +1290,9 @@ fn follow(e: &Expr, turns: &[Turn]) -> Pos {
         e = match (&e.kind, *to) {
             (ExprKind::App(f, _), "fn") => f,
             (ExprKind::App(_, a), "arg") => a,
-            (ExprKind::Lam(x, _) | ExprKind::Pi(x, _), "domain") => &x.ty,
-            (ExprKind::Lam(_, b), "body") | (ExprKind::Pi(_, b), "codomain") => b,
+            (ExprKind::Lam(x, _) | ExprKind::Pi(x, _) | ExprKind::Let(x, ..), "domain") => &x.ty,
+            (ExprKind::Lam(_, b) | ExprKind::Let(_, _, b), "body") | (ExprKind::Pi(_, b), "codomain") => b,
+            (ExprKind::Let(_, value, _), "value") => value,
             // Inside of what was filled in, which has no text of its own.
             _ => break,
         };
@@ -1268,9 +1327,9 @@ pub fn show_type(t: &Term, ctx: &Context, left_out: &[Option<Rc<str>>], known: L
 
 /// An outer name that a nearer one hides is marked with †: it can't be written.
 pub fn context_names(ctx: &Context) -> Vec<String> {
-    let hidden = |i: usize| ctx[i + 1..].iter().any(|(n, _)| *n == ctx[i].0);
+    let hidden = |i: usize| ctx[i + 1..].iter().any(|x| x.name == ctx[i].name);
     (0..ctx.len())
-        .map(|i| format!("{}{}", ctx[i].0, if hidden(i) || &*ctx[i].0 == "_" { "†" } else { "" }))
+        .map(|i| format!("{}{}", ctx[i].name, if hidden(i) || &*ctx[i].name == "_" { "†" } else { "" }))
         .collect()
 }
 
@@ -1286,16 +1345,10 @@ impl Printer<'_> {
                 self.has_levels |= ls.iter().any(|l| !l.is_fixed());
             }
             Node::Sort(l) => self.has_levels |= !l.is_fixed(),
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => {
-                self.collect(a, room);
-                self.collect(b, room);
-            }
-            Node::Part(of, _, a) => {
-                self.globals.insert(of.clone());
-                self.collect(a, room);
-            }
+            Node::Part(of, ..) => drop(self.globals.insert(of.clone())),
             _ => {}
         }
+        t.node().parts().for_each(|(part, _)| self.collect(part, room));
     }
 
     fn arguments(&mut self, t: &Term, left_out: &[Option<Rc<str>>]) {
@@ -1325,7 +1378,7 @@ impl Printer<'_> {
             return self.out.push_str(if name.starts_with('?') { name } else { "_" });
         }
         let needs = match t.node() {
-            Node::Lam(..) | Node::Pi(..) => 0,
+            Node::Lam(..) | Node::Pi(..) | Node::Let(..) => 0,
             Node::App(..) | Node::Part(..) => 1,
             Node::Sort(l) if !l.is_zero() && (self.has_levels || *l != Level::num(1)) => 1,
             _ => 2,
@@ -1377,6 +1430,17 @@ impl Printer<'_> {
             }
             Node::Pi(x, d, b) if uses(b, 0, &mut 20_000) => self.binder(x, d, ["(", ") -> "], |p| p.go(b, 0)),
             Node::Pi(_, d, b) => self.arrow(d, |p| p.go(b, 0)),
+            Node::Let(x, ty, value, b) => {
+                let name = self.new_name(x);
+                self.out.push_str(&format!("let {name} : "));
+                self.go(ty, 0);
+                self.out.push_str(" := ");
+                self.go(value, 0);
+                self.out.push_str("; ");
+                self.names.push(name);
+                self.go(b, 0);
+                self.names.pop();
+            }
         }
         if prec > needs {
             self.out.push(')');
@@ -1397,11 +1461,17 @@ impl Printer<'_> {
         self.names.pop();
     }
 
-    fn binder(&mut self, x: &str, dom: &Term, [open, close]: [&str; 2], body: impl FnOnce(&mut Self)) {
+    /// A name that means nothing else here.
+    fn new_name(&self, x: &str) -> String {
         let mut name = if x == "_" { "x".to_string() } else { x.to_string() };
         while self.names.contains(&name) || self.globals.contains(name.as_str()) {
             name.push('\'');
         }
+        name
+    }
+
+    fn binder(&mut self, x: &str, dom: &Term, [open, close]: [&str; 2], body: impl FnOnce(&mut Self)) {
+        let name = self.new_name(x);
         self.out.push_str(&format!("{open}{name} : "));
         self.go(dom, 0);
         self.out.push_str(close);
@@ -1420,11 +1490,5 @@ fn uses(t: &Term, i: u32, room: &mut usize) -> bool {
         return true;
     }
     *room -= 1;
-    match t.node() {
-        Node::Var(j) => *j == i,
-        Node::App(a, b) => uses(a, i, room) || uses(b, i, room),
-        Node::Lam(_, a, b) | Node::Pi(_, a, b) => uses(a, i, room) || uses(b, i + 1, room),
-        Node::Part(_, _, a) => uses(a, i, room),
-        _ => false,
-    }
+    matches!(t.node(), Node::Var(j) if *j == i) || t.node().parts().any(|(part, under)| uses(part, i + under, room))
 }

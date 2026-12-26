@@ -386,21 +386,13 @@ impl Checker<'_> {
             return Ok(t.clone());
         }
         self.tick()?;
-        Ok(Term::new(match t.node() {
-            Node::Free(i, _) => match place.get(i) {
-                Some(p) => Node::Var(depth + place.len() as u32 - 1 - p),
-                None => return Ok(t.clone()),
-            },
-            Node::App(f, a) => Node::App(self.close(f, place, depth)?, self.close(a, place, depth)?),
-            Node::Lam(x, a, b) => {
-                Node::Lam(x.clone(), self.close(a, place, depth)?, self.close(b, place, depth + 1)?)
-            }
-            Node::Pi(x, a, b) => {
-                Node::Pi(x.clone(), self.close(a, place, depth)?, self.close(b, place, depth + 1)?)
-            }
-            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.close(a, place, depth)?),
-            _ => return Ok(t.clone()),
-        }))
+        match t.node() {
+            Node::Free(i, _) => Ok(match place.get(i) {
+                Some(p) => Term::new(Node::Var(depth + place.len() as u32 - 1 - p)),
+                None => t.clone(),
+            }),
+            _ => t.map(|part, under| self.close(part, place, depth + under)),
+        }
     }
 
     /// Is there a part that `f` is looking for? Each shared part is seen once.
@@ -414,11 +406,7 @@ impl Checker<'_> {
             if f(t.node()) {
                 return Ok(true);
             }
-            match t.node() {
-                Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => todo.extend([a, b]),
-                Node::Part(_, _, a) => todo.push(a),
-                _ => {}
-            }
+            todo.extend(t.node().parts().map(|(part, _)| part));
         }
         Ok(false)
     }
@@ -442,6 +430,9 @@ impl Checker<'_> {
             (Node::App(f, x), Node::App(g, y)) => self.identical(f, g)? && self.identical(x, y)?,
             (Node::Lam(_, d, x), Node::Lam(_, e, y)) | (Node::Pi(_, d, x), Node::Pi(_, e, y)) => {
                 self.identical(d, e)? && self.identical(x, y)?
+            }
+            (Node::Let(_, d, v, x), Node::Let(_, e, w, y)) => {
+                self.identical(d, e)? && self.identical(v, w)? && self.identical(x, y)?
             }
             (Node::Part(t, i, x), Node::Part(u, j, y)) => t == u && i == j && self.identical(x, y)?,
             _ => false,
@@ -650,9 +641,7 @@ impl Checker<'_> {
                     todo.push(head);
                     todo.extend(args);
                 }
-                Node::Lam(_, a, b) | Node::Pi(_, a, b) => todo.extend([a, b]),
-                Node::Part(_, _, a) => todo.push(a),
-                _ => {}
+                node => todo.extend(node.parts().map(|(part, _)| part)),
             }
         }
         Ok(false)

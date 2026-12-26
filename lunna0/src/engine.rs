@@ -3,7 +3,7 @@
 //! replay a history and get the same verdicts, failures included.
 use crate::export;
 use crate::json::{Json, obj};
-use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Path, Term};
+use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Path, SHOWN_GOALS, Term};
 use crate::signature;
 use crate::syntax::{self, Known, LeftOut, Parsed, Reader, SyntaxError};
 use std::collections::BTreeMap;
@@ -717,7 +717,8 @@ impl Engine {
                     "Replace each hole by a term of the wanted type."
                 };
                 let mut all: Vec<Json> = vec![];
-                for g in goals {
+                let more = goals.len().saturating_sub(SHOWN_GOALS);
+                for g in goals.into_iter().take(SHOWN_GOALS) {
                     let kind = match g.gap {
                         Gap::Hole => "hole",
                         Gap::LeftOut => "left_out",
@@ -742,7 +743,9 @@ impl Engine {
                         all.push(j);
                     }
                 }
-                verdict("incomplete", name).with("goals", all).with("next", next)
+                let j = verdict("incomplete", name).with("goals", all);
+                let j = if more > 0 { j.with("more_goals", more as u64) } else { j };
+                j.with("next", next)
             }
             Failure::Rejected(r) => {
                 let (message, next) = explain(r.code);
@@ -775,7 +778,9 @@ impl Engine {
     fn context(&self, ctx: &Context) -> Json {
         let names = syntax::context_names(ctx);
         let row = |i: usize| -> Json {
-            format!("{} : {}", names[i], self.show_in(&ctx[i].1, &ctx[..i].to_vec())).into()
+            let outer = ctx[..i].to_vec();
+            let value = ctx[i].value.as_ref().map_or(String::new(), |v| format!(" := {}", self.show_in(v, &outer)));
+            format!("{} : {}{value}", names[i], self.show_in(&ctx[i].ty, &outer)).into()
         };
         Json::List((0..ctx.len()).map(row).collect())
     }

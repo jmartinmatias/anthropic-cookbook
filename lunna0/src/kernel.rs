@@ -31,6 +31,8 @@ pub enum Node {
     App(Term, Term),
     Lam(Rc<str>, Term, Term),
     Pi(Rc<str>, Term, Term),
+    /// `let x : A := v; b`: b, where x is a short name for v.
+    Let(Rc<str>, Term, Term, Term),
     Hole(Rc<str>),
     /// Left out by the author, and still to be found. See `fill.rs`.
     Unknown(u32, Rc<str>),
@@ -67,33 +69,57 @@ impl Node {
             _ => None,
         }
     }
+
+    /// The terms that this one is made of, and how many binders of its own each is
+    /// under. This and `map` are the only places that say so.
+    pub fn parts(&self) -> impl Iterator<Item = (&Term, u32)> {
+        let all = match self {
+            Node::App(a, b) => [Some((a, 0)), Some((b, 0)), None],
+            Node::Lam(_, a, b) | Node::Pi(_, a, b) => [Some((a, 0)), Some((b, 1)), None],
+            Node::Let(_, a, v, b) => [Some((a, 0)), Some((v, 0)), Some((b, 1))],
+            Node::Part(_, _, a) => [Some((a, 0)), None, None],
+            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) => [None; 3],
+            Node::Hole(_) | Node::Unknown(..) | Node::Free(..) => [None; 3],
+        };
+        all.into_iter().flatten()
+    }
 }
 
 impl Term {
     pub fn new(node: Node) -> Term {
-        let loose = match &node {
-            Node::Var(i) => i + 1,
-            Node::Sort(_) | Node::Const(..) | Node::Hole(_) | Node::Unknown(..) | Node::Num(..) | Node::Free(..) => 0,
-            Node::App(f, a) => f.loose().max(a.loose()),
-            Node::Part(_, _, a) => a.loose(),
-            Node::Lam(_, d, b) | Node::Pi(_, d, b) => d.loose().max(b.loose().saturating_sub(1)),
+        let mut cell = Cell {
+            loose: if let Node::Var(i) = node { i + 1 } else { 0 },
+            poly: match &node {
+                Node::Sort(l) => !l.is_fixed(),
+                Node::Const(_, ls) => ls.iter().any(|l| !l.is_fixed()),
+                _ => false,
+            },
+            has_hole: matches!(node, Node::Hole(_)),
+            has_unknown: matches!(node, Node::Unknown(..)),
+            has_free: matches!(node, Node::Free(..)),
+            node: Node::Var(0),
         };
-        let poly = match &node {
-            Node::Sort(l) => !l.is_fixed(),
-            Node::Const(_, ls) => ls.iter().any(|l| !l.is_fixed()),
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => a.0.poly || b.0.poly,
-            Node::Part(_, _, a) => a.0.poly,
-            _ => false,
-        };
-        let has = |itself: bool, in_part: fn(&Cell) -> bool| match &node {
-            Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => in_part(&a.0) || in_part(&b.0),
-            Node::Part(_, _, a) => in_part(&a.0),
-            _ => itself,
-        };
-        let has_hole = has(matches!(node, Node::Hole(_)), |c| c.has_hole);
-        let has_unknown = has(matches!(node, Node::Unknown(..)), |c| c.has_unknown);
-        let has_free = has(matches!(node, Node::Free(..)), |c| c.has_free);
-        Term(Rc::new(Cell { node, loose, poly, has_hole, has_unknown, has_free }))
+        for (part, under) in node.parts() {
+            cell.loose = cell.loose.max(part.loose().saturating_sub(under));
+            cell.poly |= part.0.poly;
+            cell.has_hole |= part.0.has_hole;
+            cell.has_unknown |= part.0.has_unknown;
+            cell.has_free |= part.0.has_free;
+        }
+        Term(Rc::new(Cell { node, ..cell }))
+    }
+
+    /// The same kind of term, made of what `f` makes of each part.
+    pub fn map<E>(&self, mut f: impl FnMut(&Term, u32) -> Result<Term, E>) -> Result<Term, E> {
+        Ok(Term::new(match self.node() {
+            Node::App(a, b) => Node::App(f(a, 0)?, f(b, 0)?),
+            Node::Lam(x, a, b) => Node::Lam(x.clone(), f(a, 0)?, f(b, 1)?),
+            Node::Pi(x, a, b) => Node::Pi(x.clone(), f(a, 0)?, f(b, 1)?),
+            Node::Let(x, a, v, b) => Node::Let(x.clone(), f(a, 0)?, f(v, 0)?, f(b, 1)?),
+            Node::Part(of, i, a) => Node::Part(of.clone(), *i, f(a, 0)?),
+            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) => return Ok(self.clone()),
+            Node::Hole(_) | Node::Unknown(..) | Node::Free(..) => return Ok(self.clone()),
+        }))
     }
     pub fn node(&self) -> &Node {
         &self.0.node
@@ -132,12 +158,10 @@ impl Term {
     fn visit(&self, f: &mut impl FnMut(&Node)) {
         let (mut seen, mut todo) = (HashSet::new(), vec![self]);
         while let Some(t) = todo.pop() {
-            match t.node() {
-                Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Part(..) if !seen.insert(Rc::as_ptr(&t.0)) => continue,
-                Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => todo.extend([a, b]),
-                Node::Part(_, _, a) => todo.push(a),
-                _ => {}
+            if t.node().parts().next().is_some() && !seen.insert(Rc::as_ptr(&t.0)) {
+                continue;
             }
+            todo.extend(t.node().parts().map(|(part, _)| part));
             f(t.node());
         }
     }
@@ -147,6 +171,15 @@ impl Term {
     /// Has an argument that was left out?
     fn has_unknown(&self) -> bool {
         self.0.has_unknown
+    }
+}
+
+/// `Term::map`, where `f` may find that there is no such term.
+fn map_if(t: &Term, mut f: impl FnMut(&Term, u32) -> Res<Option<Term>>) -> Res<Option<Term>> {
+    match t.map(|part, under| f(part, under).map_err(Some)?.ok_or(None)) {
+        Ok(t) => Ok(Some(t)),
+        Err(None) => Ok(None),
+        Err(Some(failure)) => Err(failure),
     }
 }
 
@@ -183,7 +216,28 @@ pub struct Decl {
     pub assumptions: BTreeSet<Rc<str>>,
 }
 
-pub type Context = Vec<(Rc<str>, Term)>;
+/// A variable in scope.
+#[derive(Clone)]
+pub struct Local {
+    pub name: Rc<str>,
+    pub ty: Term,
+    /// If `let` brought it in: what it is a name for.
+    pub value: Option<Term>,
+}
+
+pub type Context = Vec<Local>;
+
+/// `t` under these variables: `make` says if it is a `fun` or a type. Those that have
+/// a value stay a `let`.
+fn close_over(ctx: &[Local], make: fn(Rc<str>, Term, Term) -> Node, t: Term) -> Term {
+    ctx.iter().rev().fold(t, |t, x| {
+        let (name, ty) = (x.name.clone(), x.ty.clone());
+        Term::new(match &x.value {
+            Some(v) => Node::Let(name, ty, v.clone(), t),
+            None => make(name, ty, t),
+        })
+    })
+}
 
 /// Where in a declaration something happened, such as `value`, `body`, `arg`.
 pub type Path = Vec<Turn>;
@@ -226,6 +280,10 @@ pub enum Gap {
     NotFound,
     Spent,
 }
+
+/// How many goals a report shows. Each comes with all its variables, so a long text
+/// could make it grow without end.
+pub const SHOWN_GOALS: usize = 40;
 
 pub struct Goal {
     pub name: Rc<str>,
@@ -537,10 +595,18 @@ impl<'e> Checker<'e> {
     }
 
     fn under<T>(&mut self, name: &Rc<str>, ty: &Term, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.under_local(Local { name: name.clone(), ty: ty.clone(), value: None }, f)
+    }
+
+    fn under_let<T>(&mut self, name: &Rc<str>, ty: &Term, value: &Term, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.under_local(Local { name: name.clone(), ty: ty.clone(), value: Some(value.clone()) }, f)
+    }
+
+    fn under_local<T>(&mut self, x: Local, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         let outer = self.ctx_id;
         self.last_ctx_id += 1;
         self.ctx_id = self.last_ctx_id;
-        self.ctx.push((name.clone(), ty.clone()));
+        self.ctx.push(x);
         let r = f(self)?;
         self.ctx.pop();
         self.ctx_id = outer;
@@ -574,10 +640,16 @@ impl<'e> Checker<'e> {
     fn sort_of(&mut self, t: &Term) -> Res<Level> {
         let ty = self.infer(t)?;
         let ty = self.whnf(&ty)?;
-        match ty.node() {
-            Node::Sort(s) => Ok(s.clone()),
-            _ => Err(self.reject("not-a-type", None, Some(ty))),
+        if let Node::Sort(s) = ty.node() {
+            return Ok(s.clone());
         }
+        if self.solver.is_some() {
+            // Its type may still be unknown. Being a type says something about it.
+            if let Some(level) = self.universe(&ty)? {
+                return Ok(level);
+            }
+        }
+        Err(self.reject("not-a-type", None, Some(ty)))
     }
 
     fn infer(&mut self, t: &Term) -> Res<Term> {
@@ -588,8 +660,15 @@ impl<'e> Checker<'e> {
                 let Some(pos) = self.ctx.len().checked_sub(*i as usize + 1) else {
                     return Err(self.reject("unbound-variable", None, None));
                 };
-                let ty = self.ctx[pos].1.clone();
+                let ty = self.ctx[pos].ty.clone();
                 self.shift(&ty, i + 1, 0)
+            }
+            // The value is part of what the body may use: `let n := 2; b` can be right
+            // where `(fun n => b) 2` is not.
+            Node::Let(x, ty, value, body) => {
+                self.let_value(ty, value)?;
+                let found = self.under_let(x, ty, value, |c| c.at("body", |c| c.infer(body)))?;
+                self.let_type(x, ty, value, found)
             }
             // Each universe lives in the next one, never in itself.
             Node::Sort(l) => {
@@ -678,11 +757,30 @@ impl<'e> Checker<'e> {
                 return self.under(x, dom, |c| c.at("body", |c| c.check(body, want_cod)));
             }
         }
+        if let Node::Let(x, ty, value, body) = t.node() {
+            self.let_value(ty, value)?;
+            let want = self.shift(expected, 1, 0)?;
+            return self.under_let(x, ty, value, |c| c.at("body", |c| c.check(body, &want)));
+        }
         let found = self.infer(t)?;
         if self.equal(&found, expected)? {
             return Ok(());
         }
         Err(self.mismatch(expected, &found))
+    }
+
+    /// What a `let` gives a name to must have the type that is written there.
+    fn let_value(&mut self, ty: &Term, value: &Term) -> Res<()> {
+        self.at("domain", |c| c.sort_of(ty))?;
+        self.at("value", |c| c.check(value, ty))
+    }
+
+    /// The type of `let x := value; b`, where `found` is that of b.
+    fn let_type(&mut self, x: &Rc<str>, ty: &Term, value: &Term, found: Term) -> Res<Term> {
+        if self.uses(&found, 0)? {
+            return Ok(Term::new(Node::Let(x.clone(), ty.clone(), value.clone(), found)));
+        }
+        self.instantiate(&found, std::slice::from_ref(value), 0)
     }
 
     // ---- types of what is already checked
@@ -693,8 +791,11 @@ impl<'e> Checker<'e> {
         match t.node() {
             Node::App(..) => {
                 let (head, args) = t.spine();
-                let (mut ty, mut given) = (self.type_of(head)?, vec![]);
-                for a in args {
+                let (mut ty, mut given) = match head.node() {
+                    Node::Unknown(m, _) => self.in_its_scope(*m, &args)?,
+                    _ => (self.type_of(head)?, vec![]),
+                };
+                for a in args.into_iter().skip(given.len()) {
                     if !matches!(ty.node(), Node::Pi(..)) {
                         ty = self.instantiate(&ty, &std::mem::take(&mut given), 0)?;
                         ty = self.whnf(&ty)?;
@@ -715,6 +816,10 @@ impl<'e> Checker<'e> {
                 let u = self.universe_of(dom)?;
                 let v = self.under(x, dom, |c| c.universe_of(cod))?;
                 Ok(Term::new(Node::Sort(u.imax(v))))
+            }
+            Node::Let(x, ty, value, body) => {
+                let found = self.under_let(x, ty, value, |c| c.type_of(body))?;
+                self.let_type(x, ty, value, found)
             }
             Node::Part(of, i, whole) => {
                 let ty = self.type_of(whole)?;
@@ -760,8 +865,9 @@ impl<'e> Checker<'e> {
         }
         let ty = self.type_of(t)?;
         // Once more is known, the answer may be another one.
-        let final_answer = !t.has_unknown() && !ty.has_unknown();
-        let found = (self.is_prop(&ty)? == Some(true)).then_some(ty);
+        let is_prop = self.is_prop(&ty)?;
+        let final_answer = !t.has_unknown() && !ty.has_unknown() && is_prop.is_some();
+        let found = (is_prop == Some(true)).then_some(ty);
         if final_answer {
             self.proofs.insert(place, (t.clone(), found.clone()));
         }
@@ -836,22 +942,14 @@ impl<'e> Checker<'e> {
             return Ok(t.clone());
         }
         self.tick()?;
-        Ok(Term::new(match t.node() {
-            Node::Sort(l) => Node::Sort(self.replace_level(l, f)?),
+        match t.node() {
+            Node::Sort(l) => Ok(Term::new(Node::Sort(self.replace_level(l, f)?))),
             Node::Const(c, ls) => {
                 let ls: Res<Vec<Level>> = ls.iter().map(|l| self.replace_level(l, f)).collect();
-                Node::Const(c.clone(), ls?.into())
+                Ok(Term::new(Node::Const(c.clone(), ls?.into())))
             }
-            Node::App(a, b) => Node::App(self.replace_levels(a, f)?, self.replace_levels(b, f)?),
-            Node::Lam(x, a, b) => {
-                Node::Lam(x.clone(), self.replace_levels(a, f)?, self.replace_levels(b, f)?)
-            }
-            Node::Pi(x, a, b) => {
-                Node::Pi(x.clone(), self.replace_levels(a, f)?, self.replace_levels(b, f)?)
-            }
-            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.replace_levels(a, f)?),
-            _ => return Ok(t.clone()),
-        }))
+            _ => t.map(|part, _| self.replace_levels(part, f)),
+        }
     }
 
     // ---- substitution
@@ -862,18 +960,10 @@ impl<'e> Checker<'e> {
             return Ok(t.clone());
         }
         self.tick()?;
-        Ok(Term::new(match t.node() {
-            Node::Var(i) => Node::Var(i.checked_add(by).ok_or(Failure::Limit)?),
-            Node::App(f, a) => Node::App(self.shift(f, by, cutoff)?, self.shift(a, by, cutoff)?),
-            Node::Lam(x, d, b) => {
-                Node::Lam(x.clone(), self.shift(d, by, cutoff)?, self.shift(b, by, cutoff + 1)?)
-            }
-            Node::Pi(x, d, b) => {
-                Node::Pi(x.clone(), self.shift(d, by, cutoff)?, self.shift(b, by, cutoff + 1)?)
-            }
-            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.shift(a, by, cutoff)?),
-            _ => return Ok(t.clone()),
-        }))
+        match t.node() {
+            Node::Var(i) => Ok(Term::new(Node::Var(i.checked_add(by).ok_or(Failure::Limit)?))),
+            _ => t.map(|part, under| self.shift(part, by, cutoff + under)),
+        }
     }
 
     /// Puts `args` in for the variables from `depth` on, and closes the gap. The
@@ -883,34 +973,33 @@ impl<'e> Checker<'e> {
             return Ok(t.clone());
         }
         self.tick()?;
-        Ok(Term::new(match t.node() {
+        match t.node() {
             // i is not below `depth`, or `t` would have ended above.
             Node::Var(i) => match args.iter().rev().nth((i - depth) as usize) {
-                Some(arg) => return self.shift(arg, depth, 0),
-                None => Node::Var(i - args.len() as u32),
+                Some(arg) => self.shift(arg, depth, 0),
+                None => Ok(Term::new(Node::Var(i - args.len() as u32))),
             },
-            Node::App(f, a) => {
-                Node::App(self.instantiate(f, args, depth)?, self.instantiate(a, args, depth)?)
-            }
-            Node::Lam(x, d, b) => Node::Lam(
-                x.clone(),
-                self.instantiate(d, args, depth)?,
-                self.instantiate(b, args, depth + 1)?,
-            ),
-            Node::Pi(x, d, b) => Node::Pi(
-                x.clone(),
-                self.instantiate(d, args, depth)?,
-                self.instantiate(b, args, depth + 1)?,
-            ),
-            Node::Part(of, i, a) => Node::Part(of.clone(), *i, self.instantiate(a, args, depth)?),
-            _ => return Ok(t.clone()),
-        }))
+            _ => t.map(|part, under| self.instantiate(part, args, depth + under)),
+        }
     }
 
     // ---- computation
 
+    /// What `let` made variable i a name for.
+    fn value_of(&mut self, i: u32) -> Res<Option<Term>> {
+        let local = self.ctx.len().checked_sub(i as usize + 1).map(|pos| &self.ctx[pos]);
+        let Some(value) = local.and_then(|x| x.value.clone()) else { return Ok(None) };
+        self.shift(&value, i + 1, 0).map(Some)
+    }
+
     /// Applies functions at the head until none is left: (fun x => b) a ~> b[x := a].
+    /// Names that `let` made are replaced there by what they stand for.
     fn beta(&mut self, t: &Term) -> Res<Term> {
+        self.beta_with(t, true)
+    }
+
+    /// The same, but `let` stays as it is if `lets` says no. Then this needs no context.
+    fn beta_with(&mut self, t: &Term, lets: bool) -> Res<Term> {
         let mut head = t.clone();
         let mut args = vec![];
         loop {
@@ -920,15 +1009,31 @@ impl<'e> Checker<'e> {
                     args.push(a.clone());
                     f.clone()
                 }
-                Node::Lam(..) if !args.is_empty() => {
+                Node::Lam(..) | Node::Let(..) => {
+                    // All at once, so that each value is written down only once.
                     let (mut body, mut given) = (&head, vec![]);
-                    while let Node::Lam(_, _, b) = body.node() {
-                        let Some(a) = args.pop() else { break };
-                        given.push(a);
-                        body = b;
+                    loop {
+                        match body.node() {
+                            Node::Lam(_, _, b) if !args.is_empty() => {
+                                given.extend(args.pop());
+                                body = b;
+                            }
+                            Node::Let(_, _, value, b) if lets => {
+                                given.push(self.instantiate(value, &given, 0)?);
+                                body = b;
+                            }
+                            _ => break,
+                        }
+                    }
+                    if given.is_empty() {
+                        break;
                     }
                     self.instantiate(body, &given, 0)?
                 }
+                Node::Var(i) if lets => match self.value_of(*i)? {
+                    Some(value) => value,
+                    None => break,
+                },
                 Node::Unknown(m, _) => match self.solver.as_ref().and_then(|s| s.answer(*m)) {
                     Some(t) => t.clone(),
                     None => break,
@@ -985,7 +1090,8 @@ impl<'e> Checker<'e> {
                 break;
             };
         }
-        if !t.has_unknown() {
+        // A name may stand for something that is still unknown.
+        if !t.has_unknown() && !done.has_unknown() {
             self.seen.insert(key, (t.clone(), done.clone()));
         }
         Ok(done)
@@ -998,7 +1104,7 @@ impl<'e> Checker<'e> {
 
     fn compare(&mut self, a: &Term, b: &Term) -> Res<bool> {
         self.tick()?;
-        if Rc::ptr_eq(&a.0, &b.0) {
+        if Rc::ptr_eq(&a.0, &b.0) || matches!((a.node(), b.node()), (Node::Var(i), Node::Var(j)) if i == j) {
             return Ok(true);
         }
         if self.answered(a, b, false)? {

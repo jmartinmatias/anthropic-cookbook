@@ -38,6 +38,9 @@ fn pi(a: Term, b: Term) -> Term {
 fn lam(a: Term, b: Term) -> Term {
     new(Node::Lam("x".into(), a, b))
 }
+fn let_in(ty: Term, value: Term, body: Term) -> Term {
+    new(Node::Let("x".into(), ty, value, body))
+}
 fn constant(n: &str, ls: &[Level]) -> Term {
     new(Node::Const(n.into(), ls.into()))
 }
@@ -53,14 +56,14 @@ fn apps(f: Term, args: &[Term]) -> Term {
 
 /// Rebuilds a term, with `f` for the variables (index, binders passed).
 fn map(t: &Term, depth: usize, f: &impl Fn(usize, usize) -> Term) -> Term {
-    match t.node() {
-        Node::Var(i) => f(*i as usize, depth),
-        Node::App(a, b) => Term::app(map(a, depth, f), map(b, depth, f)),
-        Node::Lam(_, a, b) => lam(map(a, depth, f), map(b, depth + 1, f)),
-        Node::Pi(_, a, b) => pi(map(a, depth, f), map(b, depth + 1, f)),
-        Node::Part(of, i, a) => part_of(of, *i as usize, &map(a, depth, f)),
-        _ => t.clone(),
+    if let Node::Var(i) = t.node() {
+        return f(*i as usize, depth);
     }
+    change(t, |part, under| map(part, depth + under, f))
+}
+/// The same kind of term, made of what `f` makes of its parts.
+fn change(t: &Term, mut f: impl FnMut(&Term, usize) -> Term) -> Term {
+    t.map(|part, under| Ok::<_, ()>(f(part, under as usize))).unwrap()
 }
 fn shift(t: &Term, by: usize) -> Term {
     map(t, 0, &|i, d| var(if i >= d { i + by } else { i }))
@@ -94,10 +97,31 @@ fn spine(t: &Term) -> (Term, Vec<Term>) {
     (f, args)
 }
 fn size(t: &Term) -> usize {
+    1 + t.node().parts().map(|(part, _)| size(part)).sum::<usize>()
+}
+/// `t` outside of the nearest `by` variables. None if it is about one of them.
+fn lowered(t: &Term, by: usize) -> Option<Term> {
+    let inside = std::cell::Cell::new(false);
+    let out = map(t, 0, &|i, d| {
+        inside.set(inside.get() || (d..d + by).contains(&i));
+        var(if i < d { i } else { i.saturating_sub(by) })
+    });
+    (!inside.get()).then_some(out)
+}
+/// Its letters, to tell whether two terms are the same.
+fn text(t: &Term) -> String {
+    let mut out = String::new();
+    export::term(t, &mut out);
+    out
+}
+/// `t` with a new variable, which `now` puts in some of the places where `part` is.
+fn with_name(t: &Term, part: &Term, depth: usize, now: &mut impl FnMut() -> bool) -> Term {
+    if size(t) == size(part) && text(t) == text(&shift(part, depth)) && now() {
+        return var(depth);
+    }
     match t.node() {
-        Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => 1 + size(a) + size(b),
-        Node::Part(_, _, a) => 1 + size(a),
-        _ => 1,
+        Node::Var(i) => var(if *i as usize >= depth { *i as usize + 1 } else { *i as usize }),
+        _ => change(t, |t, under| with_name(t, part, depth + under, now)),
     }
 }
 
@@ -115,6 +139,9 @@ struct Gen {
     unknowns: u32,
     /// Makes simple choices, so that more of what comes out is right.
     neat: bool,
+    /// How often a text with `let` was understood, and how often not.
+    lets: usize,
+    no_lets: usize,
 }
 
 type Ctx = Vec<Term>;
@@ -360,17 +387,15 @@ impl Gen {
                 (Node::Lam(_, a, b), 0) => pi(a.clone(), b.clone()),
                 (Node::Pi(_, a, b), 0) => lam(a.clone(), b.clone()),
                 (Node::Pi(_, _, b), 1) => b.clone(),
+                (Node::Let(_, a, _, b), 0) => let_in(a.clone(), by.clone(), b.clone()),
+                (Node::Let(_, a, v, b), 1) => let_in(v.clone(), a.clone(), b.clone()),
+                (Node::Let(_, _, v, b), 2) => let_in(by.clone(), v.clone(), b.clone()),
+                (Node::Let(_, _, _, b), 3) => b.clone(),
                 _ => by.clone(),
             };
         }
         *at = at.saturating_sub(1).max((*at == usize::MAX) as usize * usize::MAX);
-        match t.node() {
-            Node::App(a, b) => Term::app(self.spoil(a, at, by), self.spoil(b, at, by)),
-            Node::Lam(_, a, b) => lam(self.spoil(a, at, by), self.spoil(b, at, by)),
-            Node::Pi(_, a, b) => pi(self.spoil(a, at, by), self.spoil(b, at, by)),
-            Node::Part(of, i, a) => part_of(of, *i as usize, &self.spoil(a, at, by)),
-            _ => t.clone(),
-        }
+        change(t, |part, _| self.spoil(part, at, by))
     }
     fn spoiled(&mut self, t: &Term) -> Term {
         let n = size(t);
@@ -386,12 +411,94 @@ impl Gen {
                 let ls: Vec<Level> = ls.iter().map(|_| self.level()).collect();
                 constant(c, &ls)
             }
-            Node::App(a, b) => Term::app(self.other_levels(a), self.other_levels(b)),
-            Node::Lam(_, a, b) => lam(self.other_levels(a), self.other_levels(b)),
-            Node::Pi(_, a, b) => pi(self.other_levels(a), self.other_levels(b)),
-            Node::Part(of, i, a) => part_of(of, *i as usize, &self.other_levels(a)),
-            _ => t.clone(),
+            _ => change(t, |part, _| self.other_levels(part)),
         }
+    }
+
+    // ---- names for parts: `let x := part; ..`
+
+    /// `t` with a name for one of its parts. Its type is a hole for `with_gaps`, so the
+    /// text is right if `t` was, and often only since x is known to be the part.
+    fn with_let(&mut self, t: &Term) -> Term {
+        let mut at = self.r.below(size(t));
+        self.put_let(t, &mut at, &new(Node::Hole("_".into())), None)
+    }
+
+    /// The same for a small type, such as `Nat`, which needs no solver.
+    fn with_type_let(&mut self, t: &Term) -> Term {
+        let (name, sort) = *self.r.pick(&[("Nat", 1), ("Bool", 1), ("claim", 0), ("True", 0)]);
+        let mut at = self.r.below(size(t));
+        self.put_let(t, &mut at, &new(Node::Sort(Level::num(sort))), Some(&constant(name, &[])))
+    }
+
+    fn put_let(&mut self, t: &Term, at: &mut usize, ty: &Term, part: Option<&Term>) -> Term {
+        if *at == 0 {
+            *at = usize::MAX;
+            let part = match part {
+                Some(part) => part.clone(),
+                None => {
+                    let mut i = self.r.below(size(t));
+                    match part_under(t, &mut i, 0).and_then(|(part, under)| lowered(&part, under)) {
+                        Some(part) => part,
+                        None => return t.clone(),
+                    }
+                }
+            };
+            let often = [100, 60, 30][self.r.below(3)];
+            let body = with_name(t, &part, 0, &mut || self.r.chance(often));
+            return let_in(ty.clone(), part, body);
+        }
+        *at = at.saturating_sub(1).max((*at == usize::MAX) as usize * usize::MAX);
+        change(t, |t, _| self.put_let(t, at, ty, part))
+    }
+
+    /// `(fun x => b) a` as `let x := a; b`, or the other way, here and there. The first
+    /// is always right, and the second only if b doesn't need to know what x is.
+    fn other_lets(&mut self, t: &Term) -> Term {
+        let t = change(t, |part, _| self.other_lets(part));
+        if self.r.chance(50) {
+            return t;
+        }
+        match t.node() {
+            Node::Let(_, a, v, b) => Term::app(lam(a.clone(), b.clone()), v.clone()),
+            Node::App(f, v) => match f.node() {
+                Node::Lam(_, a, b) => let_in(a.clone(), v.clone(), b.clone()),
+                _ => t,
+            },
+            _ => t,
+        }
+    }
+
+    /// `t` with more names for its variables: `fun (x : A) => b` as `fun (x : A) =>
+    /// let y : A := x; b`, with y in some of the places of x. No solver has a part in
+    /// this, so a mistake that it shares with the kernel can't hide here. Now and then
+    /// the name is for the variable next to x, which is most often wrong.
+    fn renamed(&mut self, t: &Term, depth: usize) -> Term {
+        let t = change(t, |part, under| self.renamed(part, depth + under));
+        let (make, a, b): (fn(Term, Term) -> Term, _, _) = match t.node() {
+            Node::Lam(_, a, b) => (lam, a, b),
+            Node::Pi(_, a, b) => (pi, a, b),
+            _ => return t,
+        };
+        if self.r.chance(65) {
+            return t;
+        }
+        let (count, wrong) = (1 + self.r.below(3), [0, 0, 50][self.r.below(3)]);
+        let r = std::cell::RefCell::new(&mut self.r);
+        let body = map(b, 0, &|i, d| {
+            var(if i < d {
+                i
+            } else if i == d {
+                d + r.borrow_mut().below(count + 1)
+            } else {
+                i + count
+            })
+        });
+        let body = (0..count).rev().fold(body, |body, k| {
+            let value = if depth > 0 && self.r.chance(wrong) { k + 1 } else { self.r.below(k + 1) };
+            let_in(shift(a, k + 1), var(value), body)
+        });
+        make(a.clone(), body)
     }
 
     // ---- whole declarations
@@ -652,10 +759,38 @@ impl Gen {
     /// Finds the levels, and what was left out in some of the texts. Whatever the
     /// search comes up with is judged like any other term.
     fn solved(&mut self, levels: &[Rc<str>], ty: &Term, value: &Term) -> (Term, Term) {
+        let (mut t, mut v) = self.with_solver(levels, ty, value);
+        if self.r.chance(25) {
+            (t, v) = (self.renamed(&t, 0), self.renamed(&v, 0));
+        }
+        if self.r.chance(8) {
+            v = self.with_type_let(&v);
+        }
+        (t, v)
+    }
+
+    fn with_solver(&mut self, levels: &[Rc<str>], ty: &Term, value: &Term) -> (Term, Term) {
+        if self.r.chance(40) {
+            let (mut t, mut v) = (ty.clone(), value.clone());
+            for _ in 0..1 + self.r.below(3) {
+                if self.r.chance(30) { t = self.with_let(&t) } else { v = self.with_let(&v) }
+            }
+            let mut gaps = 0;
+            t = self.with_gaps(&t, 0, 0, &mut gaps);
+            let whole = self.with_gaps(&v, 0, 0, &mut gaps);
+            v = self.with_gaps(&v, 0, 6, &mut gaps);
+            for v in [v, whole] {
+                if let Ok((t, Some(v))) = self.env.solve(levels, &t, Some(&v), BUDGET) {
+                    self.lets += 1;
+                    return if self.r.chance(10) { (self.other_lets(&t), self.other_lets(&v)) } else { (t, v) };
+                }
+            }
+            self.no_lets += 1;
+        }
         if self.r.chance(40) {
             let mut gaps = 0;
-            let t = if self.r.chance(30) { self.with_gaps(ty, 0, &mut gaps) } else { ty.clone() };
-            let v = self.with_gaps(value, 0, &mut gaps);
+            let t = if self.r.chance(30) { self.with_gaps(ty, 0, 6, &mut gaps) } else { ty.clone() };
+            let v = self.with_gaps(value, 0, 6, &mut gaps);
             if let Ok((t, Some(v))) = self.env.solve(levels, &t, Some(&v), BUDGET) {
                 return (t, v);
             }
@@ -666,19 +801,14 @@ impl Gen {
         }
     }
 
-    fn with_gaps(&mut self, t: &Term, depth: usize, gaps: &mut u32) -> Term {
-        if self.r.chance(6) {
+    /// Leaves out what is a hole, and other parts at random.
+    fn with_gaps(&mut self, t: &Term, depth: usize, percent: usize, gaps: &mut u32) -> Term {
+        if matches!(t.node(), Node::Hole(_)) || self.r.chance(percent) {
             *gaps += 1;
             let scope: Vec<Term> = (0..depth).rev().map(var).collect();
             return apps(new(Node::Unknown(*gaps, "_".into())), &scope);
         }
-        match t.node() {
-            Node::App(a, b) => Term::app(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth, gaps)),
-            Node::Lam(_, a, b) => lam(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth + 1, gaps)),
-            Node::Pi(_, a, b) => pi(self.with_gaps(a, depth, gaps), self.with_gaps(b, depth + 1, gaps)),
-            Node::Part(of, i, a) => part_of(of, *i as usize, &self.with_gaps(a, depth, gaps)),
-            _ => t.clone(),
-        }
+        change(t, |part, under| self.with_gaps(part, depth + under, percent, gaps))
     }
 
     fn try_term(&mut self, name: &str) -> Option<String> {
@@ -1051,6 +1181,18 @@ impl Gen {
                 types[t].constructors[c].1 = self.spoiled(&types[t].constructors[c].1);
             }
         }
+        if self.r.chance(15) {
+            let t = self.r.below(count);
+            types[t].ty = self.with_type_let(&types[t].ty);
+        }
+        for (_, c) in types.iter_mut().flat_map(|t| &mut t.constructors) {
+            if self.r.chance(15) {
+                *c = self.with_type_let(c);
+            }
+            if self.r.chance(8) {
+                *c = self.renamed(c, 0);
+            }
+        }
         let mut result = self.env.add_data(&DataDecl { levels: &levels, params, types: &types }, BUDGET);
         if result.is_err() {
             // Levels that were left out can't be shown to Lean.
@@ -1086,26 +1228,22 @@ fn verdict_word(v: Result<(), Failure>) -> Option<String> {
 }
 
 fn part(t: &Term, at: &mut usize) -> Option<Term> {
+    part_under(t, at, 0).map(|(part, _)| part)
+}
+/// Part number `at`, and how many binders it is under.
+fn part_under(t: &Term, at: &mut usize, depth: usize) -> Option<(Term, usize)> {
     if *at == 0 {
-        return Some(t.clone());
+        return Some((t.clone(), depth));
     }
     *at -= 1;
-    match t.node() {
-        Node::App(a, b) | Node::Lam(_, a, b) | Node::Pi(_, a, b) => part(a, at).or_else(|| part(b, at)),
-        Node::Part(_, _, a) => part(a, at),
-        _ => None,
-    }
+    t.node().parts().find_map(|(part, under)| part_under(part, at, depth + under as usize))
 }
 
 fn change_levels(t: &Term, f: &mut impl FnMut(&Level) -> Level) -> Term {
     match t.node() {
         Node::Sort(l) => new(Node::Sort(f(l))),
         Node::Const(c, ls) => new(Node::Const(c.clone(), ls.iter().map(f).collect())),
-        Node::App(a, b) => Term::app(change_levels(a, f), change_levels(b, f)),
-        Node::Lam(_, a, b) => lam(change_levels(a, f), change_levels(b, f)),
-        Node::Pi(_, a, b) => pi(change_levels(a, f), change_levels(b, f)),
-        Node::Part(of, i, a) => part_of(of, *i as usize, &change_levels(a, f)),
-        _ => t.clone(),
+        _ => change(t, |part, _| change_levels(part, f)),
     }
 }
 fn with_levels(t: &Term, names: &[Rc<str>], levels: &[Level]) -> Term {
@@ -1165,6 +1303,9 @@ fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Opt
         (Node::Lam(_, a, b), Node::Lam(_, c, d)) | (Node::Pi(_, a, b), Node::Pi(_, c, d)) => {
             matches(a, c, n, depth, found) && matches(b, d, n, depth + 1, found)
         }
+        (Node::Let(_, a, v, b), Node::Let(_, c, w, d)) => {
+            matches(a, c, n, depth, found) && matches(v, w, n, depth, found) && matches(b, d, n, depth + 1, found)
+        }
         _ => false,
     }
 }
@@ -1177,7 +1318,7 @@ fn main() {
 fn run() -> bool {
     let arg = |i: usize, or: u64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (seed, count) = (arg(1, 1), arg(2, 1000));
-    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], families: vec![], recursors: vec![], unknowns: 0, neat: false };
+    let mut g = Gen { r: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), env: Env::default(), pool: vec![], records: vec![], families: vec![], recursors: vec![], unknowns: 0, neat: false, lets: 0, no_lets: 0 };
     // The same declarations go through the engine for the text and through `env`.
     let (mut engine, mut all_good) = (Engine::default(), true);
     for (_, source) in syntax::split(START) {
@@ -1225,5 +1366,6 @@ fn run() -> bool {
             made += 1;
         }
     }
+    eprintln!("seed {seed}: {} texts with `let`, and {} more that the solver gave up on", g.lets, g.no_lets);
     all_good
 }

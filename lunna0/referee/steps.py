@@ -31,6 +31,10 @@ CLAIMS = """
 (s : Sub (fun n => Eq n 1)) : Eq (Sub.1 s) 1
 (d : Dir Nat) (P : Prop) : P -> Or P (Exists (fun (e : Dir Nat) => P))
 (q : Quot (@Eq Nat)) : Nat
+(n : Nat) : let m := add 0 n; Eq m n
+(n : Nat) : let m : Nat := Nat.succ n; let k := add 0 m; And (Eq k m) (Eq m k)
+{A : Type} : let T := List A; (l : T) -> let k := length l; Eq (add 0 k) k
+(n : Nat) (h : let m := add n 0; Even m) : Even n
 """.strip().splitlines()
 STEPS = """
 take|take x|take x y|split h|split n|split m|split b|split c|split l|split v|split p|split q|split x|split d|split s|split ih
@@ -40,6 +44,7 @@ use And.intro|use And.intro auto auto|use (And.intro ?a ?b)|use Or.left|use Or.r
 use Even.zero|use Even.next ?o|use Odd.next ?e|use Acc.intro|use Quot.lift|use fun x => ?b|use (by auto)|use (by take)
 rewrite h|rewrite <- h|rewrite (h ?z)|rewrite ih|rewrite <- ih|rewrite zero_add|rewrite <- zero_add|rewrite (zero_add ?n)
 have h : False|have g : Eq 0 0 := Eq.refl|have c : Eq 1 1 auto|have k : Nat|have k : _|auto|auto zero_add|auto h|auto ih
+let k := add 0 n|let k : Nat := n|let k := Nat|let P := Eq 0 0|let f (x : Nat) := add x 1|let m := Nat.succ n|use (let k := 0; ?a)|use (let k := n; by auto)
 | zero|| succ k ih|| intro x y|| cons|| main|| x a b c d|| h|| next k h|| node|| left p|| right q|| mk a h
 """.strip().replace("\n", "|").replace("||", "|\x00").split("|")
 STEPS = [s.replace("\x00", "|") for s in STEPS if s]

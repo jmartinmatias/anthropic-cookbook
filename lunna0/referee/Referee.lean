@@ -53,6 +53,7 @@ partial def term : P Expr := do
   | "A" => return .app (← term) (← term)
   | "L" => return .lam `x (← term) (← term) .default
   | "P" => return .forallE `x (← term) (← term) .default
+  | "E" => return .letE `x (← term) (← term) (← term) false
   | "N" =>
     let type ← name
     let n ← num

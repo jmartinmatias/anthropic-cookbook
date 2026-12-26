@@ -68,13 +68,15 @@ impl<'e> Checker<'e> {
             return Ok(false);
         }
         self.tick()?;
-        Ok(match t.node() {
-            Node::Var(j) => *j == i,
-            Node::App(a, b) => self.uses(a, i)? || self.uses(b, i)?,
-            Node::Lam(_, a, b) | Node::Pi(_, a, b) => self.uses(a, i)? || self.uses(b, i + 1)?,
-            Node::Part(_, _, a) => self.uses(a, i)?,
-            _ => false,
-        })
+        if let Node::Var(j) = t.node() {
+            return Ok(*j == i);
+        }
+        for (part, under) in t.node().parts() {
+            if self.uses(part, i + under)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// If `t` is a record's constructor with all its arguments: the record.

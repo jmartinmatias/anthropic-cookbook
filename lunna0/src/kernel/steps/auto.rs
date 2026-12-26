@@ -255,6 +255,7 @@ impl Checker<'_> {
     fn conclusion(&mut self, ty: &Term) -> Res<(u32, Term)> {
         let ty = match ty.spine().0.node() {
             Node::Const(c, _) if self.env.get(c).is_some_and(|d| d.kind == Kind::Def) => self.whnf(ty)?,
+            Node::Let(..) => self.whnf(ty)?,
             _ => ty.clone(),
         };
         let Node::Pi(x, dom, cod) = ty.node() else { return Ok((0, ty)) };

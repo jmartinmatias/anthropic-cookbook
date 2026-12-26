@@ -4,6 +4,8 @@
 //!
 //! An argument that was left out is an `Unknown`, applied to all variables in scope.
 //! Its answer is then a function of these, and stays right wherever the term moves.
+//! Names that `let` made are among them: they too are inputs of the answer, and the
+//! type of the unknown remembers what they stand for.
 //! `fit` goes through the text. Where a type is needed and another is found, comparing
 //! them gives equations such as `?m x y = List x`, and the answer to this one is
 //! `fun x y => List x` (`assign`). An equation that says too little waits in `stuck`.
@@ -134,6 +136,15 @@ impl Solver {
             }
             _ => self.later.push((a, b)),
         }
+    }
+    /// What unknown m has to be, in its own context.
+    fn wanted(&self, m: u32) -> Term {
+        let mut ty = &self.types[&m];
+        for _ in 0..self.places[&m].context.len() {
+            let (Node::Pi(_, _, rest) | Node::Let(_, _, _, rest)) = ty.node() else { break };
+            ty = rest;
+        }
+        ty.clone()
     }
     fn finish(mut self) -> Solver {
         for _ in 0..self.later.len() {
@@ -278,12 +289,10 @@ impl Checker<'_> {
                 // The place is that of the whole application to the scope.
                 let (mut path, context) = self.here()?;
                 path.truncate(path.len() - context.len());
-                let over = |end: Term, ctx: &Context| {
-                    ctx.iter().rev().fold(end, |t, (x, ty)| Term::new(Node::Pi(x.clone(), ty.clone(), t)))
-                };
                 let scope: Vec<Term> = (0..self.ctx.len() as u32).rev().map(|i| Term::new(Node::Var(i))).collect();
-                let kind = over(Term::new(Node::Sort(Level::meta(m + TYPE))), &self.ctx);
-                let ty = over(Term::new(Node::Unknown(m + TYPE, "_".into())).apps(&scope), &self.ctx);
+                let kind = close_over(&self.ctx, Node::Pi, Term::new(Node::Sort(Level::meta(m + TYPE))));
+                let ty = Term::new(Node::Unknown(m + TYPE, "_".into())).apps(&scope);
+                let ty = close_over(&self.ctx, Node::Pi, ty);
                 let place = Place { name: name.clone(), gap: Gap::LeftOut, path, context, skipped: None };
                 let s = self.solver();
                 s.types.insert(m + TYPE, kind);
@@ -299,6 +308,11 @@ impl Checker<'_> {
             Node::Pi(x, dom, cod) => {
                 self.at("domain", |c| c.prepare(dom))?;
                 self.under(x, dom, |c| c.at("codomain", |c| c.prepare(cod)))
+            }
+            Node::Let(x, ty, value, body) => {
+                self.at("domain", |c| c.prepare(ty))?;
+                self.at("value", |c| c.prepare(value))?;
+                self.under_let(x, ty, value, |c| c.at("body", |c| c.prepare(body)))
             }
             Node::Part(_, _, whole) => self.at("arg", |c| c.prepare(whole)),
             _ => Ok(()),
@@ -324,17 +338,28 @@ impl Checker<'_> {
                         c.fit_sort(dom)?;
                         if c.equal(dom, want_dom)? { Ok(()) } else { Err(c.mismatch(want_dom, dom)) }
                     })?;
+                    let dom = &self.settled(dom)?;
                     self.under(x, dom, |c| c.at("body", |c| c.fit(body, Some(want_cod))))?;
                     return Ok(want.unwrap().clone());
                 }
                 self.at("domain", |c| c.fit_sort(dom))?;
+                let dom = &self.settled(dom)?;
                 let cod = self.under(x, dom, |c| c.at("body", |c| c.fit(body, None)))?;
                 Term::new(Node::Pi(x.clone(), dom.clone(), cod))
             }
             Node::Pi(x, dom, cod) => {
                 let u = self.at("domain", |c| c.fit_sort(dom))?;
+                let dom = &self.settled(dom)?;
                 let v = self.under(x, dom, |c| c.at("codomain", |c| c.fit_sort(cod)))?;
                 Term::new(Node::Sort(u.imax(v)))
+            }
+            Node::Let(x, ty, value, body) => {
+                self.at("domain", |c| c.fit_sort(ty))?;
+                self.at("value", |c| c.fit(value, Some(ty)))?;
+                let (ty, value) = (&self.settled(ty)?, &self.settled(value)?);
+                let inside = want.map(|w| self.shift(w, 1, 0)).transpose()?;
+                let found = self.under_let(x, ty, value, |c| c.at("body", |c| c.fit(body, inside.as_ref())))?;
+                return if let Some(w) = want { Ok(w.clone()) } else { self.let_type(x, ty, value, found) };
             }
             Node::Part(of, i, whole) => {
                 let ty = self.at("arg", |c| c.fit(whole, None))?;
@@ -380,9 +405,12 @@ impl Checker<'_> {
         let (head, args) = t.spine();
         let (here, n) = (self.path.len(), args.len());
         // An unknown is applied to its scope, which needs no check.
-        let scope = if matches!(head.node(), Node::Unknown(..)) { self.ctx.len().min(n) } else { 0 };
-        let (mut ty, mut given, mut todo) = (self.type_of_head(head, n)?, vec![], vec![]);
-        for (i, a) in args.iter().enumerate() {
+        let (mut ty, mut given) = match head.node() {
+            Node::Unknown(m, _) => self.in_its_scope(*m, &args)?,
+            _ => (self.type_of_head(head, n)?, vec![]),
+        };
+        let mut todo = vec![];
+        for (i, a) in args.iter().enumerate().skip(given.len()) {
             if !matches!(ty.node(), Node::Pi(..)) {
                 ty = self.instantiate(&ty, &std::mem::take(&mut given), 0)?;
                 self.look_again()?;
@@ -398,9 +426,7 @@ impl Checker<'_> {
                 self.path.resize(here + n - 1 - i, "fn".into());
                 return Err(self.reject("not-a-function", None, Some(ty)));
             };
-            if i >= scope {
-                todo.push((i, *a, self.instantiate(dom, &given, 0)?));
-            }
+            todo.push((i, *a, self.instantiate(dom, &given, 0)?));
             given.push((*a).clone());
             ty = cod.clone();
         }
@@ -437,9 +463,31 @@ impl Checker<'_> {
     fn type_of_head(&mut self, head: &Term, args: usize) -> Res<Term> {
         let here = self.path.len();
         self.path.resize(here + args, "fn".into());
-        let ty = if matches!(head.node(), Node::Unknown(..)) { self.infer(head) } else { self.fit(head, None) }?;
+        let ty = self.fit(head, None)?;
         self.path.truncate(here);
         Ok(ty)
+    }
+
+    /// How many variables unknown m was in sight of, and so is applied to.
+    fn scope_of(&self, m: u32) -> usize {
+        self.solver.as_ref().and_then(|s| s.places.get(&(m & !TYPE))).map_or(0, |p| p.context.len())
+    }
+
+    /// The type of unknown m after the arguments that are its scope, and these.
+    pub(super) fn in_its_scope(&mut self, m: u32, args: &[&Term]) -> Res<(Term, Vec<Term>)> {
+        let (mut ty, mut given) = (self.type_of_unknown(m)?, vec![]);
+        for a in args.iter().take(self.scope_of(m)) {
+            let (Node::Pi(_, _, rest) | Node::Let(_, _, _, rest)) = ty.node() else { break };
+            given.push((*a).clone());
+            ty = rest.clone();
+        }
+        Ok((ty, given))
+    }
+
+    /// Which of these variables `let` made. What stands for one of them is no choice.
+    fn lets_of(&self, m: u32) -> Vec<bool> {
+        let place = self.solver.as_ref().and_then(|s| s.places.get(&(m & !TYPE)));
+        place.map_or(vec![], |p| p.context.iter().map(|x| x.value.is_some()).collect())
     }
 
     pub(super) fn type_of_unknown(&mut self, m: u32) -> Res<Term> {
@@ -483,7 +531,7 @@ impl Checker<'_> {
     pub(super) fn goal(&mut self, name: &Rc<str>, context: Context, ty: &Term) -> Res<u32> {
         self.steps += (self.path.len() + context.len()) as u64;
         self.tick()?;
-        let closed = context.iter().rev().fold(ty.clone(), |t, (x, ty)| Term::new(Node::Pi(x.clone(), ty.clone(), t)));
+        let closed = close_over(&context, Node::Pi, ty.clone());
         let place = Place { name: name.clone(), gap: Gap::Open, path: self.path.clone(), context, skipped: None };
         let s = self.solver();
         s.next.blanks += 1;
@@ -510,12 +558,7 @@ impl Checker<'_> {
 
     /// What goal m asks for, in its own context.
     pub(super) fn wanted(&mut self, m: u32) -> Res<Term> {
-        let s = self.solver();
-        let (mut ty, n) = (s.types[&m].clone(), s.places[&m].context.len());
-        for _ in 0..n {
-            let Node::Pi(_, _, cod) = ty.node() else { break };
-            ty = cod.clone();
-        }
+        let ty = self.solver().wanted(m);
         self.settled(&ty)
     }
 
@@ -526,7 +569,8 @@ impl Checker<'_> {
             return Err(self.reject("goes-in-circles", None, None));
         }
         self.steps += self.ctx.len() as u64;
-        let answer = self.ctx.iter().rev().fold(t, |t, (x, ty)| Term::new(Node::Lam(x.clone(), ty.clone(), t)));
+        let (scope, more) = self.ctx.split_at(self.scope_of(m));
+        let answer = function_of(scope, close_over(more, Node::Lam, t));
         let s = self.solver();
         s.terms.insert(m, answer);
         s.order.push(Found::Term(m));
@@ -539,7 +583,7 @@ impl Checker<'_> {
         if self.solver.is_none() || !(a.has_unknown() || b.has_unknown()) {
             return Ok(false);
         }
-        let (a, b) = (self.beta(a)?, self.beta(b)?);
+        let (a, b) = (self.beta_with(a, false)?, self.beta_with(b, false)?);
         let unknown = |t: &Term| if let Node::Unknown(m, _) = t.spine().0.node() { Some(*m) } else { None };
         let (m, n) = (unknown(&a), unknown(&b));
         if m == n {
@@ -594,14 +638,15 @@ impl Checker<'_> {
 
     /// `?m x y = value`, for different variables x and y, has one answer: `fun x y => value`.
     fn assign(&mut self, m: u32, args: &[&Term], value: &Term) -> Res<bool> {
-        let mut places = HashMap::new();
-        for (i, a) in args.iter().enumerate() {
-            let a = self.whnf(a)?;
+        let (mut places, lets) = (HashMap::new(), self.lets_of(m));
+        for (i, a) in args.iter().enumerate().filter(|(i, _)| lets.get(*i) != Some(&true)) {
+            let a = if matches!(a.node(), Node::Var(_)) { (*a).clone() } else { self.whnf(a)? };
             let Node::Var(x) = a.node() else { return Ok(false) };
             if places.insert(*x, i as u32).is_some() {
                 return Ok(false);
             }
         }
+        self.name_lets(&lets, args, &mut places);
         let value = self.settled(value)?;
         if mentions(&value, m) {
             return Ok(false);
@@ -609,6 +654,15 @@ impl Checker<'_> {
         match self.over(&value, args, &places, 0)? {
             Some(body) => self.set(m, args.len(), &body),
             None => Ok(false),
+        }
+    }
+
+    /// Lets an answer use the names that `let` made, where these are still names.
+    fn name_lets(&self, lets: &[bool], args: &[&Term], places: &mut HashMap<u32, u32>) {
+        for (i, a) in args.iter().enumerate().filter(|(i, _)| lets.get(*i) == Some(&true)) {
+            if let Node::Var(x) = a.node() {
+                places.entry(*x).or_insert(i as u32);
+            }
         }
     }
 
@@ -623,13 +677,20 @@ impl Checker<'_> {
             if mentions(value, *m) {
                 continue;
             }
+            let lets = self.lets_of(*m);
             // A later argument stands for more than a variable of the scope.
-            let place = |(i, a): (usize, &&Term)| if let Node::Var(x) = a.node() { Some((*x, i as u32)) } else { None };
-            let places = args.iter().enumerate().filter_map(place).collect();
+            let mut places = HashMap::new();
+            for (i, a) in args.iter().enumerate().filter(|(i, _)| lets.get(*i) != Some(&true)) {
+                if let Node::Var(x) = a.node() {
+                    places.insert(*x, i as u32);
+                }
+            }
+            self.name_lets(&lets, &args, &mut places);
             let Some(body) = self.over(value, &args, &places, 0)? else { continue };
             let mut found = true;
-            for (i, a) in args.iter().rev().enumerate() {
-                found &= matches!(a.node(), Node::Var(_)) || !a.has_unknown() && self.uses(&body, i as u32)?;
+            for (i, a) in args.iter().enumerate().filter(|(i, _)| lets.get(*i) != Some(&true)) {
+                let at = (args.len() - 1 - i) as u32;
+                found &= matches!(a.node(), Node::Var(_)) || !a.has_unknown() && self.uses(&body, at)?;
             }
             if (found || !sure) && self.set(*m, args.len(), &body)? {
                 return Ok(true);
@@ -639,7 +700,8 @@ impl Checker<'_> {
     }
 
     /// Writes `t` as a function of `args`: each of them becomes a variable. None if
-    /// another variable is left. `places` has the args that are variables already.
+    /// another variable is left, unless it is a name for something that can be written
+    /// so. `places` has the args that are variables already.
     pub(super) fn over(&mut self, t: &Term, args: &[&Term], places: &HashMap<u32, u32>, depth: u32) -> Res<Option<Term>> {
         let var = |i: u32| Term::new(Node::Var(depth + args.len() as u32 - 1 - i));
         if places.len() < args.len() {
@@ -655,50 +717,58 @@ impl Checker<'_> {
             return Ok(Some(t.clone()));
         }
         self.tick()?;
-        let mut both = |a: &Term, b: &Term, under: u32| -> Res<Option<(Term, Term)>> {
-            let Some(a) = self.over(a, args, places, depth)? else { return Ok(None) };
-            Ok(self.over(b, args, places, depth + under)?.map(|b| (a, b)))
-        };
-        Ok(match t.node() {
-            Node::Var(i) if *i >= depth => places.get(&(i - depth)).map(|p| var(*p)),
-            Node::App(f, a) => both(f, a, 0)?.map(|(f, a)| Term::app(f, a)),
-            Node::Lam(x, d, b) => both(d, b, 1)?.map(|(d, b)| Term::new(Node::Lam(x.clone(), d, b))),
-            Node::Pi(x, d, b) => both(d, b, 1)?.map(|(d, b)| Term::new(Node::Pi(x.clone(), d, b))),
-            Node::Part(of, i, a) => {
-                self.over(a, args, places, depth)?.map(|a| Term::new(Node::Part(of.clone(), *i, a)))
+        match t.node() {
+            Node::Var(i) if *i >= depth => {
+                if let Some(p) = places.get(&(i - depth)) {
+                    return Ok(Some(var(*p)));
+                }
+                let Some(value) = self.value_of(i - depth)? else { return Ok(None) };
+                let value = self.shift(&value, depth, 0)?;
+                self.over(&value, args, places, depth)
             }
-            _ => Some(t.clone()),
-        })
+            _ => map_if(t, |part, under| self.over(part, args, places, depth + under)),
+        }
     }
 
     /// Takes `body`, over `count` variables, as the answer for m if the types agree.
     fn set(&mut self, m: u32, count: usize, body: &Term) -> Res<bool> {
         let Some(ty) = self.solver().types.get(&m).cloned() else { return Ok(false) };
-        let ty = self.settled(&ty)?;
-        let Some(answer) = self.enclose(&ty, count, body)? else { return Ok(false) };
+        // Not settled, since that costs as much as all variables in scope take together.
+        let inputs = (self.scope_of(m), count);
+        let n = self.ctx.len();
+        let answer = self.under_inputs(&ty, inputs, &mut |c, _| Ok(function_of(&c.ctx[n..], body.clone())))?;
+        let Some(answer) = answer else { return Ok(false) };
         let before = self.mark();
-        self.solver().terms.insert(m, answer.clone());
+        self.solver().terms.insert(m, answer);
         self.solver().order.push(Found::Term(m));
         let agree = self.attempt(|c| {
-            let found = c.type_of(&answer)?;
-            c.equal(&found, &ty)
+            c.under_inputs(&ty, inputs, &mut |c, ty| {
+                let found = c.type_of(body)?;
+                c.equal(&found, ty)
+            })
         })?;
+        let agree = agree.flatten();
         if agree == Some(false) {
             self.undo(before);
         }
         Ok(agree != Some(false))
     }
 
-    /// `fun x y .. => body`, for the first `count` inputs of a function type.
-    fn enclose(&mut self, ty: &Term, count: usize, body: &Term) -> Res<Option<Term>> {
+    /// Runs `f` under the first `count` inputs of a function type, with the type of the
+    /// result. Those that belong to a `scope` are taken as they are written.
+    fn under_inputs<T>(&mut self, ty: &Term, (scope, count): (usize, usize), f: &mut dyn FnMut(&mut Self, &Term) -> Res<T>) -> Res<Option<T>> {
         if count == 0 {
-            return Ok(Some(body.clone()));
+            return f(self, ty).map(Some);
         }
         self.tick()?;
-        let ty = if matches!(ty.node(), Node::Pi(..)) { ty.clone() } else { self.whnf(ty)? };
-        let Node::Pi(x, dom, cod) = ty.node() else { return Ok(None) };
-        let inner = self.under(x, dom, |c| c.enclose(cod, count - 1, body))?;
-        Ok(inner.map(|b| Term::new(Node::Lam(x.clone(), dom.clone(), b))))
+        let ty = if scope > 0 || matches!(ty.node(), Node::Pi(..)) { ty.clone() } else { self.whnf(ty)? };
+        let (name, ty, value, rest) = match ty.node() {
+            Node::Pi(x, dom, rest) => (x, dom, None, rest),
+            Node::Let(x, ty, value, rest) if scope > 0 => (x, ty, Some(value.clone()), rest),
+            _ => return Ok(None),
+        };
+        let x = Local { name: name.clone(), ty: ty.clone(), value };
+        self.under_local(x, |c| c.under_inputs(rest, (scope.saturating_sub(1), count - 1), f))
     }
 
     /// None if `f` finds an error. Only running out of steps ends the search.
@@ -769,14 +839,10 @@ impl Checker<'_> {
         let mut goals = std::mem::take(&mut self.goals);
         for m in missing {
             let s = self.solver();
-            let (mut ty, place) = (s.types[m].clone(), s.places[m].clone());
-            for _ in 0..place.context.len() {
-                let Node::Pi(_, _, cod) = ty.node() else { break };
-                ty = cod.clone();
-            }
+            let (ty, place) = (s.wanted(*m), s.places[m].clone());
             goals.push(Goal { name: place.name, gap: place.gap, path: place.path, context: place.context, ty, skipped: place.skipped });
         }
-        for g in &mut goals {
+        for g in goals.iter_mut().take(SHOWN_GOALS) {
             g.ty = self.known(&g.ty);
             self.settle_context(&mut g.context);
         }
@@ -835,7 +901,7 @@ impl Checker<'_> {
                     _ => false,
                 };
                 if opens {
-                    let t = self.beta(t)?;
+                    let t = self.beta_with(t, false)?;
                     self.put_in(&t, tidy, seen)?
                 } else {
                     let mut all = if matches!(head.node(), Node::Unknown(..)) { head.clone() } else { self.put_in(head, tidy, seen)? };
@@ -845,18 +911,16 @@ impl Checker<'_> {
                     all
                 }
             }
-            Node::Lam(x, d, b) => Term::new(Node::Lam(x.clone(), self.put_in(d, tidy, seen)?, self.put_in(b, tidy, seen)?)),
-            Node::Pi(x, d, b) => Term::new(Node::Pi(x.clone(), self.put_in(d, tidy, seen)?, self.put_in(b, tidy, seen)?)),
-            Node::Part(of, i, a) => Term::new(Node::Part(of.clone(), *i, self.put_in(a, tidy, seen)?)),
-            _ => t.clone(),
+            _ => t.map(|part, _| self.put_in(part, tidy, seen))?,
         };
         seen.insert(Rc::as_ptr(&t.0), (t.clone(), done.clone()));
         Ok(done)
     }
 
     fn settle_context(&mut self, context: &mut Context) {
-        for (_, ty) in context {
-            *ty = self.known(ty);
+        for x in context {
+            x.ty = self.known(&x.ty);
+            x.value = x.value.as_ref().map(|v| self.known(v));
         }
     }
 
@@ -882,6 +946,11 @@ impl Checker<'_> {
         }
         self.gaps(&[gap])
     }
+}
+
+/// `fun x y => t` for these variables, with those that `let` made among the inputs.
+fn function_of(ctx: &[Local], t: Term) -> Term {
+    ctx.iter().rev().fold(t, |t, x| Term::new(Node::Lam(x.name.clone(), x.ty.clone(), t)))
 }
 
 /// Is unknown m in `t`?

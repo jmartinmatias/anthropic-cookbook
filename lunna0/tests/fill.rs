@@ -177,3 +177,12 @@ fn a_hard_search_ends() {
         assert_ne!(r.str("code"), Some("internal"), "{r}");
     }
 }
+
+/// Each goal comes with all its variables, so a report could grow without end.
+#[test]
+fn a_report_shows_forty_goals_and_counts_the_rest() {
+    let holes: String = (0..50).map(|i| format!("(List.cons ?h{i} ")).collect();
+    let r = last(&after(&format!("def t : List Nat := {holes} List.nil {}", ")".repeat(50))));
+    let Some(Json::List(goals)) = r.get("goals") else { panic!("{r}") };
+    assert_eq!((goals.len(), r.get("more_goals").unwrap().to_string()), (40, "10".into()));
+}

@@ -55,8 +55,12 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `approval N : T by "public key" about "path"` | true once the key's holder signs it, for these exact files |
 | `goal N : T` | must be proved, with exactly this statement |
 
-Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `Prop`, `Type`, `Type 1`
-and so on, and `?name` for a hole. A comment starts with `--`.
+Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `let x := t; b`, `Prop`, `Type`,
+`Type 1` and so on, and `?name` for a hole. A comment starts with `--`.
+
+`let x := t; b` gives t a name in b, and b may count on x being t. In `(fun x => b) t` it
+may not: there, b has to be right for any x. `let x : A := t; b` also says the type, and
+`let f (x : A) := t; b` names a function.
 
 Arguments can stand before the colon: `def f (x : A) : B := t`. A name can take universe
 levels, as in `def id {u} {A : Sort u} (a : A) : A := a`. `Prop` is `Sort 0`, and `Type u`
@@ -95,6 +99,7 @@ theorem zero_add (n : Nat) : Eq (add 0 n) n := by
 | `split t` | one goal for each form that t can have, with the rule of induction |
 | `rewrite h` | h proves `Eq a b`, and a becomes b; `rewrite <- h` goes the other way |
 | `have h : T` | first shows T, then goes on with it |
+| `let x := t` | gives t a name |
 | `auto f g` | tries the steps above by itself, also with the facts f and g |
 | `\| NAME x y` | goes to the goal of this name, and names what is new in it |
 
@@ -150,7 +155,7 @@ One JSON object a line. The verdict says what kind of move comes next:
 |---|---|
 | `admitted`, `declared`, `attested`, `approved`, `sealed`, `unchanged` | go on |
 | `rejected` | the text is wrong: see `code`, `expected`, `found`, `line`, `next`. `differs_at` is the computed part that is off |
-| `incomplete` | nothing wrong so far: `goals` lists what each `goal` or `hole` needs and what is at hand, or what was `left_out` and isn't settled. `auto` says why it gave up, and `skipped` is the first step that had no goal left to work on |
+| `incomplete` | nothing wrong so far: `goals` lists what each `goal` or `hole` needs and what is at hand, or what was `left_out` and isn't settled. It shows 40 at most, and `more_goals` counts the rest. `auto` says why it gave up, and `skipped` is the first step that had no goal left to work on |
 | `limit` | out of steps, which says nothing about right or wrong |
 | `run-failed` | the command failed |
 | `expired` | what a pass was about has changed: `taken_back` lists the proofs that fell with it |
@@ -189,8 +194,8 @@ with levels, definitions, quotients, and data types with parameters and indices,
 hold each other. Any two proofs of one statement are equal, so nothing can depend on which
 was given.
 
-Still missing, and needed to read Mathlib: a reader for its files, `let`, text in quotes
-and fast division.
+Still missing, and needed to read Mathlib: a reader for its files, text in quotes and fast
+division.
 
 Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
 that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
@@ -210,10 +215,10 @@ The last run had no alarm in 400,000 random declarations. An earlier one found a
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
 
 `referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
-at a time and takes back what is refused. Lean agreed with all 1,787 proofs that this found.
+at a time and takes back what is refused. Lean agreed with all 2,015 proofs that this found.
 
-`referee/planted.py` checks that silence means something. It plants 63 bugs in copies of
-the kernel: 41 raise an alarm, 6 show because true things are refused, and 16 are stopped
+`referee/planted.py` checks that silence means something. It plants 70 bugs in copies of
+the kernel: 48 raise an alarm, 5 show because true things are refused, and 17 are stopped
 by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

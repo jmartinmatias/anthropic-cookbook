@@ -40,3 +40,11 @@ theorem mul_assoc (a b c : Nat) : Eq (mul (mul a b) c) (mul a (mul b c)) := by
   split c
   | zero auto
   | succ k ih auto mul_add
+
+-- `let` gives a name to something long. What it stands for stays known.
+theorem twice (a b : Nat) : let s := add a b; Eq (add s s) (add s (add b a)) := by
+  take s
+  have h : Eq (add b a) s
+  | h use add_comm
+  rewrite h
+  auto
