@@ -42,13 +42,13 @@ Built on the Claude Agent SDK, with React, Vite, FastAPI and SQLite (later Postg
 
 Before each sprint the generator and evaluator agreed on a **sprint contract**: what will be built and how success will be tested. The agents communicated through files. Context resets were dropped at this stage, because Opus 4.5 mostly no longer showed context anxiety. Each build ran as one session with automatic compaction.
 
-**Making the evaluator strict** took several rounds. At first it found real problems, argued them away and approved the work, and it tested only the surface. The author read its logs, looked for judgments he or she disagreed with and changed its prompt. After tuning, its findings named the file, line and cause.
+**Making the evaluator strict** took several rounds. At first it found real problems, argued them away and approved the work, and it tested only the surface. The author read its logs, looked for judgments to disagree with and changed its prompt. After tuning, its findings could be acted on without further investigation; one named the file, the line and the wrong condition.
 
 ### Stage 3: removing parts (Opus 4.6)
 The guiding idea is that each part of a harness is a guess about something the model cannot do. A first attempt to cut many parts at once failed, and it was no longer clear which part mattered. The author then removed one part at a time and compared results.
 - **Sprints removed.** Opus 4.6 stayed coherent without them.
 - **Planner kept.** Without it the generator built a smaller product.
-- **Evaluator moved to the end of each build round.** It is worth its cost only when a task lies beyond what the model does reliably alone.
+- **Evaluator moved from every sprint to one pass at the end of a build.** The run below needed three such rounds of building and checking. The evaluator is worth its cost only when a task lies beyond what the model does reliably alone.
 
 ## Results
 | What was measured | Result | On what (model, benchmark, sample) |
@@ -71,7 +71,7 @@ Checking cost little more than eight per cent of the last run. It still found co
 
 Our caution: each comparison is one run judged by the person who built the harness. The two harness versions built different products with different models, so $200 and $124.70 do not show how much the simplification saved. There is no ablation table for the parts that were removed.
 
-**How it relates to other pages.** It revises the November 2025 article on effective harnesses: context resets and strict one-feature sessions are gone, and self-checking is replaced by an outside judge. Later Anthropic pages (April and June 2026) use the dropped resets as their standard example of an outdated part. The October 2026 article on folding subagents goes further and also moves planning into the main loop, but keeps separate verification as a valid use of a second agent.
+**How it relates to other pages.** It revises the November 2025 article on effective harnesses: context resets and strict one-feature sessions are gone, and self-checking is replaced by an outside judge. The two pages differ on one detail: this one says the earlier harness needed a detailed specification from the user, while the earlier article describes an initializer that expands a short prompt. Later Anthropic pages (April and June 2026) use the dropped resets as their standard example of an outdated part. The October 2026 article on folding subagents goes further and also moves planning into the main loop, but keeps separate verification as a valid use of a second agent.
 
 ## Use it
 - Separate the judge from the maker whenever nobody will read the output before it is used, and let the judge operate the real product, not only read the code.

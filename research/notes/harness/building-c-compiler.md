@@ -34,7 +34,7 @@ A shell script runs `claude --dangerously-skip-permissions` with the file `AGENT
 There is no orchestrating agent, no messages between agents and no process for overall goals. Each agent picks what it considers the next obvious problem and keeps notes on failed approaches.
 
 ### What had to be designed around the agents
-**Tests come first.** Agents solve whatever the test measures, so an imperfect test leads to the wrong product. The author collected strong test suites, wrote build checks for open-source programs and added tests for each failure pattern seen. When late changes began to break working features, he or she added continuous integration with stricter rules.
+**Tests come first.** Agents solve whatever the test measures, so an imperfect test leads to the wrong product. The author collected strong test suites, wrote build checks for open-source programs and added tests for each failure pattern seen. When late changes began to break working features, the author added continuous integration with stricter rules.
 
 **Tests are written for a model, not for a person:**
 - Print only a few lines and put details in a log file. Write `ERROR` and the reason on one line so that `grep` finds it. Compute summary statistics in advance.
@@ -60,7 +60,7 @@ Earlier Opus 4 models could barely produce a working compiler. Opus 4.5 passed l
 ## Limits
 - A 16-bit x86 part needed to start Linux is missing. The output was over 60 KB against a 32 KB limit, so the compiler calls GCC for that step.
 - Its own assembler and linker were still faulty, and the demonstration used GCC's.
-- With all optimisations on, the generated code is slower than GCC's with none.
+- With all optimisations on, the generated code is less efficient than GCC's with none.
 - The Rust code is acceptable but below expert level.
 - The author tried to repair several of these points without full success. New features and fixes often broke existing ones.
 - The author, a former penetration tester, is uneasy about software that nobody has personally checked: passing tests are easily mistaken for finished work.

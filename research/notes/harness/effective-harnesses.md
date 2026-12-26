@@ -67,7 +67,7 @@ No measurements reported. The text says that testing tools improved performance 
 - The design is tuned for full-stack web applications. The author expects that it carries over to research or financial modelling but has not shown it.
 - It was open whether one general agent or several specialists (testing, quality, clean-up) work better.
 
-Our caution: this is an experience report on a demonstration, without a baseline, a success rate, a cost or a duration. The agent that builds a feature also decides that it passes. Nothing outside the prompt stops it from changing the feature list.
+Our caution: this is an experience report on a demonstration, without a baseline, a success rate, a cost or a duration. The agent that builds a feature also decides that it passes. As described, only the prompt stops it from changing the feature list.
 
 **What later pages changed.** The March 2026 article on harness design reports that context resets were not needed with Opus 4.5 and removes the one-feature division with Opus 4.6. It also replaces self-checking with a separate evaluator, which partly answers the open question above. The April 2026 pages call the resets dead weight. The November 2026 article on memory found that strict rules about what to write can weaken stronger models. What has not been withdrawn is keeping state in files and git, checking the project before new work, and testing like a user.
 
