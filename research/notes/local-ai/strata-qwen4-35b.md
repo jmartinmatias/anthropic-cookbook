@@ -65,7 +65,7 @@ The makers say that 36 prompts do not show how the packs behave on every kind of
 
 Our caution: the makers measured their own product. Agreement on the next word is not a task score; nothing here says how many coding or maths problems each pack still solves. No speed is given for a 6, 12 or 24 GB graphics card or for a 16 GB Mac, so "it starts" should not be read as "it is pleasant to use". The RAM needed beside a 6 GB card is not stated. The claim that a machine short of memory gives the same answers rests on the makers' own unpublished tests; an independent paper (2612.15161) found that older releases, up to 0.2.6, could change the text when experts were computed on the processor or skipped.
 
-**Mixture of experts or dense?** Everything that lets this start on 6 GB relies on experts that sit idle. The card makes no claim for dense models, where every weight is needed for every word.
+**Mixture of experts or dense?** Everything that lets this start on 6 GB relies on experts that sit idle. A dense model needs every weight for every word, so this streaming does not help it. A community fork of Strata does run the dense Muse Glimmer 1.5, but only because the compressed file fits on the card as a whole (note `strata-muse-glimmer-1-5.md`).
 
 ## Use it
 - **Choose** Compact for a 12 GB card, Balanced for 24 GB and Ultra for 32 GB; these are the sizes at which the makers say each pack works best.

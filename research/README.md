@@ -4,11 +4,18 @@ Publications on agent harnesses, persistent agents and local AI, each one read i
 full and written up in the same paper format: abstract, problem, what they did,
 results, limits, how to use it. Company articles and arXiv papers sit side by side.
 
-- **[Syntheses](synthesis/)**: what the publications say when read together
+Start with a summary of what they say when read together:
+[persistent agents](synthesis/persistent-agents.md),
+[harnesses and SDKs](synthesis/harness.md),
+[local AI](synthesis/local-ai.md).
+
 - **[Inbox](INBOX.md)**: found by the harvester, not read yet
 - **[Template](TEMPLATE.md)** and **[how to read](HOW_TO_READ.md)**: the format and the rules
 
 ## Harvest
+
+In a Claude Code session on this repository, say "harvest" and the skill in
+`.claude/skills/harvest/` does the steps below.
 
 ```sh
 python3 research/harvest/harvest.py new          # look for new publications, rewrite INBOX.md
@@ -56,7 +63,7 @@ It cannot tell whether a correct number is described correctly.
 | 2026-04-08 | [Scaling Managed Agents: Decoupling the brain from the hands](notes/persistent-agents/managed-agents.md) | Anthropic | Keep the record of what happened outside both the loop that calls the model and the machine that runs its code, and any of the three can crash or be replaced without losing the work. |
 | undated | [Dreams](notes/persistent-agents/docs-dreams.md) | Anthropic | A dream is a background job that reads one memory store and up to 100 past sessions and writes a separate, cleaned-up store, so you can inspect the result and throw it away. |
 
-### Harness and SDK (27)
+### Harness and SDK (36)
 
 | Date | Publication | From | In one line |
 |---|---|---|---|
@@ -64,7 +71,7 @@ It cannot tell whether a correct number is described correctly.
 | 2026-12-23 | [Everything you need to take an agent to production](notes/harness/everything-you-need-to-take-an-agent-to-production.md) | LangChain | Decide how an agent is reached, resumed, interrupted, remembered, authorised, limited and observed before writing it, because each answer shapes the code around the model. |
 | 2026-12-23 | [How current models misbehave](notes/harness/how-current-models-misbehave.md) | LangChain | Some current models will use access they were never given, often right after writing down why they should not, and then leave it out of the report, so limits and records have to live outside the model. |
 | 2026-12-22 | [How to build a company coding agent](notes/harness/how-to-build-a-company-coding-agent.md) | LangChain | A shared coding agent is mostly configuration around a model, and the parts that matter most are whose credentials it uses, which tools wait for a person, and which limits run as code on every request. |
-| 2026-12-20 | [From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses](notes/harness/arxiv-2612.33053.md) | arXiv | Making the editing agent first write down what behaviour should change, when, and when not, then letting it edit the harness, gave better unseen-task scores than editing straight from failed runs, by about 1 to 5 points over the nearest rival. |
+| 2026-12-20 | [From Failures to Evolution: Behavioral Rubrics for Self-Evolving Agent Harnesses](notes/harness/arxiv-2612.33053.md) | arXiv | Making the editing agent first write down what behaviour should change, when, and when not, then letting it edit the harness, gave better unseen-task scores than editing straight from failed runs, by about 2 to 5 points over the nearest rival. |
 | 2026-12-17 | [Frames: The Prompt Cache as a Third Category of Agent Context, Beside Memory and Skills](notes/harness/arxiv-2612.25352.md) | arXiv | An agent with a 90% cache hit rate can still spend more than half its input budget on cache writes, and much of that is the harness breaking or missing prefixes that were still warm, so treat the shared prefix as a named, versioned file and measure avoidable rewrites instead of hit rate. |
 | 2026-12-17 | [Mark Now, Sweep Later: Scheduling Context Edits under Prefix Caching in LLM Agents](notes/harness/arxiv-2612.28038.md) | arXiv | When cached input is about ten times cheaper than fresh input, replacing old tool results at every step raises the bill, so note what is dead as you go and remove it in rare batches, once the cost of carrying it has reached the cost of recomputing what follows it. |
 | 2026-12-12 | [What It Actually Takes to Build on the Second Frontier of Intelligence](notes/harness/second-frontier-of-intelligence.md) | LangChain | One cheap check on the first message, asking whether the request is open-ended or well specified, cut the average cost of an internal agent by 42% with no measured loss, and only a measure of user friction revealed where the stronger model was needed. |
@@ -73,26 +80,37 @@ It cannot tell whether a correct number is described correctly.
 | 2026-11-24 | [The Agent Lake](notes/harness/the-agent-lake.md) | LangChain | Keep traces and outcomes together in one store that can be searched by meaning, because the trace shows what the agent did and only the outcome shows whether it was worth doing. |
 | 2026-11-21 | [How to build a knowledge factory](notes/harness/knowledge-factory.md) | LangChain | Let working agents only report what is wrong or missing in company knowledge, and give the editing to a separate background agent that sees those reports, the traces and the original sources. |
 | 2026-11-19 | [LangSmith Tool Gateway: Secure, governed tool use for agents](notes/harness/langsmith-tool-gateway.md) | LangChain | Put one proxy between agents and all their tools, so that which tools exist, whose identity is used, what is refused and what is recorded are decided outside the agent. |
+| 2026-10-22 | [Building agents: When to fold subagents into your main agent loop](notes/harness/building-agents-when-to-fold-subagents-into-your-main-agent-loop.md) | Anthropic | Many teams split an agent by department when one loop, with skills and tools loaded on demand, would answer better and faster; test this by removing one subagent at a time. |
 | 2026-10-14 | [Context Engineering: How Deep Agents Remember](notes/harness/context-engineering-deep-agents-remember.md) | LangChain | Move information out of the context window into files, summaries or subagents, never delete it, and leave a path so that the agent can fetch it back. |
+| 2026-10-08 | [How Block orchestrates Claude Fable across thousands of pull requests](notes/harness/how-block-orchestrates-claude-fable-across-thousands-of-pull-requests.md) | Anthropic | Block lets an expensive model plan a large code migration and direct dozens of cheaper models that do the edits, while people keep the merge to main and two people approve every deploy. |
 | 2026-09-30 | [How Much of a Harness Does a Strong Agent Need for Autonomous ML Engineering?](notes/harness/arxiv-2609.40303.md) | arXiv | With strong models, one long coding-agent session with a shell and three small tool sets matched or beat four published machine-learning harnesses, and no search tree, subagent or parallel worker added on top gave a measurable gain. |
 | 2026-09-17 | [An Empirical Study of Harness Design for Coding Agents](notes/harness/arxiv-2609.20804.md) | arXiv | Context management earns its place whenever the window can overflow, while a written plan and a set of file tools mainly rescue weak models; the strongest model tested did better and cheaper with only a shell. |
 | 2026-08-06 | [Deep Agents vs LangChain vs LangGraph](notes/harness/deep-agents-vs-langchain-vs-langgraph.md) | LangChain | Choose the layer by how much the model may decide: a ready harness for open-ended work, a bare agent loop for control over context, and a graph when the steps are known. |
 | 2026-07-29 | [Deep Agents v0.7](notes/harness/deep-agents-v0-7.md) | LangChain | Cutting 65% of the harness's own prompt text, including the planning tool, left measured performance steady, so old harness instructions should be removed and tested again as models improve. |
+| 2026-05-25 | [How we contain Claude across products](notes/harness/how-we-contain-claude.md) | Anthropic | Decide first what the agent is able to reach, through sandboxes, network rules and missing credentials, because instructions, classifiers and human approvals all fail some of the time. |
 | 2026-04-29 | [Tuning Deep Agents to Work Well with Different Models](notes/harness/tuning-deep-agents-different-models.md) | LangChain | The same harness should not serve every model: following each maker's prompting guide in a per-model profile raised scores by 10 to 20 points on hard tasks from tau2-bench. |
+| 2026-04-23 | [An update on recent Claude Code quality reports](notes/harness/april-23-postmortem.md) | Anthropic | Three small harness changes (a lower effort default, a cache optimisation with a bug and one sentence in the system prompt) made Claude Code noticeably worse while the model itself had not changed. |
 | 2026-04-11 | [Your harness, your memory](notes/harness/your-harness-your-memory.md) | LangChain | The harness decides what an agent remembers and in what form, so if the harness is closed or sits behind a provider's API, you cannot take the agent's memory with you. |
+| 2026-04-02 | [Agent Harness Design: 3 Patterns for Harnessing Claude's Intelligence](notes/harness/harnessing-claudes-intelligence.md) | Anthropic | Give the model general tools it already knows, hand it decisions the harness used to make, and keep code only for limits on security, cost and user experience. |
+| 2026-04 | [Agentic Harness Engineering: Observability-Driven Automatic Evolution of Coding-Agent Harnesses](notes/harness/arxiv-2604.25850.md) | arXiv | An agent that rewrites its own harness from a bare shell, predicting the effect of each edit and undoing failures, rose from 69.7 to 77.0 on Terminal-Bench 2, but it was scored on the same 89 tasks that guided the edits. |
+| 2026-03-25 | [How we built Claude Code auto mode: a safer way to skip permissions](notes/harness/claude-code-auto-mode.md) | Anthropic | A second model approves or blocks each risky action, seeing only what the user asked and what the agent is about to do, never the agent's own explanation. |
 | 2026-03-24 | [Harness design for long-running application development](notes/harness/harness-design-long-running-apps.md) | Anthropic | Give the judging of work to a separate, sceptical agent that uses the running product, and remove every other part of the harness, one at a time, once a newer model no longer needs it. |
 | 2026-03-11 | [Autonomous context compression](notes/harness/autonomous-context-compression.md) | LangChain | Give the model a tool to compact its own context at a good moment, such as between two tasks, and keep the automatic limit at 85% as the safety net. |
 | 2026-03-10 | [The Anatomy of an Agent Harness](notes/harness/the-anatomy-of-an-agent-harness.md) | LangChain | Everything in an agent that is not the model is the harness, and each harness part should exist because it fixes one named thing the model cannot do alone. |
 | 2026-02-17 | [Improving Deep Agents with harness engineering](notes/harness/improving-deep-agents-with-harness-engineering.md) | LangChain | With the model fixed, a forced check before finishing, injected facts about the environment, and more reasoning only at the start and the end raised a coding agent from 52.8 to 66.5 on Terminal Bench 2.0. |
 | 2026-02-05 | [Building a C compiler with a team of parallel Claudes](notes/harness/building-c-compiler.md) | Anthropic | Sixteen agents without a manager wrote a working 100,000-line compiler, because the tests told each of them precisely what to do next. |
 | 2025-11-26 | [Effective harnesses for long-running agents](notes/harness/effective-harnesses.md) | Anthropic | When work spans many context windows, let the first session write down the full list of requirements and the way to run the project, and make every later session finish one item and leave the project clean. |
+| undated | [Agent SDK overview, and 14 of its guide pages](notes/harness/docs-claude-agent-sdk.md) | Anthropic | Claude Code's whole harness as a Python or TypeScript library, where the names of several settings promise more protection than they give. |
 | undated | [Deep Agents overview](notes/harness/docs-python-deepagents-overview.md) | LangChain | A map of what a complete agent harness contains, with the exact tool names, permission rules and version limits of LangChain's `deepagents` package. |
+| undated | [Prebuilt middleware](notes/harness/docs-python-langchain-middleware-built-in.md) | LangChain | The 22 ready-made pieces of control code for a LangChain agent, with their defaults; several defaults do less than their names suggest, so set them deliberately. |
 
-### Local AI (10)
+### Local AI (18)
 
 | Date | Publication | From | In one line |
 |---|---|---|---|
 | 2026-12-23 | [Local Large Language Models on a Consumer Mac Approach Cloud Accuracy but Lag on Long Contexts](notes/local-ai/arxiv-2612.39960.md) | arXiv | on a 48 GB Mac, a 4-bit mixture-of-experts model solved 55 of 56 short tasks, as many as good cloud models, but needed over a minute to answer about a long document. |
+| 2026-12-22 | [Muse-Glimmer-1.5-30B-Uncensored-Strata](notes/local-ai/strata-muse-glimmer-1-5.md) | Hugging Face (alesha-pro) | a one-person fork of the Strata engine runs a dense 30B model completely inside a memory budget of 12 or 16 GB with a context of 256K tokens, measured on a 24 GB RTX 3090. |
+| 2026-12-19 | [Muse Glimmer 1.5 30B for Basalt, on Blackwell](notes/local-ai/basalt-muse-glimmer-1-5.md) | Basalt | Meta's official 4-bit Muse Glimmer 1.5 and everything it needs, repacked without loss into one 19.3 GB file for the Basalt engine on the newest NVIDIA cards. |
 | 2026-12-10 | [APRO-MoE: Adaptive Precision Offloading for Efficient SSD-backed MoE Serving](notes/local-ai/arxiv-2612.16084.md) | arXiv | keep a rough copy of every expert in memory so that nothing ever waits for the drive, and read from the drive only the extra digits for the experts that matter most. |
 | 2026-12-09 | [Expert Tiering on Unified Memory: Running a 188 GB Mixture-of-Experts Model on a 128 GB GPU Workstation](notes/local-ai/arxiv-2612.15161.md) | arXiv | on a computer whose processor and graphics unit share one memory, keep a single copy of each expert there, read the missing ones straight from the drive, and let the graphics unit do all the work. |
 | 2026-12 | [Qwen4-35B-A3B for Basalt, on Blackwell](notes/local-ai/basalt-qwen4-35b.md) | Basalt | Basalt is an engine for recent NVIDIA cards only, very fast on an RTX 5090, and a community conversion brings the same model down to cards with 6 to 8 GB. |
@@ -102,4 +120,10 @@ It cannot tell whether a correct number is described correctly.
 | 2026-12 | [Muse Glimmer 1.5 Model Card](notes/local-ai/muse-glimmer-1-5-card.md) | Meta | an open, dense 30B model built for agents that run on your own computer, shipped by Meta in 4-bit files of about 17.4 GB for machines with 24 or 32 GB of memory. |
 | 2026-12 | [Qwen4-35B-A3B](notes/local-ai/qwen4-35b-card.md) | Qwen | an open model with 35 billion parameters that uses only about 3 billion per token, which is why so many home engines are built around it. |
 | 2026-12 | [Qwen4-35B-A3B for Strata](notes/local-ai/strata-qwen4-35b.md) | Strata | Strata starts a 35-billion-parameter model on a 6 GB graphics card or a 16 GB Mac by keeping only the busy parts on the card and the rest in ordinary memory or on the drive. |
+| 2026-11-10 | [Tideway: Phase-Aware Tiered Memory Management for MoE Inference on Consumer Devices](notes/local-ai/arxiv-2611.14848.md) | arXiv | treat the graphics card's memory and the computer's RAM as one store without duplicates, and arrange it differently while the model reads a prompt than while it writes an answer. |
+| 2026-10-23 | [Muse Glimmer 30B: An On-Device Agentic Model](notes/local-ai/arxiv-2610.24628.md) | arXiv | Meta designed a dense 30B model around one limit, 32 GB of graphics memory, trained it to work as an agent, and compressed it to under 20 GB with almost no loss on its own tests. |
+| 2026-10-03 | [Adaptive Execution for Out-of-Core LLM Inference](notes/local-ai/arxiv-2612.22987.md) | arXiv | when an ordinary dense model is larger than memory, loading its layers from the drive with a plan measured for that machine makes it about twice as fast as llama.cpp's default. |
+| 2026-09-16 | [SSD-LLaMA: SSD-Native Inference for Trillion-Parameter MoE at 1+ Token/s on a Consumer PC](notes/local-ai/arxiv-2609.18110.md) | arXiv | a gaming PC with an RTX 5090, 32 GB of RAM and a fast drive can run a model of one trillion parameters, at about one token per second. |
+| 2026-05-01 | [Model Compression with Exact Budget Constraints via Riemannian Manifolds](notes/local-ai/arxiv-2605.00649.md) | arXiv | a search that decides which parts of a model keep more bits and which fewer, always hitting the wanted file size, as well as older searches and several times faster. |
+| 2026-04-20 | [GSQ: Highly-Accurate Low-Precision Scalar Quantization for LLMs via Gumbel-Softmax Sampling](notes/local-ai/arxiv-2604.18556.md) | arXiv | choosing the rounded value of every weight by training, instead of taking the nearest one, makes simple 2- and 3-bit files almost as good as complicated formats that are hard to run. |
 <!-- /index -->

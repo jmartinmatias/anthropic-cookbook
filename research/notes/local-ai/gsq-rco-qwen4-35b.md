@@ -70,7 +70,7 @@ The card states no minimum. By its sizes, `IQ2_S` leaves almost nothing for the 
 ## Limits
 The authors call the differences among the better files noise: one task is worth about one point on the two agent tests, which ran once, and standard errors on the maths and science tests are about 2 points. Terminal-Bench is not reported for K builds. The smaller lookup table was not benchmarked.
 
-Our caution: the lab measured its own files, though on a wider set of tests than any other card in this collection, including agent work. Scores above 100% of the original show the size of the noise, not an improvement. All tests ran at the highest thinking effort; quick answers may lose more. No speed is given for home hardware, and the only speed remark comes from a data-centre card and three prompts. Reading the table from a slow drive was not timed.
+Our caution: the lab measured its own files, though on a wider set of tests than any other compressed file in this collection, including agent work. Scores above 100% of the original show the size of the noise, not an improvement. All tests ran at the highest thinking effort; quick answers may lose more. No speed is given for home hardware, and the only speed remark comes from a data-centre card and three prompts. Reading the table from a slow drive was not timed.
 
 **Mixture of experts or dense?** The compression works on both; the same lab released a dense model made the same way (note `gsq-rco-muse-glimmer-1-5.md`). Splitting a file between graphics card and system memory without a large slowdown is easier here because only 3B parameters work per token.
 
@@ -87,7 +87,7 @@ Our caution: the lab measured its own files, though on a wider set of tests than
 > We have not benchmarked the Q8_0 table.
 
 ## Related
-- [GSQ paper](https://arxiv.org/abs/2604.18556) and [RCO paper](https://arxiv.org/abs/2605.00649).
+- [GSQ paper](https://arxiv.org/abs/2604.18556), note `arxiv-2604.18556.md`, and [RCO paper](https://arxiv.org/abs/2605.00649), note `arxiv-2605.00649.md`.
 - Base model: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B).
 - [Strata](https://github.com/Niko1221/Strata), an engine that reads these files.
 - [Evaluation guide](https://github.com/IST-DASLab/GSQ-RCO-eval) with commands and settings.

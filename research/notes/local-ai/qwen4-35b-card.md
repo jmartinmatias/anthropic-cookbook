@@ -64,7 +64,7 @@ Qwen gives no section on weaknesses. It notes only that efficiency differs great
 
 Our caution: claims such as shorter thinking and better long tasks come without figures here. Another maker's table (note `muse-glimmer-1-5-card.md`) shows this model writing 205.1K tokens per task on an outside index, about three times as many as its rival, which matters on a slow home machine. The card says nothing about quality after compression. "3B active" describes computation, not memory: the whole model still has to be stored in fast memory, system memory or on the drive.
 
-**Mixture of experts or dense?** Mixture of experts. This is the property that Strata, Basalt and similar engines need.
+**Mixture of experts or dense?** Mixture of experts. This is the property that lets Strata, Basalt and similar engines keep part of the model in RAM or on the drive. Both engines also have versions for the dense Muse Glimmer 1.5, but there the compressed file has to fit on the card (notes `strata-muse-glimmer-1-5.md` and `basalt-muse-glimmer-1-5.md`).
 
 ## Use it
 - **Prefer** this model over a dense one of similar size when your graphics card is smaller than the model file, because idle experts can wait in system memory.

@@ -79,13 +79,13 @@ Meta lists errors in long reasoning, untested languages, small quality differenc
 
 Our caution: Meta measured its own model, although rows marked AA carry the name of an outside evaluator, Artificial Analysis. The scores belong to the model at `xhigh` effort; the card does not say that the 4-bit files were run on this table, only that they lose 1.3% or 2.0% on average, without naming the tests. "Faster local inference" has no number behind it. The poorer factual score means it should look things up instead of relying on memory.
 
-**Mixture of experts or dense?** Dense. All the weights work on each token, so moving part of them to system memory slows everything. Engines that stream experts do not help here.
+**Mixture of experts or dense?** Dense. All the weights work on each token, so moving part of them to system memory slows everything. Streaming idle experts needs a mixture of experts and does not help here. A community fork of the Strata engine still runs this model on small budgets, because it uses files compressed enough to fit entirely on the card (note `strata-muse-glimmer-1-5.md`).
 
 ## Use it
 - **Choose** this model when you have a 24 GB card or a Mac with 32 GB or more and want an agent for coding or tools.
 - **Use** the GGUF on Macs and older cards, and NVFP4 only on Blackwell cards.
 - **Switch** to the 4-bit cache for global layers when long conversations fill the memory.
-- **Take** the smaller files described in `gsq-rco-muse-glimmer-1-5.md` if you have 12 or 16 GB.
+- **Take** the smaller files described in `gsq-rco-muse-glimmer-1-5.md` if you have 12 or 16 GB; `strata-muse-glimmer-1-5.md` gives speeds for them, measured on an RTX 3090.
 - **Give** it search or documents for factual work.
 - **Require** confirmation before actions that cannot be undone, as Meta itself advises.
 
@@ -97,4 +97,5 @@ Our caution: Meta measured its own model, although rows marked AA carry the name
 ## Related
 - Earlier version: [Muse Glimmer 30B paper](https://arxiv.org/abs/2610.24628), note `arxiv-2610.24628.md`.
 - [DFlash-2](https://inco.ai/blog/dflash2/) drafting and Meta's [perception encoder](https://arxiv.org/abs/2504.13181).
+- Repacked for the Basalt engine, with agreement scores by type of text: `basalt-muse-glimmer-1-5.md`.
 - Engine: [muse-inference](https://github.com/meta-models/muse-inference).

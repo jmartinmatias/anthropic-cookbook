@@ -1,5 +1,7 @@
 # Anthropic Cookbook
 
+> **In this fork:** [`research/`](research/) is a library of publications on agent harnesses, persistent agents and local AI, each read in full and written up in one format.
+
 The Anthropic Cookbook provides code and guides designed to help developers build with Claude, offering copy-able code snippets that you can easily integrate into your own projects.
 
 ## Prerequisites

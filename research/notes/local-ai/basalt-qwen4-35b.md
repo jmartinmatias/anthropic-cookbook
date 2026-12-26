@@ -18,7 +18,7 @@ read: official card in full; the community card is cut off in the cache after it
 Basalt runs Qwen4-35B-A3B on one NVIDIA Blackwell card and offers interfaces compatible with OpenAI and Anthropic. The official file is 34.4 GB; on a 32 GB card every expert fits, and on a 16 GB card the rest stays in system RAM. Its author measured 312 tokens a second without drafting on an RTX 5090 and up to 1,060 with it. The file picks the same next word as the original 93.67% of the time over 205,459 tokens. A second author, florian862-art, published five smaller files with experts of 7.65 to 15.15 GiB for cards from 6 GB. No speed is given for any card below the RTX 5090 in the text we have.
 
 ## Problem
-General engines support every kind of hardware and do not use the 4-bit arithmetic units in the newest NVIDIA chips. The official file is also too large for the mid-range cards most people own, and storing all experts at one precision wastes space on the rarely used ones.
+General engines support every kind of hardware, so, as we understand the makers' reasoning, they get less out of the 4-bit arithmetic units in the newest NVIDIA chips. The official file is also too large for the mid-range cards most people own, and storing all experts at one precision wastes space on the rarely used ones.
 
 ## What they did
 
@@ -76,7 +76,7 @@ The author names chat and multilingual text as the weak spot, and says the conte
 
 Our caution: both authors measured their own files on the same suite; nobody outside confirmed them. All speeds come from one RTX 5090, among the most expensive consumer cards; for 6 to 16 GB cards there is no speed at all in our text. Conversations were scored by next-word agreement, not by finished tasks. The community card uses strong sales language, and its comparison figure for the official file (93.71%) differs slightly from the official one, probably because of settings. The official card calls the reference table "about 20 GiB as BF16", but 20.5 billion values at 16 bits are about 41 GB; the 20 GiB fits the 8-bit version.
 
-**Mixture of experts or dense?** Splitting between card and RAM depends on experts. The card shows no dense model.
+**Mixture of experts or dense?** Splitting between card and RAM depends on experts. The same author has since published a dense model for Basalt, Muse Glimmer 1.5, as a file of 19.3 GB for which no such splitting is mentioned (note `basalt-muse-glimmer-1-5.md`).
 
 ## Use it
 - **Consider** Basalt only with an NVIDIA Blackwell card; otherwise look at Strata or llama.cpp.
@@ -94,4 +94,5 @@ Our caution: both authors measured their own files on the same suite; nobody out
 - Engine: [Basalt](https://github.com/jesdga95/basalt).
 - Community files: [florian862-art/Qwen4-35B-A3B-STQ-Basalt](https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt).
 - Draft model: [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2).
+- A dense model for the same engine: `basalt-muse-glimmer-1-5.md`.
 - Base model: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B).
