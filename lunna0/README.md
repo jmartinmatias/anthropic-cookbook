@@ -56,7 +56,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `goal N : T` | must be proved, with exactly this statement |
 
 Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `let x := t; b`, `Prop`, `Type`,
-`Type 1` and so on, and `?name` for a hole. A comment starts with `--`.
+`Type 1` and so on, `100`, `"text"`, and `?name` for a hole. A comment starts with `--`.
 
 `let x := t; b` gives t a name in b, and b may count on x being t. In `(fun x => b) t` it
 may not: there, b has to be right for any x. `let x : A := t; b` also says the type, and
@@ -140,10 +140,18 @@ of that shape. Calculations are fast where the kernel finds a definition equal t
 addition, multiplication or subtraction. `check` then says so with `computes_as`. The name
 of the definition plays no part.
 
+`"ab"` is a text: `String.ofList` around the list of `Char.ofNat 97` and `Char.ofNat 98`. So
+it needs `String`, `Char`, `List` and `Nat` as in `examples/paths.lunna0`. In quotes, `\"`,
+`\\`, `\n`, `\t` and `\r` are what they are in most languages, and `\u{e9}` is é. A character
+that can't be seen has to be written that way, so two texts that look the same nearly always
+are. Letters of different alphabets can still look alike. Commands, files and keys in quotes
+follow the same rules, so a backslash in a command is written `\\`.
+
 | Example | Shows |
 |---|---|
 | `examples/logic.lunna0` | logic without data types |
 | `examples/steps.lunna0` | arithmetic, proved by steps |
+| `examples/paths.lunna0` | a rule about texts: where an agent may write |
 | `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
 | `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
 
@@ -177,6 +185,7 @@ it can serve as an agent's finish condition.
 | `src/kernel/quotient.rs` | quotients, which compute like recursors | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
+| `src/kernel/text.rs` | text in quotes, and what it needs to have a type | every proof |
 | `src/kernel/fill.rs` | works out what was left out | nothing: its answers are checked like any text |
 | `src/kernel/steps.rs`, `steps/` | writes a proof from steps; `auto.rs` searches, `simpler.rs` makes goals readable | nothing: the same |
 | `src/syntax.rs` | text to terms and back | what a statement says |
@@ -194,8 +203,7 @@ with levels, definitions, quotients, and data types with parameters and indices,
 hold each other. Any two proofs of one statement are equal, so nothing can depend on which
 was given.
 
-Still missing, and needed to read Mathlib: a reader for its files, text in quotes and fast
-division.
+Still missing, and needed to read Mathlib: a reader for its files and fast division.
 
 Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
 that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
@@ -209,16 +217,20 @@ computation rules with the ones that Lean makes.
 
 `referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
 alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
-Lean has one quotient, so only `quotient Quot by Eq` can be compared.
+Lean has one quotient, so only `quotient Quot by Eq` can be compared. Lean's kernel takes a
+text for a `String` without a look at what `String` is, since its own library declares it.
+Here anyone can, so Lunna 0 looks, and `tests/texts.rs` checks that it does.
 
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
-mistake: a constructor could return `T y` instead of `T x` when x and y were proofs.
+mistake: a constructor could return `T y` instead of `T x` when x and y were proofs. On a
+few data types that Lunna 0 refuses, Lean's kernel never ends. After five seconds the referee
+counts these as "gave up" and goes on.
 
 `referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
-at a time and takes back what is refused. Lean agreed with all 2,015 proofs that this found.
+at a time and takes back what is refused. Lean agreed with all 1,967 proofs that this found.
 
-`referee/planted.py` checks that silence means something. It plants 70 bugs in copies of
-the kernel: 48 raise an alarm, 5 show because true things are refused, and 17 are stopped
+`referee/planted.py` checks that silence means something. It plants 75 bugs in copies of
+the kernel: 53 raise an alarm, 5 show because true things are refused, and 17 are stopped
 by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

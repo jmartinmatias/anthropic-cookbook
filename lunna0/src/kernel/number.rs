@@ -142,12 +142,12 @@ impl Role {
 /// The steps for one comparison with a textbook definition.
 const MATCH_BUDGET: u64 = 3_000;
 
-fn constant(name: &str) -> Term {
+pub(super) fn constant(name: &str) -> Term {
     Term::new(Node::Const(name.into(), [].into()))
 }
 
 impl Env {
-    fn role(&self, name: &str) -> Option<&Role> {
+    pub(super) fn role(&self, name: &str) -> Option<&Role> {
         self.get(name)?.role.as_ref()
     }
 

@@ -412,7 +412,7 @@ impl Checker<'_> {
     }
 
     fn mentions(&mut self, t: &Term, names: &[Rc<str>]) -> Res<bool> {
-        self.any(t, &|n| n.name().is_some_and(|c| names.contains(c)))
+        self.any(t, &|n| n.names().any(|c| names.iter().any(|n| **n == *c)))
     }
 
     /// The same term, letter for letter. `equal` would also compute.
@@ -426,6 +426,7 @@ impl Checker<'_> {
             (Node::Free(i, _), Node::Free(j, _)) => i == j,
             (Node::Sort(l), Node::Sort(m)) => l == m,
             (Node::Num(t, m), Node::Num(u, n)) => t == u && m == n,
+            (Node::Text(s), Node::Text(t)) => s == t,
             (Node::Const(c, ls), Node::Const(d, ms)) => c == d && ls == ms,
             (Node::App(f, x), Node::App(g, y)) => self.identical(f, g)? && self.identical(x, y)?,
             (Node::Lam(_, d, x), Node::Lam(_, e, y)) | (Node::Pi(_, d, x), Node::Pi(_, e, y)) => {
@@ -891,7 +892,7 @@ impl Checker<'_> {
         self.tick()?;
         let major = match self.the_one_proof(r, major)? {
             Some(proof) => proof,
-            None => self.whnf(major)?,
+            None => self.opened(major)?,
         };
         let Some((rule, parts)) = self.case(r, &major)? else { return Ok(None) };
         // Parameters, motives and minors come from the recursor, not from the major.

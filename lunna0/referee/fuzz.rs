@@ -44,6 +44,9 @@ fn let_in(ty: Term, value: Term, body: Term) -> Term {
 fn constant(n: &str, ls: &[Level]) -> Term {
     new(Node::Const(n.into(), ls.into()))
 }
+fn quoted(s: &str) -> Term {
+    new(Node::Text(s.into()))
+}
 fn number(n: Number) -> Term {
     new(Node::Num("Nat".into(), Rc::new(n)))
 }
@@ -254,8 +257,14 @@ impl Gen {
         if same(&want, &constant("Nat", &[])) && self.r.chance(35) {
             return Some(number(Number::small(self.r.below(9) as u64)));
         }
+        if same(&want, &constant("String", &[])) && self.r.chance(50) {
+            return Some(quoted(&self.letters()));
+        }
         if let (Node::Const(c, _), true) = (want.node(), self.r.chance(3)) {
-            // A number of another type, such as a proof of False.
+            // A number or a text of another type, such as a proof of False.
+            if self.r.chance(30) {
+                return Some(quoted(&self.letters()));
+            }
             return Some(new(Node::Num(c.clone(), Rc::new(Number::small(self.r.below(3) as u64)))));
         }
         for _ in 0..12 {
@@ -331,6 +340,7 @@ impl Gen {
             }
         }
         match self.r.below(if few { 6 } else { 14 }) {
+            0 if self.r.chance(30) => constant(if self.r.chance(70) { "String" } else { "Char" }, &[]),
             0 => constant("Bool", &[]),
             5 => constant("Tag", &[self.unknown()]),
             1 | 2 => constant("Nat", &[]),
@@ -374,6 +384,8 @@ impl Gen {
                 (Node::Var(i), 0..=2) => var(if self.r.chance(50) { *i as usize + 1 } else { (*i as usize).saturating_sub(1) }),
                 (Node::Num(_, n), 0..=2) => number(if self.r.chance(50) { n.add(&Number::small(1)).unwrap() } else { n.sub(&Number::small(1)) }),
                 (Node::Num(_, n), 3) => new(Node::Num("Bool".into(), n.clone())),
+                (Node::Text(s), 0..=2) => quoted(&self.other_letters(s)),
+                (Node::Text(_), 3) => quoted(&self.letters()),
                 (Node::Part(of, i, a), 0..=2) => part_of(of, *i as usize ^ 1, a),
                 (Node::Part(_, i, a), 3) => part_of(&self.r.pick(&self.records.clone()).0, *i as usize, a),
                 (Node::Sort(_), 0..=3) => new(Node::Sort(self.level())),
@@ -542,13 +554,116 @@ impl Gen {
         Some(format!("{} {}", verdict_word(verdict)?, export::declaration("theorem", name, &[], &ty, Some(&proof))))
     }
 
+    /// For any z, `(fun x => let y := ..x..; ..x..y..) m` is what one gets by putting m
+    /// in place of x. If a name is mistaken for the one next to it, z turns up instead.
+    /// The kernel fills in a `let` at the top in one go, so it is mostly put further in.
+    fn about_a_name(&mut self) -> Option<(Term, Term)> {
+        let nat = constant("Nat", &[]);
+        let mut ctx = vec![nat.clone()];
+        let m = self.term(&mut ctx, &nat, 1)?;
+        let (more, both, inside) = (self.r.chance(50), self.r.below(3), self.r.chance(75));
+        let around = |t: Term| if inside { Term::app(constant("Nat.succ", &[]), t) } else { t };
+        let value = |x: Term| if more { Term::app(constant("Nat.succ", &[]), x) } else { x };
+        let body = |x: Term, y: Term| match both {
+            0 => y,
+            1 => x,
+            _ => apps(constant("add", &[]), &[x, y]),
+        };
+        let mut one_of = || if self.r.chance(70) { m.clone() } else { var(0) };
+        let right = around(body(one_of(), value(one_of())));
+        let named = around(let_in(nat.clone(), value(var(0)), body(var(1), var(0))));
+        let left = Term::app(lam(nat.clone(), named), m.clone());
+        let one = Level::num(1);
+        let proof = apps(constant("Eq.refl", &[one.clone()]), &[nat.clone(), left.clone()]);
+        Some((pi(nat.clone(), apps(constant("Eq", &[one]), &[nat.clone(), left, right])), lam(nat, proof)))
+    }
+
+    fn letters(&mut self) -> String {
+        let all = ['a', 'a', 'b', ' ', '\0', 'é', '\u{2260}', '\u{1f600}'];
+        (0..self.r.below(5)).map(|_| *self.r.pick(&all)).collect()
+    }
+    /// A text that differs a little.
+    fn other_letters(&mut self, s: &str) -> String {
+        let mut all: Vec<char> = s.chars().collect();
+        let i = self.r.below(all.len() + 1);
+        match self.r.below(5) {
+            0 => all.reverse(),
+            1 => drop(all.pop()),
+            2 => all.insert(i, 'a'),
+            // As if a character had 16 bits only.
+            3 if i < all.len() => all[i] = char::from_u32(all[i] as u32 & 0xffff).unwrap_or('b'),
+            _ if i < all.len() => all[i] = 'b',
+            _ => all.push('\0'),
+        }
+        all.into_iter().collect()
+    }
+
+    /// The characters from the first on, written out, with `rest` after them.
+    fn list(&mut self, s: &str, rest: Term) -> Term {
+        let char = constant("Char", &[]);
+        s.chars().rev().fold(rest, |rest, c| {
+            let mut n = number(Number::small(c as u64));
+            if c > '\0' && self.r.chance(20) {
+                n = Term::app(constant("Nat.succ", &[]), number(Number::small(c as u64 - 1)));
+            }
+            apps(constant("List.cons", &[Level::zero()]), &[char.clone(), Term::app(constant("Char.ofNat", &[]), n), rest])
+        })
+    }
+
+    /// A claim that a text is one that is written out, in full or in part, or about
+    /// what is computed from it.
+    fn about_a_text(&mut self) -> Option<(Term, Term)> {
+        let c = |n: &str| constant(n, &[]);
+        let one = Level::num(1);
+        let s = self.letters();
+        let other = if self.r.chance(60) { s.clone() } else { self.other_letters(&s) };
+        let chars = Term::app(constant("List", &[Level::zero()]), c("Char"));
+        let inside = |t: Term| part_of(&"String".into(), 0, &t);
+        let (of, a, b) = match self.r.below(6) {
+            0 => (c("String"), quoted(&s), quoted(&other)),
+            1 => {
+                let nil = Term::app(constant("List.nil", &[Level::zero()]), c("Char"));
+                let list = self.list(&other, nil);
+                (c("String"), quoted(&s), Term::app(c("String.ofList"), list))
+            }
+            // Some letters written out, and the rest taken out of a text.
+            2 => {
+                let k = self.r.below(other.chars().count() + 1);
+                let (first, last): (String, String) = (other.chars().take(k).collect(), other.chars().skip(k).collect());
+                let list = self.list(&first, inside(quoted(&last)));
+                (chars, inside(quoted(&s)), list)
+            }
+            3 => {
+                let list = self.list(&other, inside(var(0)));
+                let joined = Term::app(c("String.ofList"), list);
+                // For any text that comes after s.
+                let on = |t: Term| Term::app(lam(c("String"), t), quoted(""));
+                (c("String"), quoted(&s), on(joined))
+            }
+            4 => {
+                let count = apps(constant("length", &[Level::zero()]), &[c("Char"), inside(quoted(&s))]);
+                (c("Nat"), count, number(Number::small(other.chars().count() as u64)))
+            }
+            _ => {
+                let motive = lam(c("String"), chars.clone());
+                let rec = apps(constant("String.rec", &[one.clone()]), &[motive, lam(chars.clone(), var(0)), quoted(&s)]);
+                (chars, rec, inside(quoted(&other)))
+            }
+        };
+        let (a, b) = if self.r.chance(50) { (a, b) } else { (b, a) };
+        let proof = Term::app(Term::app(constant("Eq.refl", &[one.clone()]), of.clone()), if self.r.chance(50) { a.clone() } else { b.clone() });
+        Some((apps(constant("Eq", &[one]), &[of, a, b]), proof))
+    }
+
     /// Claims, most of them of equality, that hold for some choices only.
     fn try_equal(&mut self, name: &str) -> Option<String> {
         let c = |n: &str| constant(n, &[]);
         let eq = |l: &Level, t: &Term, a: Term, b: Term| apps(constant("Eq", &[l.clone()]), &[t.clone(), a, b]);
         let refl = |l: &Level, t: &Term, a: Term| apps(constant("Eq.refl", &[l.clone()]), &[t.clone(), a]);
         let one = Level::num(1);
-        let (ty, value) = match self.r.below(20) {
+        let (ty, value) = match self.r.below(24) {
+            23 => self.about_a_name()?,
+            20..=22 => self.about_a_text()?,
             14..=19 => self.about_a_rule()?,
             4..=11 => self.about_a_record()?,
             // Two levels that may be the same: a function on one universe is used on the other.
@@ -1297,6 +1412,7 @@ fn matches(pattern: &Term, t: &Term, n: usize, depth: usize, found: &mut Vec<Opt
         (Node::Var(i), Node::Var(j)) => (if *i as usize >= depth + n { *i as usize - n } else { *i as usize }) == *j as usize,
         (Node::Sort(_), Node::Sort(_)) => true,
         (Node::Num(_, a), Node::Num(_, b)) => a == b,
+        (Node::Text(a), Node::Text(b)) => a == b,
         (Node::Const(a, _), Node::Const(b, _)) => a == b,
         (Node::Part(s, i, a), Node::Part(t, j, b)) => s == t && i == j && matches(a, b, n, depth, found),
         (Node::App(a, b), Node::App(c, d)) => matches(a, c, n, depth, found) && matches(b, d, n, depth, found),

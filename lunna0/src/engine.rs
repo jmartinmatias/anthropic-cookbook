@@ -816,6 +816,10 @@ fn explain(code: &str) -> (&'static str, &'static str) {
         "level-unknown" => ("a universe level is left out here, and nothing says what it is", "Write it, such as `Type 0` or `name {1}`."),
         "unknown-level" => ("this universe level is not declared", "Name it after the declaration's own name, as in `def id {u}`."),
         "no-numbers" => ("numbers need a `Nat` with exactly the constructors `zero : Nat` and `succ : Nat -> Nat`, in this order", "Declare it like that, or count with your own constructors."),
+        "no-texts" => (
+            "a text in quotes needs `Char`, `String`, `List` and `Nat` of a fixed shape",
+            "Declare `data Nat : Type` with `| zero : Nat` and `| succ : Nat -> Nat`, `data List {u} (A : Type u) : Type u` with `| nil : List A` and `| cons : A -> List A -> List A`, `data Char : Type` with `| ofNat : Nat -> Char`, and `data String : Type` with `| ofList : List Char -> String`.",
+        ),
         "not-an-equality" => (
             "a quotient is made with an equality, and this is none",
             "Declare `data Eq {u} (A : Sort u) (a : A) : A -> Prop` with the one constructor `| refl : Eq A a a`, and use that.",

@@ -6,7 +6,8 @@
    another recursor. A `gap` is the reverse: true, but not accepted by Lunna yet.
 
    Names get a prefix, as Lean's kernel treats some specially. `Nat` keeps its name,
-   for the numbers, as do `Eq` and `Quot`, for the quotient, and `big.add` and its like become the operations that Lean's
+   for the numbers, as do `Eq` and `Quot`, for the quotient, those that a text in quotes
+   is made of, and `big.add` and its like become the operations that Lean's
    kernel computes fast. So `add` is counted out by Lean, and `big.add` is not. -/
 import Lean
 open Lean
@@ -25,7 +26,7 @@ def num : P Nat := do
   | none => throw s!"expected a number, found {w}"
 
 /-- Lean's kernel knows these by their names. -/
-def kept := ["Nat", "Eq", "Quot"]
+def kept := ["Nat", "Eq", "Quot", "String", "Char", "List"]
 
 def name : P Name := do
   match ← word with
@@ -58,6 +59,7 @@ partial def term : P Expr := do
     let type ← name
     let n ← num
     return if type == `Nat then .lit (.natVal n) else .const `NotNumbers []
+  | "Q" => return .lit (.strVal (String.ofList (← many (← num) (return Char.ofNat (← num)))))
   | "R" => return .proj (← name) (← num) (← term)
   | w => throw s!"not a term: {w}"
 
@@ -172,6 +174,18 @@ def acceptsNumbers (env : Environment) (i : Item) : Bool :=
   count == 2 && numbers.all fun a => numbers.all fun b =>
     (env.addDeclCore 0 10000 (i.instance [a, b]) none).isOk
 
+/-- What Lean's kernel says, or none after `seconds`. On some data types that hold each
+    other in a turned order it never ends, whatever limit it is given, and what comes
+    after them in the file would not be compared. -/
+def ask (env : Environment) (d : Declaration) (seconds : Nat := 5) : IO (Option (Except Kernel.Exception Environment)) := do
+  let answer := Task.spawn (prio := .dedicated) fun _ => env.addDeclCore 0 10000 d none
+  let start ← IO.monoMsNow
+  while !(← IO.hasFinished answer) do
+    let waited := (← IO.monoMsNow) - start
+    if waited > seconds * 1000 then return none
+    IO.sleep (if waited < 5 then 0 else 1)
+  return some answer.get
+
 def reason : Kernel.Exception → String
   | .unknownConstant .. => "unknown constant"
   | .alreadyDeclared .. => "already declared"
@@ -200,7 +214,12 @@ def main (args : List String) : IO UInt32 := do
       | .ok (i, []) => pure i
       | .ok (_, rest) => IO.eprintln s!"words left over: {rest.take 5} in {line}"; return 2
       | .error e => IO.eprintln s!"{e} in {line}"; return 2
-    match env.addDeclCore 0 10000 item.decl none with
+    let some answer ← ask env item.decl |
+      unsure := unsure + 1
+      absent := item.names.foldl .insert absent
+      if lunna == "yes" then IO.println s!"Lean never ends on what Lunna 0 accepts:\n{line}"
+      continue
+    match answer with
     | .ok new =>
       if lunna == "yes" then
         env := new
@@ -217,7 +236,9 @@ def main (args : List String) : IO UInt32 := do
         skipped := skipped + 1
         absent := item.names.foldl .insert absent
       else if lunna != "yes" then neither := neither + 1
-      else if reason e == "gave up" then unsure := unsure + 1
+      else if reason e == "gave up" then
+        unsure := unsure + 1
+        absent := item.names.foldl .insert absent
       else if acceptsNumbers env item then
         laws := laws + 1
         absent := item.names.foldl .insert absent
@@ -225,4 +246,6 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"both accept {both}, both refuse {neither}, Lean gave up {unsure}, right by a law of levels that Lean lacks {laws}, skipped {skipped}, ALARMS {alarms}"
   for (code, n, shortest) in gaps do
     IO.println s!"gap {code} {n} times, such as\n  {shortest}"
-  return if alarms == 0 then 0 else 1
+  (← IO.getStdout).flush
+  -- This also ends what Lean is still at.
+  IO.Process.exit (if alarms == 0 then 0 else 1)

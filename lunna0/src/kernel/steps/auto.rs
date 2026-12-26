@@ -282,7 +282,7 @@ impl Checker<'_> {
         let holds_itself = all.iter().any(|c| {
             let (mut found, mut ty) = (false, &self.env.decls[c].ty);
             while let Node::Pi(_, dom, cod) = ty.node() {
-                dom.visit(&mut |n| found |= n.name().is_some_and(|x| family.names().any(|t| t == x)));
+                dom.visit(&mut |n| found |= n.names().any(|x| family.names().any(|t| **t == *x)));
                 ty = cod;
             }
             found

@@ -13,6 +13,7 @@ import concurrent.futures, os, pathlib, queue, re, shutil, subprocess, sys, temp
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
 NUMBER, RECORD, QUOTIENT, FILL = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs", "src/kernel/fill.rs"
+TEXT = "src/kernel/text.rs"
 STEPS, AUTO, SIMPLER = "src/kernel/steps.rs", "src/kernel/steps/auto.rs", "src/kernel/steps/simpler.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
@@ -29,6 +30,11 @@ BUGS = [
     ("alarm", "any definition on numbers counts as addition", NUMBER, "MATCH_BUDGET).equal(value, &textbook), Ok(true))", "MATCH_BUDGET).equal(value, &textbook), Ok(_))"),
     ("alarm", "large additions lose a carry", NUMBER, "            carry += self.part(i) + b.part(i);", "            carry = self.part(i) + b.part(i) + (carry & (i < 2) as u64);"),
     ("alarm", "large subtractions lose a borrow", NUMBER, "borrow = v >> 32;", "borrow = if i == 1 { 0 } else { v >> 32 };"),
+    ("alarm", "a text is read backwards", TEXT, "s.chars().rev().fold(nil,", "s.chars().fold(nil,"),
+    ("alarm", "a text forgets its last letter", TEXT, "s.chars().rev().fold(nil,", "s.chars().rev().skip(1).fold(nil,"),
+    ("alarm", "a letter has 16 bits", TEXT, "Number::small(c as u64)", "Number::small(c as u16 as u64)"),
+    ("alarm", "texts of one length are equal", KERNEL, "(Node::Text(s), Node::Text(t)) => s == t,", "(Node::Text(s), Node::Text(t)) => s.len() == t.len(),"),
+    ("alarm", "a text fits any type", KERNEL, "Node::Text(_) => self.infer_text(),", 'Node::Text(_) => Ok(Term::new(Node::Const("False".into(), [].into()))),'),
     ("alarm", "zero is any other thing", NUMBER, "(Node::Const(c, _), None) => Ok(*c == name),", "(_, None) => { let _ = &name; Ok(true) }"),
     ("alarm", "numbers fit any data type", NUMBER, "_ => Err(self.reject(\"no-numbers\", None, None)),", "_ => Ok(constant(t)),"),
     ("alarm", "any two things of one type are equal", KERNEL, "if level.never_zero() {\n            return Ok(Some(false));", "if level.never_zero() {\n            return Ok(Some(true));"),

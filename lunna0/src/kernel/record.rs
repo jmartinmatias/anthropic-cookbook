@@ -90,7 +90,7 @@ impl<'e> Checker<'e> {
     /// `Pair.1 (Pair.mk a b)` is a.
     pub(super) fn take(&mut self, name: &str, i: u32, whole: &Term) -> Res<Option<Term>> {
         self.tick()?;
-        let whole = self.whnf(whole)?;
+        let whole = self.opened(whole)?;
         let Some(r) = self.made(&whole).filter(|r| *r.of == *name) else { return Ok(None) };
         Ok(whole.spine().1.get(r.params + i as usize).map(|t| (*t).clone()))
     }

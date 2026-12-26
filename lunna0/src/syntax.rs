@@ -24,6 +24,7 @@ const MAX_SOURCE: usize = 200_000;
 const MAX_NESTING: u32 = 1_000;
 /// The type that numbers in the text have.
 const NUMBERS: &str = "Nat";
+const TEXTS: &str = "String";
 /// How many places the arguments that were left out may take: each is a function of
 /// all variables in scope.
 const MAX_LEFT_OUT: u32 = 200_000;
@@ -122,11 +123,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
                 '@' => (Tok::Sym("@"), 1),
                 'λ' => (Tok::Ident("fun".into()), 1),
                 '"' => {
-                    let s: String = cs[i + 1..].iter().take_while(|c| **c != '"').collect();
-                    let len = s.chars().count() + 2;
-                    if i + len > cs.len() {
-                        return error(pos, "this string is not closed on its line");
-                    }
+                    let (s, len) = quoted(&cs[i..], pos)?;
                     (Tok::Str(s), len)
                 }
                 '?' => {
@@ -159,6 +156,50 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
     Ok(out)
 }
 
+/// Reads what is in quotes, and says how many characters that took.
+fn quoted(cs: &[char], (line, column): Pos) -> Result<(String, usize), SyntaxError> {
+    let (mut out, mut i) = (String::new(), 1);
+    loop {
+        let pos = (line, column + i);
+        let (c, len) = match (cs.get(i), cs.get(i + 1)) {
+            (None, _) => return error((line, column), "this string is not closed on its line"),
+            (Some('"'), _) => return Ok((out, i + 1)),
+            (Some('\\'), Some('n')) => ('\n', 2),
+            (Some('\\'), Some('t')) => ('\t', 2),
+            (Some('\\'), Some('r')) => ('\r', 2),
+            (Some('\\'), Some(c @ ('"' | '\\'))) => (*c, 2),
+            (Some('\\'), Some('u')) => {
+                let rest: String = cs[i + 2..].iter().take(12).collect();
+                let digits = rest.strip_prefix('{').and_then(|r| r.split_once('}')).map(|(d, _)| d);
+                let digits = digits.filter(|d| d.chars().all(|c| c.is_ascii_hexdigit()));
+                match digits.and_then(|d| Some((char::from_u32(u32::from_str_radix(d, 16).ok()?)?, d.len()))) {
+                    Some((c, digits)) => (c, digits + 4),
+                    None => return error(pos, "expected the number of a character, as in `\\u{e9}` for é"),
+                }
+            }
+            (Some('\\'), _) => {
+                return error(pos, "after a backslash stands one of n t r u \" or another backslash. Write `\\\\` for one backslash");
+            }
+            // Two texts that look the same should be the same.
+            (Some(c), _) if escaped(*c) != c.to_string() => {
+                return error(pos, format!("a character that can't be seen has to be written as `{}`", escaped(*c)));
+            }
+            (Some(c), _) => (*c, 1),
+        };
+        out.push(c);
+        i += len;
+    }
+}
+
+/// How a character is written in quotes.
+fn escaped(c: char) -> String {
+    match c {
+        '\'' => c.to_string(),
+        '\0' => "\\u{0}".into(),
+        _ => c.escape_debug().to_string(),
+    }
+}
+
 // -------------------------------------------------------------- parsing
 
 #[derive(Clone)]
@@ -172,6 +213,7 @@ enum ExprKind {
     Name(Name),
     Sort(Level),
     Num(Number),
+    Text(String),
     /// `Pair.1`, which needs an argument. Counted from 0 here.
     Part(String, u32),
     Hole(String),
@@ -624,6 +666,7 @@ impl Parser {
             }
             Tok::Hole(n) => ExprKind::Hole(n),
             Tok::Num(n) => ExprKind::Num(n),
+            Tok::Str(s) => ExprKind::Text(s),
             Tok::Ident(n) if n == "_" => ExprKind::Blank(n),
             Tok::Ident(n) if self.bare && STEPS.contains(&n.as_str()) => return Ok(None),
             Tok::Sym("@") => {
@@ -879,6 +922,17 @@ impl Resolver<'_> {
                     });
                 }
                 Node::Num(NUMBERS.into(), Rc::new(n.clone()))
+            }
+            ExprKind::Text(s) => {
+                if (self.known)(TEXTS).is_none() {
+                    return Err(SyntaxError {
+                        code: "unknown-name",
+                        pos: e.pos,
+                        message: format!("a text needs `data Char : Type` with `| ofNat : Nat -> Char`, and `data {TEXTS} : Type` with `| ofList : List Char -> {TEXTS}`, before it"),
+                        name: Some(TEXTS.into()),
+                    });
+                }
+                Node::Text(s.as_str().into())
             }
             ExprKind::Name(Name { text: n, levels: given, .. }) => {
                 if let Some(i) = self.scope.iter().rev().position(|x| x == n) {
@@ -1412,6 +1466,12 @@ impl Printer<'_> {
                 let n = n.to_string();
                 self.room = self.room.saturating_sub(n.len() / 8);
                 self.out.push_str(&n);
+            }
+            Node::Text(s) => {
+                self.room = self.room.saturating_sub(s.len() / 8);
+                self.out.push('"');
+                s.chars().for_each(|c| self.out.push_str(&escaped(c)));
+                self.out.push('"');
             }
             Node::Hole(h) => self.out.push_str(&format!("?{h}")),
             Node::Unknown(..) => unreachable!("handled above"),

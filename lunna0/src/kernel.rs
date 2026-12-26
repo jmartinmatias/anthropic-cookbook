@@ -14,6 +14,7 @@ mod number;
 mod quotient;
 mod record;
 mod steps;
+mod text;
 pub use data::{Added, DataDecl, DataType, Rule};
 pub use level::{Level, MAX_SIZE, Shape};
 pub use number::Number;
@@ -38,6 +39,8 @@ pub enum Node {
     Unknown(u32, Rc<str>),
     /// `100`, short for that many `succ` around `zero`, and its data type.
     Num(Rc<str>, Rc<Number>),
+    /// `"ab"`, short for the `String` of these characters. See `text.rs`.
+    Text(Rc<str>),
     /// `Pair.1 p`: a part of a record, counted from 0 here.
     Part(Rc<str>, u32, Term),
     /// A variable that the kernel opened while it builds a recursor. Source
@@ -62,12 +65,14 @@ struct Cell {
 }
 
 impl Node {
-    /// The declaration that this refers to.
-    fn name(&self) -> Option<&Rc<str>> {
-        match self {
-            Node::Const(c, _) | Node::Part(c, ..) | Node::Num(c, _) => Some(c),
+    /// The declarations that this refers to.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        let one = match self {
+            Node::Const(c, _) | Node::Part(c, ..) | Node::Num(c, _) => Some(&**c),
             _ => None,
-        }
+        };
+        let all: &[&str] = if let Node::Text(_) = self { &text::TEXT_NAMES } else { &[] };
+        one.into_iter().chain(all.iter().copied())
     }
 
     /// The terms that this one is made of, and how many binders of its own each is
@@ -78,7 +83,7 @@ impl Node {
             Node::Lam(_, a, b) | Node::Pi(_, a, b) => [Some((a, 0)), Some((b, 1)), None],
             Node::Let(_, a, v, b) => [Some((a, 0)), Some((v, 0)), Some((b, 1))],
             Node::Part(_, _, a) => [Some((a, 0)), None, None],
-            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) => [None; 3],
+            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) | Node::Text(_) => [None; 3],
             Node::Hole(_) | Node::Unknown(..) | Node::Free(..) => [None; 3],
         };
         all.into_iter().flatten()
@@ -117,7 +122,7 @@ impl Term {
             Node::Pi(x, a, b) => Node::Pi(x.clone(), f(a, 0)?, f(b, 1)?),
             Node::Let(x, a, v, b) => Node::Let(x.clone(), f(a, 0)?, f(v, 0)?, f(b, 1)?),
             Node::Part(of, i, a) => Node::Part(of.clone(), *i, f(a, 0)?),
-            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) => return Ok(self.clone()),
+            Node::Var(_) | Node::Sort(_) | Node::Const(..) | Node::Num(..) | Node::Text(_) => return Ok(self.clone()),
             Node::Hole(_) | Node::Unknown(..) | Node::Free(..) => return Ok(self.clone()),
         }))
     }
@@ -375,7 +380,7 @@ impl Env {
         let mut all = BTreeSet::new();
         for t in terms {
             t.visit(&mut |n| {
-                if let Some(k) = n.name() {
+                for k in n.names() {
                     all.extend(self.decls[k].assumptions.iter().cloned());
                 }
             });
@@ -407,7 +412,7 @@ impl Env {
         let attested = |n: &Rc<str>| self.get(n).is_some_and(|d| d.kind == Kind::Attested);
         let mut found = false;
         t.visit(&mut |n| {
-            if let Some(k) = n.name() {
+            for k in n.names() {
                 found |= self.get(k).is_some_and(|d| d.assumptions.iter().any(attested));
             }
         });
@@ -503,6 +508,8 @@ struct Checker<'e> {
     last_ctx_id: u64,
     path: Path,
     goals: Vec<Goal>,
+    /// Texts in quotes were found to fit.
+    has_texts: bool,
     steps: u64,
     budget: u64,
 }
@@ -527,6 +534,7 @@ impl<'e> Checker<'e> {
             last_ctx_id: 0,
             path: vec![],
             goals: vec![],
+            has_texts: false,
             steps: 0,
             budget,
         }
@@ -726,6 +734,7 @@ impl<'e> Checker<'e> {
                 Ok(Term::new(Node::Sort(u.imax(v))))
             }
             Node::Num(t, _) => self.infer_number(t),
+            Node::Text(_) => self.infer_text(),
             Node::Part(of, i, whole) => {
                 let ty = self.at("arg", |c| c.infer(whole))?;
                 self.part_type(of, *i, whole, &ty)
@@ -856,7 +865,7 @@ impl<'e> Checker<'e> {
     fn proof_type(&mut self, t: &Term) -> Res<Option<Term>> {
         self.tick()?;
         // A type or a number is never a proof, and a hole has no type of its own.
-        if t.has_hole() || matches!(t.node(), Node::Sort(_) | Node::Pi(..) | Node::Num(..)) {
+        if t.has_hole() || matches!(t.node(), Node::Sort(_) | Node::Pi(..) | Node::Num(..) | Node::Text(_)) {
             return Ok(None);
         }
         let place = self.place(t);
@@ -1143,7 +1152,14 @@ impl<'e> Checker<'e> {
                 (None, None) if self.waits(&a)? || self.waits(&b)? => {
                     return self.wait(&a, &b).map(|_| true);
                 }
-                (None, None) => return self.same_records(&a, &b),
+                (None, None) if self.texts_differ(&a, &b) => return Ok(false),
+                (None, None) => match (self.open_text(&a)?, self.open_text(&b)?) {
+                    (None, None) => return self.same_records(&a, &b),
+                    (long_a, long_b) => {
+                        a = self.core(&long_a.unwrap_or(a))?;
+                        b = self.core(&long_b.unwrap_or(b))?;
+                    }
+                },
             }
         }
     }
@@ -1179,6 +1195,7 @@ impl<'e> Checker<'e> {
             (Node::Num(t, m), Node::Num(u, n)) => t == u && m == n,
             (Node::Num(t, n), _) => self.number_is(t, n, b)?,
             (_, Node::Num(t, n)) => self.number_is(t, n, a)?,
+            (Node::Text(s), Node::Text(t)) => s == t,
             (Node::Free(i, _), Node::Free(j, _)) => i == j,
             (Node::Sort(i), Node::Sort(j)) => self.same_level(i, j)?,
             (Node::Const(x, is), Node::Const(y, js)) => {

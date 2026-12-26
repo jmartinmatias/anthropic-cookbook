@@ -35,6 +35,13 @@ data List {u} (A : Type u) : Type u
 | nil : List A
 | cons : A -> List A -> List A
 
+-- A text in quotes is a list of characters, and a character is a number.
+data Char : Type
+| ofNat : Nat -> Char
+
+data String : Type
+| ofList : List Char -> String
+
 data Vec {u} (A : Type u) : Nat -> Type u
 | nil : Vec A Nat.zero
 | cons {n : Nat} : A -> Vec A n -> Vec A (Nat.succ n)

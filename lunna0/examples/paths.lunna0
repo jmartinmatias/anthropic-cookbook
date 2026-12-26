@@ -1,0 +1,60 @@
+-- A rule about texts: an agent may only write in `docs/`, and may not leave it by `..`.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Bool : Type
+| no : Bool
+| yes : Bool
+
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+
+data List {u} (A : Type u) : Type u
+| nil : List A
+| cons : A -> List A -> List A
+
+-- With these two, `"docs/"` is a String: a list of characters, which are numbers.
+data Char : Type
+| ofNat : Nat -> Char
+
+data String : Type
+| ofList : List Char -> String
+
+def and (a b : Bool) : Bool := Bool.rec (fun _ => Bool) Bool.no b a
+def or (a b : Bool) : Bool := Bool.rec (fun _ => Bool) b Bool.yes a
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def before (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => k) n
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => before r) n
+def isZero (n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.yes (fun _ _ => Bool.no) n
+
+-- `Char.1 a` is the number of a. Two are the same if neither is larger.
+def same (a b : Char) : Bool :=
+  isZero (add (sub (Char.1 a) (Char.1 b)) (sub (Char.1 b) (Char.1 a)))
+
+def starts (start text : List Char) : Bool :=
+  List.rec Char (fun _ => List Char -> Bool)
+    (fun text => Bool.yes)
+    (fun a _ rest text =>
+      List.rec Char (fun _ => Bool) Bool.no (fun b text _ => and (same a b) (rest text)) text)
+    start text
+
+def holds (part text : List Char) : Bool :=
+  List.rec Char (fun _ => Bool)
+    (starts part List.nil)
+    (fun a text later => or (starts part (List.cons a text)) later)
+    text
+
+def startsWith (start text : String) : Bool := starts (String.1 start) (String.1 text)
+def contains (part text : String) : Bool := holds (String.1 part) (String.1 text)
+
+data MayWrite (path : String) : Prop
+| rule : Eq (startsWith "docs/" path) Bool.yes -> Eq (contains ".." path) Bool.no -> MayWrite path
+
+-- The kernel computes both answers, so the proofs are short.
+theorem plan_1 : MayWrite "docs/guide/start.md" := MayWrite.rule Eq.refl Eq.refl
+theorem plan_2 : MayWrite "docs/café.md" := by auto
+
+-- Refused, whatever stands after `:=`, since `contains` computes to yes:
+--   theorem plan_3 : MayWrite "docs/../secrets.txt" := MayWrite.rule Eq.refl Eq.refl

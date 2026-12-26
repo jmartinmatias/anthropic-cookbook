@@ -4,7 +4,7 @@
 //!
 //!   level  0 | + l | m a b (max) | i a b (imax) | p name
 //!   term   V index | S level | C name count level* | A f a | L type body | P type body
-//!          N type-name number | R record-name part term (part counts from 0)
+//!          N type-name number | Q count character-number* (a text) | R record-name part term (part counts from 0)
 //!          E type value body (let)
 //!   line   axiom name count level-name* type
 //!          def|theorem name count level-name* type value
@@ -58,6 +58,10 @@ pub fn term(t: &Term, out: &mut String) {
             term(b, out);
         }
         Node::Num(t, n) => out.push_str(&format!("N {t} {n} ")),
+        Node::Text(s) => {
+            out.push_str(&format!("Q {} ", s.chars().count()));
+            s.chars().for_each(|c| out.push_str(&format!("{} ", c as u32)));
+        }
         Node::Part(of, i, whole) => {
             out.push_str(&format!("R {of} {i} "));
             term(whole, out);

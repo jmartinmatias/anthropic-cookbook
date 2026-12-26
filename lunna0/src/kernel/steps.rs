@@ -794,7 +794,7 @@ impl<'e> Checker<'e> {
         let may_be = match (head.node(), want.node()) {
             (Node::Const(c, _), Node::Const(d, _)) => c == d,
             (Node::Var(i), Node::Var(j)) => i.checked_sub(depth) == Some(*j),
-            (Node::Num(..), Node::Num(..)) | (Node::Part(..), Node::Part(..)) | (Node::Sort(_), Node::Sort(_)) => true,
+            (Node::Num(..), Node::Num(..)) | (Node::Text(_), Node::Text(_)) | (Node::Part(..), Node::Part(..)) | (Node::Sort(_), Node::Sort(_)) => true,
             (Node::Lam(..), Node::Lam(..)) | (Node::Pi(..), Node::Pi(..)) => true,
             _ => false,
         };
