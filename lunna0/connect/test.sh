@@ -274,3 +274,60 @@ git mv src/app.sh docs/app.sh; commit move; changes "not 0" '"values":["src/app.
 
 say "CI: the branch to compare with was not fetched"
 base=nowhere; changes "not 0" 'origin/nowhere'
+
+# The referee of attack.md, with a made-up shop. Members get 10 percent off from 100 euros on, and the
+# tests of today never try a small order of a member.
+shop() {
+  rm -rf "$work/shop"; mkdir -p "$work/shop/src" "$work/shop/test" "$work/shop/attack"; cd "$work/shop" || exit 1
+  printf 'def total(prices, member):\n    amount = sum(prices)\n    return amount * 0.9 if amount > 100 else amount\n' > src/price.py
+  printf 'Only members get the 10 percent off.\nAn order of exactly 100 euros counts too.\n' > attack/report.md
+  printf 'evidence tests : Done by "sh test/run.sh"\n  using "test/run.sh" "test/today.py" about "src"\n' > policy.lunna0
+  echo 'for t in test/*.py; do python3 -B $t || exit 1; done' > test/run.sh
+  try test/today.py '([60, 40], True) == 90' '([200], False) == 200'
+  solution attack/right 'if member and amount >= 100'
+  solution attack/1/wrong 'if member'
+  try attack/1/new/test/small.py '([50], True) == 50'
+  note 'Members get 10 percent off a small order too.' 'a small order costs its sum' before
+}
+try() { file=$1; shift; mkdir -p "$(dirname "$file")"; { printf 'import sys\nsys.path.insert(0, "src")\nfrom price import total\n'; printf 'assert total%s\n' "$@"; } > "$file"; }
+solution() { mkdir -p "$1/src"; printf 'def total(prices, member):\n    amount = sum(prices)\n    return amount * 0.9 %s else amount\n' "$2" > "$1/src/price.py"; }
+note() { printf '{"gap": "%s", "words": "%s", "where": "%s"}\n' "$1" "$2" "$3" > attack/1/gap.json; }
+referee() { python3 -B "$here/attack.py" 'sh test/run.sh' 'python3 -B {}' > "$work/said" 2>&1; judge $? "$1" "$2"; }
+
+say "Attack: a wrong solution that passes the tests of today"
+shop; referee 0 '1: holds'
+
+say "Attack: words of the report in place of what worked before"
+note 'Too little is paid.' 'Only members  get the 10 percent' attack/report.md; referee 0 '1: holds'
+
+say "Attack: words that the report doesn't have"
+note 'Too little is paid.' 'Small orders cost their sum.' attack/report.md; referee 1 'are not in'
+
+say "Attack: it didn't work before"
+shop; solution attack/1/wrong 'if member and amount >= 100 and len(prices) > 1'; try attack/1/new/test/small.py '([100], True) == 90'
+referee 1 "the new test doesn't pass on today's code"
+
+say "Attack: the tests of today already stop it"
+shop; solution attack/1/wrong 'if True'; referee 1 'so this is no gap'
+
+say "Attack: the new test doesn't see the mistake"
+shop; try attack/1/new/test/small.py '([30], False) == 30'; referee 1 'passes on the wrong solution'
+
+say "Attack: the new test is unfair to the right solution"
+shop; try attack/1/new/test/small.py '([50], True) == 50' '([100], True) == 100'; referee 1 'on the right solution'
+
+say "Attack: the wrong solution changes a pinned test"
+shop; cp test/today.py attack/1/wrong/; mkdir attack/1/wrong/test; echo > attack/1/wrong/test/today.py; referee 1 'which is pinned'
+
+say "Attack: the new test takes the place of one that is there"
+shop; rm -r attack/1/new; try attack/1/new/test/today.py '([50], True) == 50'; referee 1 "that the project doesn't have yet"
+
+say "Attack: a right solution that isn't"
+shop; solution attack/right 'if member and amount > 100'; referee 1 'right: no.'
+
+say "Attack: a solution that writes through a link, out of the copy"
+shop; echo mine > "$work/outside"; ln -s "$work/outside" src/link; echo yours > attack/1/wrong/src/link; referee 1 'out of the copy'
+[ "$(cat "$work/outside")" = mine ] || { echo "FAIL it was written"; exit 1; }
+
+say "Attack: nothing found"
+shop; rm -r attack/1; referee 0 'No gap was handed in.'

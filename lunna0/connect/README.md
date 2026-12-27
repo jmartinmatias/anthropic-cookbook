@@ -115,6 +115,23 @@ that counts, since the agent can't change what git compares here.
 
 Name each evidence of your policy in place of `tests`.
 
+## Before the seal: attack the tests
+
+A seal keeps the tests as they are, with their gaps. So let a second agent look for the gaps first. It writes a
+wrong solution that passes all tests, and a new test that stops it.
+
+1. Write the report into `attack/report.md`, next to the policy and the tests.
+2. Give a fresh agent the text in `attack.md`.
+3. `attack.py` is the referee. It believes nothing and tries each gap itself, in copies of the project:
+   ```
+   python3 -B attack.py "sh test/run.sh" "python3 -B {}"
+   ```
+   The first command is that of your evidence. The second runs one test file.
+4. Read each `gap.json`. If you agree, copy its `new/` over the project and name the file after `using`. Then
+   take `attack/` away and seal.
+
+The referee shows that a gap is there. Whether it matters is for you to say.
+
 ## What it does not do
 
 - **The hooks stop mistakes, not cheating.** An agent can change the settings, push in another way,
