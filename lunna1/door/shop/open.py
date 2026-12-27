@@ -52,9 +52,18 @@ actions = {
     "publish": ("MayPublish", {"pages": {**handed, "fetch": 20_000_000}}),
     "send": ("MaySend", {"to": {"text": "[a-z0-9.+-]{1,64}@[a-z0-9.-]{1,190}"}, "order": number, "kind": {"text": "shipped|refunded|question"}, "text": {"text": ".{1,5000}"}}),
 }
+# How the morning page speaks about them: one, many, and one of them in full. And what has to be true for what is said to a customer.
+words = {
+    "pay": ("payment", "payments", "{cents} back for order {order}"),
+    "delete": ("deleted file", "deleted files", "delete {file}"),
+    "change": ("change to the data", "changes to the data", "change the data by {change}"),
+    "publish": ("new version of the site", "new versions of the site", "put {pages} live"),
+    "send": ("message", "messages", "a message to {to} about order {order} ({kind})"),
+}
+claims = {"send": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers that their money is on its way. None was sent."}}
 (back / "door.json").write_text(json.dumps({
     "anchor": anchor, "budget": 1_000_000,
     "accounts": {who: {"desk": desk, "may": list(actions)} for who, desk in (d.split("=", 1) for d in desks)},
-    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {})} for name, (rule, fields) in actions.items()},
+    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], "words": words[name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {}), **({"claims": claims[name]} if name in claims else {})} for name, (rule, fields) in actions.items()},
 }, indent=1))
 print(anchor)

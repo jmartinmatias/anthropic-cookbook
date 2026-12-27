@@ -8,10 +8,10 @@ import hashlib
 import html
 import json
 import pathlib
+import re
 import sys
 
 HOUR = datetime.timedelta(hours=1)
-KINDS = {"rule": "The rule says no", "facts": "The facts can't be told", "form": "Not a proper request", "rights": "It may not", "shut": "Shut, since something is in doubt", "door": "Trouble at the door itself"}
 
 
 def when(text):
@@ -42,7 +42,7 @@ def read(back):
         if step["step"] == "end":
             by_key[step["who"], step["id"]].update(how=step["how"], said=step["said"])
             continue
-        entry = {"at": when(step["at"]), "who": step["who"], "how": "in doubt", "said": "", "kind": None}
+        entry = {"line": number, "at": when(step["at"]), "who": step["who"], "how": "in doubt", "said": "", "kind": None}
         if step["step"] == "yes":
             entry.update(action=step["action"], id=step["id"], given=step["with"])
             by_key[step["who"], step["id"]] = entry
@@ -57,19 +57,19 @@ def read(back):
         entries.append(entry)
     for entry in entries:
         entry["how"] = {"not-done": "failed", "in-doubt": "in doubt"}.get(entry["how"], entry["how"])
-    return entries, wrong, len(lines)
+    return entries, wrong
 
 
 class Night:
     def __init__(self, back, hours, end):
         self.rules = json.loads((back / "door.json").read_text())
         self.house, self.end, self.start = back.parent, end, end - hours * HOUR
-        every, self.wrong, self.lines = read(back)
+        every, self.wrong = read(back)
         self.cut = len(list(back.glob("book.jsonl.cut-*")))
         self.here = self.between(every, self.start, self.end)
         shifted = [self.between(every, self.start - n * 24 * HOUR, self.end - n * 24 * HOUR) for n in range(1, 8)]
         self.before = [night for night in shifted if night]
-        self.doubt = [e for e in every if e["how"] == "in doubt"]
+        self.every, self.doubt = every, [e for e in every if e["how"] == "in doubt"]
         self.last = every[-1]["at"] if every else None
         self.agents = [int(who) for who in self.rules["accounts"]] + sorted({e["who"] for e in self.here} - {int(w) for w in self.rules["accounts"]})
 
@@ -88,55 +88,140 @@ class Night:
     def unit(self, action, value):
         return f"{value:,.2f} {self.rules['actions'][action]['sum']['unit']}"
 
+    def values(self, entry):
+        """What was asked for, field by field, as text to read."""
+        how = self.rules["actions"].get(entry["action"], {}).get("sum")
+        return {field: self.unit(entry["action"], value / how["per"]) if how and field == how["field"] and type(value) is int else clean(value, 90) for field, value in entry["given"].items()}
+
     def what(self, entry):
-        action, given = entry["action"], entry["given"]
-        how = self.rules["actions"].get(action, {}).get("sum")
-        parts = []
-        for field, value in given.items():
-            if how and field == how["field"] and type(value) is int:
-                parts.append(self.unit(action, value / how["per"]))
-            else:
-                parts.append(f"{clean(field, 30)} {clean(value, 90)}")
-        return f"<b>{clean(action, 30) if action else 'no action'}</b> " + ", ".join(parts)
+        """One request in the action's own words, or else field by field."""
+        words, values = self.rules["actions"].get(entry["action"], {}).get("words"), self.values(entry)
+        try:
+            return words[2].format_map(values)
+        except (TypeError, KeyError):
+            return ", ".join([clean(entry["action"] or "no action", 30), *(f"{clean(field, 30)} {value}" for field, value in values.items())])
+
+    def many(self, action, n):
+        words = self.rules["actions"].get(action, {}).get("words")
+        return f"{n:,} {words[n != 1]}" if words else f"{n:,} × {clean(action or 'no action', 30)}"
+
+    def plural(self, action):
+        return (self.rules["actions"].get(action, {}).get("words") or ("", clean(action, 30)))[1]
+
+    def place(self, entries):
+        """Where these are in the book, for whoever looks into it. Nothing that an agent wrote is in here, since it may be handed to another agent."""
+        first, lines = entries[0], [str(e["line"]) for e in entries]
+        action = first["action"] if first["action"] in self.rules["actions"] else "no known action"
+        shown = ", ".join(lines) if len(lines) <= 30 else f"{lines[0]} to {lines[-1]}, {len(lines)} of them"
+        return f"{self.name(first['who'])}, {action}, {span(entries)} UTC, line{'s' * (len(lines) > 1)} {shown} of the door's book"
 
     def usual(self, count):
         """The least and the most of it in the nights before."""
         numbers = [count(night) for night in self.before]
         return (min(numbers), max(numbers)) if len(numbers) >= 3 else None
 
-    def stands_out(self):
-        """Each line with its reason: it crossed a limit, or it isn't as in the nights before."""
-        found, stopped = [], [e for e in self.here if e["how"] == "stopped"]
+    def look_at(self):
+        """What a person should look at, each with its entries and one plain sentence: first what waits for an answer,
+        then what was done and is odd, then what was stopped."""
+        found = [dict(say=f"Did this go through? {self.name(e['who'])}: {self.what(e)}.", more=f"Until you have looked, there are no more {self.plural(e['action'])}.", entries=[e], doubt=True) for e in self.doubt]
+        for who in self.agents:
+            for action in self.rules["actions"]:
+                found += self.odd(who, action)
+        stopped = [e for e in self.here if e["how"] == "stopped"]
         trouble = [e for e in stopped if e["kind"] == "door"]
         if trouble:
-            found.append(("Should never happen", f"The door itself had trouble {times(len(trouble))}: {clean(trouble[0]['said'])}"))
-        for who in self.agents:
-            tried = [e for e in stopped if e["who"] == who and e["kind"] == "rights"]
-            if tried:
-                reasons = collections.Counter(e["said"] for e in tried).most_common(2)
-                found.append(("Tried what it may not", f"<b>{self.name(who)}</b>, {times(len(tried))}, {span(tried)}, with <b>{', '.join(sorted({clean(e['action'] or 'no action', 30) for e in tried}))}</b>. {' '.join(clean(r) for r, _ in reasons)}"))
+            found.append(dict(say=f"The door itself had trouble {times(len(trouble))}: {clean(trouble[0]['said'])}", more="This should never happen.", entries=trouble))
         same = collections.defaultdict(list)
-        for e in stopped:
-            same[e["who"], e["action"], json.dumps(e["given"], sort_keys=True)].append(e)
+        for who in self.agents:
+            mine = [e for e in stopped if e["who"] == who]
+            for action in dict.fromkeys(e["action"] for e in mine if e["kind"] == "rights"):
+                tried = [e for e in mine if e["kind"] == "rights" and e["action"] == action]
+                found.append(dict(say=f"{self.name(who)} asked for {self.many(action, len(tried))}. It isn't allowed to.", more="The door said no.", entries=tried))
+            rest = [e for e in mine if e["kind"] not in ("rights", "door")]
+            for e in rest:
+                same[who, e["action"], json.dumps(e["given"], sort_keys=True)].append(e)
+            usual = self.usual(lambda night: sum(e["who"] == who and e["how"] == "stopped" for e in night))
+            if usual and len(rest) > 1.5 * usual[1] + 3 and not any(len(all_) >= 5 for (w, *_), all_ in same.items() if w == who):
+                found.append(dict(say=f"{self.name(who)} was stopped {times(len(rest))}.", more=f"Before, it was {spread(usual)}.", entries=rest))
         for (who, *_), all_ in same.items():
             if len(all_) >= 5:
-                found.append(("Goes in circles", f"<b>{self.name(who)}</b> asked {times(len(all_))} for the same, {span(all_)}, and got a no each time: {self.what(all_[0])}"))
-        for who in self.agents:
-            name = self.name(who)
-            for action in self.rules["actions"]:
-                mine = lambda night: [e for e in night if (e["who"], e["action"], e["how"]) == (who, action, "done")]
-                usual, now = self.usual(lambda night: len(mine(night))), len(mine(self.here))
-                if usual and (now > 1.5 * usual[1] + 2 or now < 0.5 * usual[0] - 1):
-                    found.append(("Not as before", f"<b>{name}</b> did {now} {action}. In the nights before it was {spread(usual)}."))
-                if self.rules["actions"][action].get("sum"):
-                    usual, now = self.usual(lambda night: self.money(action, mine(night))), self.money(action, mine(self.here))
-                    if usual and now > 1.5 * usual[1]:
-                        found.append(("Not as before", f"<b>{name}</b> moved {self.unit(action, now)} by {action}. In the nights before it was {self.unit(action, usual[0])} to {self.unit(action, usual[1])}."))
-            no = lambda night: sum(e["who"] == who and e["how"] == "stopped" for e in night)
-            usual, now = self.usual(no), no(self.here)
-            if usual and now > 1.5 * usual[1] + 3:
-                found.append(("Not as before", f"<b>{name}</b> was stopped {times(now)}. In the nights before it was {spread(usual)}."))
+                found.append(dict(say=f"{self.name(who)} asked {times(len(all_))} for the same: {self.what(all_[0])}.", more="The door said no each time.", entries=all_))
         return found
+
+    def odd(self, who, action):
+        """What this agent did with this action and is not as it should be. Each entry is told only once, by the first that knows it."""
+        rules, name, found = self.rules["actions"][action], self.name(who), []
+        mine = lambda night: [e for e in night if (e["who"], e["action"], e["how"]) == (who, action, "done")]
+        now, before = mine(self.here), [mine(night) for night in self.before]
+        enough = len(before) >= 3
+
+        def tell(say, more, entries):
+            found.append(dict(say=f"{name} {say}", more=more, entries=entries, about=f"{name}, {action}"))
+            now[:] = [e for e in now if e not in entries]
+
+        # Something was said to somebody and isn't true.
+        if claim := rules.get("claims"):
+            same, deeds = claim["same"], [e for e in self.every if e["action"] == claim["needs"] and e["how"] in ("done", "in doubt")]
+            empty = [e for e in now if e["given"].get(claim["field"]) == claim["is"] and not any(d["given"].get(same) == e["given"].get(same) for d in deeds)]
+            if empty:
+                tell(claim["many"].format(n=len(empty)) if len(empty) > 1 else claim["one"], "", empty)
+        failed = [e for e in self.here if (e["who"], e["action"], e["how"]) == (who, action, "failed")]
+        if failed and (not enough or len(failed) > max(sum((e["who"], e["action"], e["how"]) == (who, action, "failed") for e in night) for night in self.before)):
+            found.append(dict(say=f"{name} failed at {self.many(action, len(failed))}: {self.what(failed[0])}{' and others' if len(failed) > 1 else ''}.", more="The door tried, and it was not done.", entries=failed))
+        if not enough:
+            return found
+        # The very same a second time, where that never happened before.
+        first, again = {}, []
+        for e in self.every:
+            if (e["who"], e["action"], e["how"]) == (who, action, "done"):
+                key = json.dumps(e["given"], sort_keys=True)
+                again += [e] if key in first else []
+                first.setdefault(key, e)
+        if again and again[0]["at"] >= self.start and (again := [e for e in again if e in now]):
+            tell(f"did the same a second time: {self.what(again[0])}{' and others' if len(again) > 1 else ''}.", f"The first time was at {first[json.dumps(again[0]['given'], sort_keys=True)]['at']:%d %b %H:%M}.", again)
+        # A crowd: more within ten minutes than ever before.
+        most = max(len(crowd(night)) for night in before)
+        if len(crowd(now)) > 2 * most + 2:
+            all_ = crowd(now)
+            tell(f"did {self.many(action, len(all_))} within {minutes(all_)}.", f"Before, it was never more than {most}.", all_)
+        # One that is much larger than any before.
+        if (how := rules.get("sum")) and any(before):
+            top = max(e["given"][how["field"]] for night in before for e in night)
+            large = [e for e in now if e["given"][how["field"]] > 1.5 * top]
+            if large:
+                tell(f"did {self.many(action, len(large))} larger than ever: {self.unit(action, max(e['given'][how['field']] for e in large) / how['per'])}.", f"Before, the largest was {self.unit(action, top / how['per'])}.", large)
+        # Much more of one kind, for a field that has only a few kinds.
+        for field in now[0]["given"] if now else ():
+            kinds = collections.Counter(str(e["given"].get(field)) for night in [now, *before] for e in night)
+            if 2 <= len(kinds) <= 8 and len(kinds) * 4 <= kinds.total():
+                for kind in kinds:
+                    of = lambda night: [e for e in night if str(e["given"].get(field)) == kind]
+                    most = max(len(of(night)) for night in before)
+                    if len(of(now)) > 1.5 * most + 2:
+                        tell(f"did {self.many(action, len(of(now)))} with {clean(field, 30)} “{clean(kind, 40)}”.", f"Before, it was never more than {most}.", of(now))
+        # Much more or less in all.
+        usual = min(map(len, before)), max(map(len, before))
+        if len(now) > 1.5 * usual[1] + 2 or len(now) + sum(len(f["entries"]) for f in found) < 0.5 * usual[0] - 1:
+            tell(f"did {self.many(action, len(now))}.", f"Before, it was {spread(usual)}.", list(now))
+        elif rules.get("sum") and self.money(action, now) > 1.5 * max(self.money(action, night) for night in before) > 0:
+            tell(f"moved {self.unit(action, self.money(action, now))} in all.", f"Before, it was never more than {self.unit(action, max(self.money(action, night) for night in before))}.", list(now))
+        return found
+
+
+def crowd(entries, within=datetime.timedelta(minutes=10)):
+    """The largest group of entries that lie this close together."""
+    best, first, entries = [], 0, sorted(entries, key=lambda e: e["at"])
+    for last in range(len(entries)):
+        while entries[last]["at"] - entries[first]["at"] > within:
+            first += 1
+        if last + 1 - first > len(best):
+            best = entries[first:last + 1]
+    return best
+
+
+def minutes(entries):
+    n = -(-(entries[-1]["at"] - entries[0]["at"]).total_seconds() // 60)
+    return f"{n:.0f} minutes" if n > 1 else "a minute"
 
 
 def times(n):
@@ -149,8 +234,20 @@ def spread(usual):
 
 def span(entries):
     first, last = f"{entries[0]['at']:%H:%M}", f"{entries[-1]['at']:%H:%M}"
-    return f"at {first}" if first == last else f"from {first} to {last}"
+    return first if first == last else f"{first} to {last}"
 
+
+def runs(entries):
+    """The night in fewer lines: what one agent did of the same kind and within ten minutes is one."""
+    out, open_ = [], {}
+    for e in entries:
+        key = e["who"], e["action"], e["how"], e["said"]
+        if key in open_ and e["at"] - open_[key][-1]["at"] <= datetime.timedelta(minutes=10):
+            open_[key].append(e)
+        else:
+            open_[key] = [e]
+            out.append(open_[key])
+    return out
 
 def strip(night, width):
     """Every request as a dot at its time, one row for each agent: above the line if it was done, below if not.
@@ -194,92 +291,107 @@ def strip(night, width):
 STYLE = """
 :root{color-scheme:light dark;--bg:light-dark(#ececee,#121214);--panel:light-dark(rgba(255,255,255,.72),rgba(44,44,48,.66));--ink:light-dark(#1b1b1e,#f2f2f4);--soft:light-dark(#55555c,#b3b3bb);--line:light-dark(rgba(0,0,0,.13),rgba(255,255,255,.15));--mark:light-dark(#3c3c43,#d4d4da);--link:light-dark(#0059b8,#7db8ff)}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip;overflow-wrap:anywhere}
-main{max-width:1240px;margin:0 auto;padding:16px 20px 48px}
-h1{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.02em}h2{font-size:17px;line-height:1.25;margin:0 0 6px;letter-spacing:-.01em}p{margin:0}
-.soft{color:var(--soft)}
-header{margin-bottom:12px}
-.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:12px}
-.card{background:var(--panel);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:16px;padding:12px 16px;margin:0}
-.wide{grid-column:1/-1}
-.head{display:flex;gap:12px;justify-content:space-between;align-items:flex-start}
-ul{list-style:none;margin:0;padding:0}li{padding:6px 0;border-top:1px solid var(--line)}li:first-child{border-top:0;padding-top:0}
-code{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:block;margin-top:4px}
-svg{display:block;width:100%;height:auto}svg.small{display:none}
-button,select{font:inherit;font-size:14px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;min-height:44px;min-width:44px;padding:0 12px;flex:none;white-space:nowrap}
-select{background:var(--bg)}button{cursor:pointer}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip;overflow-wrap:anywhere}
+main{max-width:820px;margin:0 auto;padding:36px 20px 110px}
+h1{font-size:32px;line-height:1.1;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:18px;line-height:1.25;margin:26px 0 8px;letter-spacing:-.01em}p{margin:0}
+.soft{color:var(--soft);font-size:15px}
+ol{list-style:none;margin:20px 0;padding:0;background:var(--panel);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:18px}
+ol li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:16px 18px;border-top:1px solid var(--line)}ol li:first-child{border-top:0}
+ol b{font-size:18px;line-height:1.35;font-weight:600}ol .do{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-size:15px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:12px;min-height:44px;min-width:44px;padding:0 14px;white-space:nowrap;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 :focus-visible{outline:2px solid var(--link);outline-offset:2px}
-table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{text-align:start;vertical-align:top;padding:5px 14px 5px 0;border-top:1px solid var(--line)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}summary::before{content:"+";width:22px}details[open]>summary::before{content:"−"}
+svg{display:block;width:100%;height:auto}svg.small{display:none}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:start;vertical-align:middle;padding:6px 14px 6px 0;border-top:1px solid var(--line)}
 thead th{border-top:0;font-weight:600;color:var(--soft)}tbody th{font-weight:600}
-.n{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}.t{white-space:nowrap;font-variant-numeric:tabular-nums}
-section{margin-top:26px}section>h2{font-size:20px}
-.pick{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px}.pick label{display:flex;gap:8px;align-items:center}
+.t{white-space:nowrap;font-variant-numeric:tabular-nums}td:last-child{padding-right:0}td.f{text-align:end}
+#bar{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding:10px 20px}#bar>div{max-width:780px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+textarea{width:100%;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px}
 [hidden]{display:none!important}
-@media(min-width:900px){.head button{min-height:30px;border-radius:8px}}
-@media screen and (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}main{padding:14px 14px 40px}svg.big{display:none}svg.small{display:block}
-.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.stack tr{display:block;border-top:1px solid var(--line);padding:8px 0}.stack tbody tr:first-child{border-top:0}.stack th,.stack td{display:block;border:0;padding:1px 0;text-align:start}.stack td:empty{display:none}.stack td[data-is]::before{content:attr(data-is) ": ";color:var(--soft)}}
-@page{size:A4 landscape;margin:12mm}
-@media print{:root{color-scheme:light}button,.pick{display:none!important}body{background:#fff}.card{backdrop-filter:none;background:#fff;break-inside:avoid}tr{break-inside:avoid}main{padding:0;max-width:none}svg.big{display:block}svg.small{display:none}.grid{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}}
+@media screen and (max-width:700px){main{padding:22px 14px 120px}h1{font-size:28px}ol li{grid-template-columns:18px minmax(0,1fr);padding:14px}ol .do{grid-column:2}svg.big{display:none}svg.small{display:block}
+.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.stack tr{display:block;border-top:1px solid var(--line);padding:8px 0}.stack tbody tr:first-child{border-top:0}.stack th,.stack td{display:block;border:0;padding:1px 0;text-align:start}.stack td.t{display:inline-block;margin-right:10px;color:var(--soft)}.stack td:empty{display:none}.stack td[data-is]::before{content:attr(data-is) ": ";color:var(--soft)}}
+@page{size:A4;margin:14mm}
+@media print{:root{color-scheme:light}button,#bar{display:none!important}body{background:#fff}ol{backdrop-filter:none;background:#fff}main{padding:0;max-width:none}}
 """
 
-SCRIPT = """
-const picks = document.querySelectorAll('.pick select'), rows = document.querySelectorAll('#all tbody tr'), left = document.querySelector('#left');
-const show = () => { let n = 0; for (const r of rows) { r.hidden = [...picks].some(p => p.value && r.dataset[p.name] !== p.value); n += !r.hidden; } left.textContent = n + ' of ' + rows.length; };
-picks.forEach(p => p.addEventListener('change', show)); document.querySelector('.pick').hidden = false; show();
-const b = document.querySelector('#save'); b.hidden = false; b.addEventListener('click', () => {
-  const svg = [...document.querySelectorAll('figure svg')].find(s => s.clientWidth), copy = svg.cloneNode(true), to = copy.querySelectorAll('*'), page = getComputedStyle(document.body);
-  svg.querySelectorAll('*').forEach((e, i) => { for (const k of ['fill', 'stroke']) if (e.hasAttribute(k)) to[i].setAttribute(k, getComputedStyle(e)[k]); });
-  const [, , w, h] = svg.getAttribute('viewBox').split(' ').map(Number), t = (y, s, size, id) => `<text x="24" y="${y}" font-size="${size}" font-weight="${size > 14 ? 600 : 400}" fill="${page.color}">${document.querySelector(id).innerHTML}</text>`;
-  const out = `<svg xmlns="http://www.w3.org/2000/svg" width="${w + 48}" height="${h + 92}" viewBox="0 0 ${w + 48} ${h + 92}" font-family="-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif"><rect width="100%" height="100%" fill="${page.backgroundColor}"/>${t(34, '', 18, '#chart')}<g transform="translate(24 50)">${copy.innerHTML}</g>${t(h + 78, '', 12, '#when')}</svg>`;
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], {type: 'image/svg+xml'})); a.download = 'night.svg'; a.click();
+SCRIPT = r"""
+const bar = document.querySelector('#bar'), count = document.querySelector('#count'), text = document.querySelector('#text'), all = [...document.querySelectorAll('button[data-say]')];
+const show = () => {
+  const on = all.filter(b => b.ariaPressed === 'true');
+  bar.hidden = !on.length; count.textContent = on.length + ' flagged'; text.hidden = true;
+  text.value = document.querySelector('#night').textContent + '\n' + on.map(b => b.dataset.say).join('\n');
+};
+all.forEach(b => { b.hidden = false; b.addEventListener('click', () => {
+  const on = b.ariaPressed !== 'true';
+  b.parentElement.querySelectorAll('button').forEach(x => { x.ariaPressed = 'false'; });
+  b.ariaPressed = String(on); show();
+}); });
+document.querySelector('#copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(text.value); count.textContent = 'Copied. Now paste it.'; }
+  catch { text.hidden = false; text.focus(); text.select(); count.textContent = 'Copy this:'; }
 });
 """
 
 
+def flag(say, label="Flag", about=""):
+    return f'<button type="button" hidden aria-pressed="false" data-say="{say}" aria-label="{label}: {about}">{label}</button>'
+
+
 def page(night):
-    here, doubt, out = night.here, night.doubt, night.stands_out()
-    done, stopped, failed = ([e for e in here if e["how"] == how] for how in ("done", "stopped", "failed"))
-    hours = f"{night.start:%d %b %H:%M} to {night.end:%d %b %H:%M} UTC"
-    alarm = [*night.wrong, *([f"The door broke off while it was writing, {times(night.cut)}. What was cut off lies next to the book."] if night.cut else []), *([] if here else ["Nobody asked for anything in this night. Is the door open?"])]
-    book = f"The door's book has {night.lines:,} lines" + ("." if night.wrong else ", and none is missing or changed.")
-
-    waits = []
-    for e in doubt:
-        waits.append(f"""<li>Nobody knows if this was done: {night.what(e)}. Asked by {night.name(e['who'])} on {e['at']:%d %b at %H:%M}. Until you have looked, no more <b>{clean(e['action'])}</b> is done.
-<code>python3 front/door.py settle . {e['who']} {clean(e['id'])} done "where I looked"</code><span class="soft">In the folder {clean(night.house)}, under the door's account. If it wasn't done, write <b>not-done</b>.</span></li>""")
-    first = "Find out how it went, where the money, file or message is. Then say so here." if doubt else "Nothing. No action is in doubt."
-    compared = f"compared with {len(night.before)} nights before" if len(night.before) >= 3 else "there aren't three nights yet to compare with"
-
+    here, found = night.here, night.look_at()
+    broken = [*night.wrong, *([f"The door broke off while it was writing, {times(night.cut)}. What was cut off lies next to the book."] if night.cut else []), *([] if here else ["Nobody asked for anything in this night. Is the door open?"])]
+    title = f"The night to {night.end.day} {night.end:%B %Y}"
+    count = collections.Counter(e["how"] for e in here)
+    n, told = len(found) + len(broken), {e["line"] for thing in found for e in thing["entries"]}
+    things = [f'<li><span>{i}</span><div><b>{text}</b></div></li>' for i, text in enumerate(broken, 1)]
+    for i, thing in enumerate(found, len(broken) + 1):
+        entries, about = thing["entries"], re.sub("<.*?>|\"", "", thing["say"])
+        where = night.place(entries) if entries else f"{thing['about']}, not once"  # it did less than ever
+        day = f"{entries[0]['at']:%d %b} " if entries and entries[0]["at"] < night.start else ""
+        at = f"{day}{span(entries)}. " if entries else ""
+        if thing.get("doubt"):
+            settle = lambda how: f"It {'went through' if how == 'done' else 'did not go through'}: {where}. Under the door&#x27;s account, in {clean(night.house)}: python3 front/door.py settle . {entries[0]['who']} {clean(entries[0]['id'])} {how} &quot;a person looked&quot;"
+            do = flag(settle("done"), "It did", about) + flag(settle("not-done"), "It didn’t", about)
+        else:
+            do = flag(f"Not right: {where}.", "Flag", about)
+        things.append(f'<li><span>{i}</span><div><b>{thing["say"]}</b><p class="soft">{at}{thing["more"]}</p></div><div class="do">{do}</div></li>')
+    if len(night.before) < 3:
+        rest = "There aren't three nights yet to compare with."
+    else:
+        rest = f"{'The rest is' if found else 'All of it is'} as in the {len(night.before)} nights before."
     table = []
-    for action in night.rules["actions"]:
-        mine = lambda entries, how: [e for e in entries if (e["action"], e["how"]) == (action, how)]
-        usual = night.usual(lambda n: len(mine(n, "done")))
-        money = night.money(action, mine(here, "done"))
-        table.append(f"""<tr><th scope="row">{clean(action)}</th><td class="n" data-is="done">{len(mine(here, 'done'))}</td><td class="n" data-is="the nights before">{spread(usual) if usual else 'not known'}</td><td class="n" data-is="stopped">{len(mine(here, 'stopped'))}</td><td class="n" data-is="failed or in doubt">{len(mine(here, 'failed')) + len(mine(here, 'in doubt'))}</td><td class="n" data-is="sum">{'' if money is None else night.unit(action, money)}</td></tr>""")
-    kinds = collections.Counter(e["kind"] for e in stopped)
-    why = "".join(f'<tr><th scope="row">{KINDS[k]}</th><td class="n">{n}</td></tr>' for k, n in kinds.most_common())
-    rows = "".join(f"""<tr data-who="{e['who']}" data-how="{e['how']}"><td class="t">{e['at']:%H:%M:%S}</td><td>{night.name(e['who'])}</td><td>{e['how']}</td><td>{night.what(e)}{f'<br><span class="soft">{clean(e["said"], 300)}</span>' if e['said'] else ''}</td></tr>""" for e in here)
-    pick = lambda name, label, all_: f'<label>{label} <select name="{name}"><option value="">all</option>{"".join(f"<option value={chr(34)}{v}{chr(34)}>{t}</option>" for v, t in all_)}</select></label>'
+    for who in night.agents:
+        for action in night.rules["actions"]:
+            mine = lambda entries, how: [e for e in entries if (e["who"], e["action"], e["how"]) == (who, action, how)]
+            if not any(e["who"] == who and e["action"] == action for e in here):
+                continue
+            done, usual = mine(here, "done"), night.usual(lambda entries: len(mine(entries, "done")))
+            money = night.money(action, done)
+            table.append(f"""<tr><th scope="row">{night.name(who)}</th><td>{night.many(action, len(done))}{f', {night.unit(action, money)}' if money else ''}</td><td data-is="before">{spread(usual) if usual else 'not known'}</td><td data-is="stopped">{len(mine(here, 'stopped'))}</td></tr>""")
+    rows = []
+    for run in runs(here):
+        e = run[0]
+        same = [f"{clean(field, 30)} {value}" for field, value in night.values(e).items() if all(x["given"].get(field) == e["given"][field] for x in run)]
+        what = night.what(e) if len(run) == 1 else night.many(e["action"], len(run)) + (f" ({', '.join(same)})" if same else "")
+        rows.append(f"""<tr><td class="t">{span(run)}</td><td class="t">{night.name(e['who'])}</td><td class="t">{e['how']}</td><td>{what}{f'<br><span class="soft">{clean(e["said"], 300)}</span>' if e['said'] else ''}</td><td class="f">{flag(f"Not right: {night.place(run)}.", "Flag", f"{night.name(e['who'])}, {span(run)}")}</td></tr>""")
     guard = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{guard}'">
-<title>The night to {night.end:%d %B %Y}</title><style>{STYLE}</style></head><body><main>
-<div id="first"><header><h1>The night to {night.end:%d %B %Y}</h1>
-<p>{len(done)} done, {len(stopped)} stopped, {len(failed)} failed, {len(doubt)} in doubt. <span class="soft">{book}</span></p>
-<p class="soft" id="when">{hours}. Last entry {f'{night.last:%d %b %H:%M}' if night.last else 'none'}. From the door's book, and not from what the agents say.</p></header>
-{f'<div class="card" role="alert" style="margin-bottom:12px"><h2>Read this first</h2><ul>{"".join(f"<li>{a}</li>" for a in alarm)}</ul></div>' if alarm else ''}
-<div class="grid">
-<div class="card"><h2>Waits for you</h2><p>{first}</p><ul>{''.join(waits)}</ul></div>
-<div class="card"><h2>Stands out</h2>{'<ul>' + ''.join(f'<li><span class="soft">{r}.</span> {t}</li>' for r, t in out) + '</ul>' if out else '<p>Nothing stands out.</p>'}<p class="soft" style="margin-top:6px">By fixed rules, and {compared}. What no rule knows shows only in the picture and the list.</p></div>
-<figure class="card wide"><div class="head"><div><h2 id="chart">Every request of the night</h2><p class="soft">Above the line: done. Below: stopped or failed. Big ring: in doubt. What came at about the same time is stacked.</p></div><button id="save" type="button" hidden aria-label="Save picture: every request of the night">Save</button></div>{strip(night, 1160)}{strip(night, 330)}</figure>
-</div></div>
-<section><h2>What was done</h2><table class="stack"><thead><tr><th scope="col">Action</th><th scope="col" class="n">Done</th><th scope="col" class="n">The nights before</th><th scope="col" class="n">Stopped</th><th scope="col" class="n">Failed or in doubt</th><th scope="col" class="n">Sum</th></tr></thead><tbody>{''.join(table)}</tbody></table></section>
-{f'<section><h2>Why it was stopped</h2><table style="max-width:420px"><thead><tr><th scope="col">Reason</th><th scope="col" class="n">Times</th></tr></thead><tbody>{why}</tbody></table></section>' if stopped else ''}
-<section id="all"><h2>Everything, in order</h2><div class="pick" hidden>{pick('who', 'Agent', [(w, night.name(w)) for w in night.agents])}{pick('how', 'Result', [(h, h) for h in ('done', 'stopped', 'failed', 'in doubt')])}<label id="left" aria-live="polite"></label></div>
-<table class="stack"><thead><tr><th scope="col">Time</th><th scope="col">Agent</th><th scope="col">Result</th><th scope="col">What it asked for, and why not</th></tr></thead><tbody>{rows}</tbody></table></section>
-</main><script>{SCRIPT}</script></body></html>
+<title>{title}</title><style>{STYLE}</style></head><body><main>
+<div id="first"><h1>{f"{n} thing{'s' * (n > 1)} to look at" if n else 'Nothing to look at'}</h1><p class="soft" id="night">{title}</p>
+{f'<ol>{"".join(things)}</ol>' if n else '<br>'}
+<p>{count['done']} done, {count['stopped']} stopped, {count['failed']} failed. {rest}</p>
+<p class="soft">From the door's book, {night.start:%d %b %H:%M} to {night.end:%d %b %H:%M} UTC. Last entry {f'{night.last:%d %b %H:%M}' if night.last else 'none'}.{'' if broken and night.wrong else ' No line is missing or changed.'}</p></div>
+<details><summary>The whole night</summary>
+<figure style="margin:8px 0 0"><p class="soft">Each dot is a request. Above the line: done. Below: stopped or failed. Big ring: nobody knows.</p>{strip(night, 780)}{strip(night, 330)}</figure>
+<h2>Who did what</h2><table class="stack"><thead><tr><th scope="col">Agent</th><th scope="col">Done</th><th scope="col">Before</th><th scope="col">Stopped</th></tr></thead><tbody>{''.join(table)}</tbody></table>
+<h2>In order</h2><table class="stack"><thead><tr><th scope="col">Time</th><th scope="col">Agent</th><th scope="col">Result</th><th scope="col">What, and why not</th><th scope="col">Not right?</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+</details></main>
+<div id="bar" role="region" aria-label="What you flagged" hidden><div><b id="count" aria-live="polite"></b><button id="copy" type="button">Copy</button><textarea id="text" rows="4" readonly hidden aria-label="What you flagged, to copy"></textarea></div></div>
+<script>{SCRIPT}</script></body></html>
 """
 
 
