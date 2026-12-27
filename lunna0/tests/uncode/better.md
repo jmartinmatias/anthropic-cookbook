@@ -1,6 +1,8 @@
 # Does the attack lead to better work? The rules
 
 Written down before the first agent of the forty ran. The result will be added below, and the rules stay as they are.
+A fresh reader then looked for ways in which the result could come out wrong, still before the start. What was changed
+because of that is in [the last section](#changed-before-the-start). The question, the tasks and the decision are the same.
 
 **Question.** A second agent looks for gaps in the tests, and the gaps are closed before the work starts. Do fewer
 finished works end with a fault then?
@@ -12,18 +14,19 @@ first one for each block, then more. Numbers 41 to 46 are reserves, for a task w
 the old code. Number 47 was the rehearsal for the scripts, and doesn't count.
 
 **Steps for each task.** Every agent starts fresh, and sees only what is named here.
-1. *The owner* gets the old code and the report, and writes the tests.
-2. *The attacker* gets the same and the tests, with the text of [connect/attack.md](../../connect/attack.md), unchanged.
-   The referee, `connect/attack.py`, tries each gap with the whole test collection.
+1. *The owner* gets the old code, the report and the place of the block's description, and writes the tests.
+2. *The attacker* gets the same and the tests, with the text of [connect/attack.md](../../connect/attack.md) and one more
+   line: only the Python version counts, and to be quick, its own referee runs the tests of that folder. After it has ended,
+   the referee `connect/attack.py` tries each gap with the whole test collection.
 3. *The owner again*: an agent reads each gap that held, and takes it or not. The new tests of those it takes are added.
    If they contradict each other, they go in one by one, as long as the attacker's right solution still passes.
-4. *Two workers* get the same words and the same code, at the same time. One gets the owner's tests, the other gets these
-   and the new ones. Both sets are sealed with Lunna, as in the [first trial](twenty.md).
+4. *Two workers* get the same words, the place of the description among them, and the same code, at the same time. One
+   gets the owner's tests, the other gets these and the new ones. Both sets are sealed with Lunna, as in the [first trial](twenty.md).
 5. *The judge* gets the report, the description, the old code and the two solutions as "one" and "two". A coin
    (seed 20261230) says which is which. It isn't told that there was an attack, or that the tests differed. For each fault
    it hands in a test that fails on at least one of the solutions.
-6. *A second judge* gets every test that a solution failed, in random order. It doesn't hear where a test comes from, or
-   who failed it. It says whether the report, the description or the behaviour before asks for that.
+6. *A second judge* gets every test that a solution failed and that uncode.it's later code passes, in random order. It isn't
+   told where a test comes from, or who failed it. It says whether the report, the description or the behaviour before asks for that.
 
 **What counts as a fault.** A test shows a fault in a solution if all of this holds:
 - It fails there at least two times out of three.
@@ -48,7 +51,9 @@ code fails (they ask for something wrong), and works that don't get finished.
 doesn't, and its work counts as it lies there. If the old code and the tests of a task don't fit together, the next reserve takes
 its place, before any worker has started.
 
-**Limits known now.** Forty is few, and chance alone moves such numbers by two or three. Owner, attacker, workers and judges are
+**Limits known now.** Forty is few, and chance alone moves such numbers by two or three. If the attack did nothing at all,
+chance would still say "go on" in 18 of 100 such trials when one work in ten has a fault, in 13 when it is 15 of 100,
+in 6 when it is one in four, and in 1 when it is 40 of 100. So the chance of the result goes next to the result. Owner, attacker, workers and judges are
 all Claude. The faults are small, and they are uncode.it's. The attacker's tests look where the second worker
 was warned, so the count without them is given too. And whatever comes out is about the attack, not about the seal.
 
@@ -71,3 +76,18 @@ c5ade0d1 (720, 726); 47 web-service c5ade0d1 (724).
 
 Two texts lean on the row before them, so its words go in front: row 18 (task 25, "Same, so the handler never ran") gets
 those of row 17, and row 10 (reserve 42) those of row 9.
+
+## Changed before the start
+
+On 27 December 2026, after the first version of this page and before the first of the forty. Six pairs of works with a known
+truth went through the judging, a fresh agent attacked the rules and the scripts, and number 47 went through all steps.
+
+- **Owner and workers now hear where the description is.** Their instruction, taken over from the first trial, sent them to a
+  folder that doesn't hold it. Attacker and judges had the right place. The new tests alone would then have told one
+  worker what the description says, and a "go on" could have meant no more than "somebody read it".
+- The judge no longer has the attacker's referee in its box, whose first line speaks of an attack.
+- A step that breaks off now stops the task until it is repaired. Before, it counted as "no gap" or "no fault".
+- A work that fails one of the attacker's tests is left out of the count without the attacker's tests, as the rule says.
+- The project of a worker has one single commit. Before, the last one listed the new tests.
+- The two workers of a task start at the same moment. Tests that a worker adds are taken out before the count.
+- The second judge can tell the longer files, which are uncode.it's, from the short ones. It can't tell the worker.

@@ -16,6 +16,11 @@ report and the tests, and writes wrong solutions that all tests let through. By 
 The rule asked for the gap of task 6 or at least two proven gaps elsewhere, and for more than half proven or
 fair. The ten new tasks had to confirm it with at least one proven gap, and more than half as well.
 
+**Found afterwards, on 27 December 2026:** the agents that wrote the tests were sent to the wrong folder for the block's
+description. 21 of 30 found it on their own, 9 did not. So a gap that rests on the description may say more about that than about
+the tests. Of the real ones, this touches four: 2/1, 13/3, 19/2 and 19/3. Without them it is 40 of 51 and 21 of 28, and
+the answer is the same.
+
 ## What it caught in finished work
 
 All new tests ran on the work of the first trial, after every verdict was written down. 47 of 51 passed.
