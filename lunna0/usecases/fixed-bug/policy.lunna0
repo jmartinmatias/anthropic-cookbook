@@ -1,0 +1,16 @@
+-- When a bug counts as fixed. A person writes this, and seals it before the agent starts.
+-- -B keeps Python from writing into these folders, and -I from loading a planted unittest.py.
+axiom Fails_on_the_old_code : Prop
+axiom Passes_on_the_new_code : Prop
+axiom Old_tests_pass : Prop
+axiom Fixed : Prop
+axiom rule : Fails_on_the_old_code -> Passes_on_the_new_code -> Old_tests_pass -> Fixed
+
+evidence red : Fails_on_the_old_code by "python3 -B -I try.py before fail"
+  using "try.py" "before" about "test_bug.py"
+evidence green : Passes_on_the_new_code by "python3 -B -I try.py code pass"
+  using "try.py" about "test_bug.py" "code"
+evidence old : Old_tests_pass by "python3 -B -I old_tests.py"
+  using "old_tests.py" about "code"
+
+goal bug_is_fixed : Fixed

@@ -1,0 +1,5 @@
+-- When the refund code counts as safe: judge.py reads refund.py as a definition, and Lunna admits
+-- the proof in why.lunna0 of the claim in rules.lunna0 about exactly this definition.
+axiom Safe : Prop
+evidence proved : Safe by "python3 -B -I judge.py" using "judge.py" "rules.lunna0" about "refund.py" "why.lunna0"
+goal refunds_are_safe : Safe

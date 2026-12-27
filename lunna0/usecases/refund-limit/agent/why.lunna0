@@ -1,0 +1,22 @@
+-- One refund: if at most `paid` went out before, that still holds after it. `fits` is the code's
+-- question whether there is room for it. If yes, that is the claim. If no, nothing goes out.
+theorem one (paid sent asked : Nat) (before : Eq (at_most sent paid) Answer.yes)
+    (fits : Answer) (is : Eq (at_most (add sent asked) paid) fits) :
+    Eq (at_most (add sent (either fits asked 0)) paid) Answer.yes := by
+  split fits
+  | yes use is
+  | no use before
+
+-- Any number of refunds, from the last one back to the first. `ih` is the claim for the rest.
+theorem all (paid : Nat) (asks : List Nat) :
+    (sent : Nat) -> Eq (at_most sent paid) Answer.yes -> Eq (at_most (sum refund paid asks sent) paid) Answer.yes := by
+  split asks
+  | nil
+    take sent before
+    use before
+  | cons asked rest ih
+    take sent before
+    use ih
+    use one paid sent asked before (at_most (add sent asked) paid) Eq.refl
+
+theorem never_too_much : NeverTooMuch refund := fun paid asks => all paid asks 0 Eq.refl

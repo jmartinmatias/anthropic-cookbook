@@ -1,0 +1,31 @@
+# Copy this to .github/workflows/lunna.yml, fill in the step "Bring lunna", and set the
+# variable ANCHOR in the settings of the repository.
+name: lunna
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  lunna:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Put lunna into a folder of PATH, from a place where the agent can't write.
+      # What your tests need is installed here too.
+      - name: Bring lunna
+        run: echo "Fill in this step first." >&2; exit 1
+
+      # It starts with an empty ledger and believes none from the repository.
+      - name: Judge the work from the start
+        env:
+          ANCHOR: ${{ vars.ANCHOR }}
+        run: |
+          rm -f ci.ledger
+          lunna check policy.lunna0 --ledger ci.ledger
+          lunna seal --ledger ci.ledger | grep "\"anchor\":\"$ANCHOR\"" || {
+            echo "Not what was sealed. The policy, the tests, lunna's version or ANCHOR differs, or it was sealed with --actor or --budget." >&2
+            exit 1
+          }
+          lunna run tests --ledger ci.ledger
+          lunna check proof.lunna0 --ledger ci.ledger
+          lunna status --ledger ci.ledger

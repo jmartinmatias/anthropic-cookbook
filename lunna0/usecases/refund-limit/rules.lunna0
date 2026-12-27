@@ -1,0 +1,30 @@
+-- What a refund may do. A person reads this file: it is what "right" means here.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+data List (A : Type) : Type
+| nil : List A
+| cons : A -> List A -> List A
+data Answer : Type
+| yes : Answer
+| no : Answer
+
+-- What judge.py writes for `a + b`, `a * b`, `a <= b`, and `if c: return a` with b after it.
+def add (a b : Nat) : Nat := Nat.rec (fun _ => Nat) a (fun _ r => Nat.succ r) b
+def mul (a b : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ r => add r a) b
+def at_most (a : Nat) : Nat -> Answer :=
+  Nat.rec (fun _ => Nat -> Answer) (fun _ => Answer.yes)
+    (fun _ smaller b => Nat.rec (fun _ => Answer) Answer.no (fun b _ => smaller b) b) a
+def either (c : Answer) (a b : Nat) : Nat := Answer.rec (fun _ => Nat) a b c
+
+-- One payment of `paid` cents, and refunds asked for one after the other. `sent` cents went out
+-- before, and `refund paid sent asked` is what the code sends now. This is the sum in the end.
+def sum (refund : Nat -> Nat -> Nat -> Nat) (paid : Nat) (asks : List Nat) : Nat -> Nat :=
+  List.rec Nat (fun _ => Nat -> Nat) (fun sent => sent)
+    (fun asked rest later sent => later (add sent (refund paid sent asked))) asks
+
+-- The claim: whatever was paid, and whatever is asked for how often, the sum is at most `paid`.
+def NeverTooMuch (refund : Nat -> Nat -> Nat -> Nat) : Prop :=
+  (paid : Nat) -> (asks : List Nat) -> Eq (at_most (sum refund paid asks 0) paid) Answer.yes

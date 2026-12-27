@@ -163,3 +163,35 @@ fn a_policy_needs_a_plain_key_and_a_subject() {
         assert_eq!(d.lunna(&["check", "x.lunna0"]).1[0].str("code"), Some("syntax"), "{by}");
     }
 }
+
+/// A CI job starts with an empty ledger, and it has to accept what was signed in a later round.
+#[test]
+fn a_new_ledger_takes_a_later_signature_and_takes_it_once() {
+    let d = Dir::new("rounds");
+    d.lunna(&["seal"]);
+    for version in ["v1", "v2", "v3"] {
+        d.put("app", version);
+        d.lunna(&["status"]);
+        d.request();
+        d.sign("boss", "lunna0");
+        assert_eq!(d.approve(), None);
+    }
+    assert!(d.read("ok.request").contains("round: 2\n"));
+
+    std::fs::remove_file(d.0.join("lunna.ledger")).unwrap();
+    d.lunna(&["check", "policy.lunna0"]);
+    d.lunna(&["seal"]);
+    // The round in the request is only a hint. What counts is the one that was signed.
+    let honest = d.read("ok.request");
+    d.put("ok.request", &honest.replace("round: 2", "round: 7"));
+    assert_eq!(d.approve().as_deref(), BAD);
+    d.put("ok.request", &honest);
+    assert_eq!(d.approve(), None);
+    d.put("app", "v4");
+    assert_eq!(d.approve().as_deref(), BAD);
+    d.put("app", "v3");
+    assert_eq!(d.approve().as_deref(), BAD);
+    d.request();
+    assert!(d.read("ok.request").contains("round: 3\n"));
+    assert_eq!(d.lunna(&["replay"]).0, 0);
+}

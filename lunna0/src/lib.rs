@@ -10,5 +10,6 @@ pub mod sha256;
 pub mod signature;
 pub mod syntax;
 
-/// Goes into every record. Raise it whenever a verdict or message can change.
-pub const VERSION: &str = "lunna-0.19.0";
+/// Goes into every record. A version opens only its own ledgers, and `lunna carry` takes older
+/// ones over. So raise the number in Cargo.toml whenever a verdict or message can change.
+pub const VERSION: &str = concat!("lunna-", env!("CARGO_PKG_VERSION"));

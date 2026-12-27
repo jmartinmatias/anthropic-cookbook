@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { lunna replay --anchor ANCHOR && lunna status; } >&2 || { echo \"Not done yet. Above is what lunna says. Go on with each goal where closed is false. lunna run and lunna check tell under next what to do. If you can't go on, say which goal is open and why.\" >&2; exit 2; }"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "grep -qE '\"command\": *\"([^\"\\\\]|\\\\.)*((git|npm)( |\\\\\\\\|\\\\[nt])+(-([^\"\\\\]|\\\\.)*( |\\\\\\\\|\\\\[nt])+)?(subtree( |\\\\\\\\|\\\\[nt])+)?(push|publish)|gh( |\\\\\\\\|\\\\[nt])+(-([^\"\\\\]|\\\\.)*( |\\\\\\\\|\\\\[nt])+)?pr( |\\\\\\\\|\\\\[nt])+(-([^\"\\\\]|\\\\.)*( |\\\\\\\\|\\\\[nt])+)?merge)' || exit 0; cd \"$CLAUDE_PROJECT_DIR\" && { lunna replay --anchor ANCHOR && lunna status; } >&2 || { echo \"Not done yet. Above is what lunna says. Go on with each goal where closed is false. lunna run and lunna check tell under next what to do. If you can't go on, say which goal is open and why.\" >&2; exit 2; }"
+          }
+        ]
+      }
+    ]
+  }
+}

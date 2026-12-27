@@ -42,8 +42,8 @@ struct Name {
     evidence: Option<Evidence>,
     /// The record that admitted it, and its text.
     admitted: Option<(u64, String)>,
-    /// The text of the goal or evidence declaration.
-    declared: Option<String>,
+    /// The record that declared this goal or evidence, and its text.
+    declared: Option<(u64, String)>,
     failures: u64,
     last_failure: Option<(u64, String)>,
 }
@@ -55,8 +55,9 @@ struct Evidence {
     source: Source,
     /// Path and SHA-256 of each pinned file, as it was when declared.
     pins: Vec<(String, String)>,
-    /// The files that it is about, and how they were when it passed.
+    /// The files that it is about.
     about: Vec<String>,
+    /// How these and the pinned ones were when it passed.
     stamp: Vec<(String, String)>,
     /// The file whose change ended the last pass.
     expired: Option<String>,
@@ -118,9 +119,23 @@ impl Engine {
         }
     }
 
+    /// What the seal freezes: each axiom, evidence, approval and goal, as it was written.
+    pub fn frozen(&self) -> Json {
+        let assumed = |name: &str| self.env.get(name).is_some_and(|d| d.kind == Kind::Axiom);
+        let line = |(name, n): (&String, &'_ Name)| n.declared.clone().or(n.admitted.clone().filter(|_| assumed(name)));
+        let mut all: Vec<(u64, String)> = self.names.iter().filter_map(line).collect();
+        all.sort();
+        Json::List(all.into_iter().map(|(_, text)| text.into()).collect())
+    }
+
     /// The text that the holder of the key signs. It says what is approved, under
     /// which policy, and for which exact files.
     pub fn request(&self, name: &str, about: &[(String, String)]) -> Result<String, Json> {
+        self.request_in(name, about, 0)
+    }
+
+    /// The same for a round that is given, if it isn't over yet.
+    fn request_in(&self, name: &str, about: &[(String, String)], round: u64) -> Result<String, Json> {
         let ev = self.names.get(name).and_then(|n| n.evidence.as_ref());
         let Some(ev) = ev.filter(|e| matches!(e.source, Source::Key(_))) else {
             return Err(refuse(name, "unknown-approval", "no such approval is declared", "Declare it before the seal."));
@@ -135,7 +150,7 @@ impl Engine {
             "Lunna 0 approval\npolicy: {}\nname: {name}\nstatement: {}\nround: {}\n",
             self.policy,
             self.statement(name, &ev.ty),
-            ev.round,
+            ev.round.max(round),
         );
         for path in &ev.about {
             let hash = hash_of(about, path);
@@ -209,7 +224,7 @@ impl Engine {
         let name = syntax::parse(source).ok()?.name;
         let n = self.names.get(&name)?;
         let same = n.admitted.as_ref().is_some_and(|(_, s)| s == source)
-            || n.declared.as_deref() == Some(source);
+            || n.declared.as_ref().is_some_and(|(_, s)| s == source);
         same.then_some(name)
     }
 
@@ -238,7 +253,10 @@ impl Engine {
                 };
                 Ok(self.run(need("name")?, need("command")?, exit, need("log_tail")?, seen))
             }
-            "approve" => self.approve(need("name")?, &hashes(input, "about"), need("signature")?),
+            "approve" => {
+                let round = input.num("round").map_or(0, |n| n.max(0) as u64);
+                self.approve(need("name")?, &hashes(input, "about"), need("signature")?, round)
+            }
             "expire" => Ok(self.expire(need("name")?, &hashes(input, "about"))),
             "seal" => {
                 self.sealed = true;
@@ -306,16 +324,17 @@ impl Engine {
         if self.env.add(name, Kind::Attested, &[], &ev.ty, None, MAX_BUDGET).is_err() {
             return refuse(name, "internal", "the declared statement no longer checks", "Report this as a bug in Lunna.");
         }
-        ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(about, p).into())).collect();
+        ev.stamp = ev.about.iter().map(|p| (p.clone(), hash_of(about, p).into())).chain(ev.pins.clone()).collect();
         ev.expired = None;
-        n.admitted = Some((self.seq, n.declared.clone().unwrap_or_default()));
+        n.admitted = Some((self.seq, n.declared.clone().unwrap_or_default().1));
         self.generation += 1;
         verdict(word, name).with("statement", self.statement(name, &self.env.get(name).unwrap().ty))
     }
 
-    /// The signature is checked here, so every replay checks it again.
-    fn approve(&mut self, name: &str, about: &[(String, String)], sig: &str) -> Result<Json, String> {
-        let text = match self.request(name, about) {
+    /// The signature is checked here, so every replay checks it again. It may be for a later round
+    /// than this ledger's: a new ledger, as in a CI job, hasn't seen the rounds before it.
+    fn approve(&mut self, name: &str, about: &[(String, String)], sig: &str, round: u64) -> Result<Json, String> {
+        let text = match self.request_in(name, about, round) {
             Ok(t) => t,
             Err(refusal) => return Ok(refusal),
         };
@@ -330,6 +349,8 @@ impl Engine {
                 &format!("The files, policy or round may have changed since it was signed. Make a new one with `lunna request {name}`."),
             ));
         }
+        let ev = self.names.get_mut(name).and_then(|n| n.evidence.as_mut()).unwrap();
+        ev.round = ev.round.max(round);
         Ok(self.establish(name, about, "approved"))
     }
 
@@ -364,12 +385,14 @@ impl Engine {
             }
         }
         self.generation += 1;
+        let pinned = self.pins(name).iter().any(|(p, _)| *p == path) && !self.about(name).contains(&path);
+        let first = if pinned { format!("Put `{path}` back as it was. ") } else { String::new() };
         let others = gone.iter().filter(|g| &***g != name && self.names.contains_key(&***g)).map(|g| (&**g).into());
         verdict("expired", name)
             .with("message", format!("`{path}` has changed since this was established"))
             .with("file_changed", path)
             .with("taken_back", others.collect::<Vec<Json>>())
-            .with("next", format!("{}, and then check the proofs again.", self.how_to_get(name)))
+            .with("next", format!("{first}{}, and then check the proofs again.", self.how_to_get(name)))
     }
 
     // ---- declarations
@@ -550,7 +573,7 @@ impl Engine {
                 let prop_only = by.is_some();
                 self.env.check_statement(levels, &ty, prop_only, budget).map_err(fail)?;
                 let n = self.names.entry(name.into()).or_default();
-                n.declared = Some(source.into());
+                n.declared = Some((self.seq, source.into()));
                 self.left_out.extend(left_out);
                 match by {
                     Some(source) => {
@@ -747,7 +770,7 @@ fn hashes(input: &Json, key: &str) -> Vec<(String, String)> {
 }
 
 fn subject_missing(name: &str, path: &str) -> Json {
-    refuse(name, "subject-missing", format!("`{path}` can't be read, and this is about it"), "Check the path. It counts from the ledger's folder.")
+    refuse(name, "subject-missing", format!("`{path}` can't be read, and this is about it"), "Check the path. It counts from the ledger's folder. A folder may hold only files, folders and links.")
 }
 
 fn hash_of<'a>(files: &'a [(String, String)], path: &str) -> &'a str {

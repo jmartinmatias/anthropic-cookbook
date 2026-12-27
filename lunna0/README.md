@@ -1,22 +1,137 @@
 # Lunna 0
 
-A small proof language for agents. Every attempt, failure and test log becomes a
-record that can be replayed, and a claim is accepted only with a proof that names
-what it rests on.
+Lunna 0 decides if an agent's "done" counts. You write down in a few lines what "done" means, and
+seal it. The agent runs the commands that you named, and writes a short proof. Lunna checks the
+proof, and says what it rests on: which of your assumptions, and which runs that passed. Every
+answer becomes a record that can be replayed, also a refusal and a failed run with the end of its log.
+Only a run that is broken off leaves no record.
 
-It is written from scratch in Rust with no dependencies. The one outside tool it calls
-is OpenSSH's `ssh-keygen`, for signatures. It is version 0, an experiment.
+Under it is a small proof language, with a kernel that checks each proof. It is written from
+scratch in Rust with no dependencies. The one outside tool it calls is OpenSSH's `ssh-keygen`, for
+signatures. It is version 0, an experiment. Before you rely on it, read
+[what it does not promise](#what-it-does-not-promise).
+
+## Install
 
 ```sh
-cargo build --release
-cargo test
-sh examples/demo.sh            # an agent tries to ship a build whose tests fail
-sh examples/approval_demo.sh   # an agent tries to sign as the boss
-sh referee/run.sh LEAN         # compare with Lean's kernel; LEAN is the path to `lean`
-lunna library FOLDERS Mathlib  # judge Lean's library of mathematics from its .olean files
+sh install.sh
 ```
 
-To learn it step by step, start with `learn/01-a-proof-is-a-program.lunna0`.
+This puts the program at `~/.local/bin/lunna`, and tells you if that folder isn't in your PATH. In
+a package the program is built already. In the source this builds it, which needs Rust 1.89 or
+newer, but no network. Only Linux was tried.
+
+| | |
+|---|---|
+| `sh install.sh --remove` | takes the program away. Your ledgers stay |
+| `PREFIX=/usr/local sh install.sh` | run as root, puts it where only root can write. An agent that works under your account could replace the one in `~/.local/bin`. To remove it, give the same `PREFIX` |
+| `sh package.sh` | makes a package from the source, for machines like this one: a `.tar.gz` and its `.sha256` in `dist/`. Over there: `sha256sum -c FILE.sha256`, `tar -xzf FILE`, and `sh install.sh` in the new folder |
+
+The `.sha256` file shows damage on the way. It doesn't show that somebody has swapped the package, since
+they could swap both files. Against that, carry the sum over by another way.
+
+## First use
+
+An agent is to change a program, and "done" is to mean that the tests pass. The program is in
+`src`, and its tests are in `test`. If you have none at hand, take these:
+
+```sh
+mkdir -p demo/src demo/test && cd demo
+echo 'echo hello' > src/app.sh
+echo '[ "$(sh src/app.sh)" = hello ] || { echo "it has to say hello"; exit 1; }' > test/run.sh
+```
+
+You write the policy into `policy.lunna0`:
+
+```
+axiom Done : Prop
+evidence tests : Done by "sh test/run.sh" using "test" about "src"
+goal finished : Done
+```
+
+- **`axiom`** takes something as given. Here: there is a statement called `Done`. `Prop` is the type
+  of statements, which are what can be proved.
+- **`evidence`** says what shows `Done`: that this command ends with exit code 0. `using` names the
+  files that decide. If `test` changes, a run doesn't count. `about` names what is judged. If `src`
+  changes, the last run is out of date.
+- **`goal`** is what the agent has to prove.
+
+You check it and seal it, in a folder that has no `lunna.ledger` yet:
+
+```sh
+lunna check policy.lunna0
+lunna seal
+```
+
+After the seal, nobody can add an assumption or change a goal. `seal` prints what it `freezes`. If there
+is a line that isn't yours, somebody has written into `lunna.ledger` before you: delete it and begin
+again. Note the `anchor` in a place where the agent can't write. It is a fingerprint of all this, and
+shows later that the policy is still yours. `lunna seal` prints it again whenever you ask.
+
+The agent writes its proof into `proof.lunna0`. It says that `finished` is proved by `tests`:
+
+```
+theorem finished : Done := tests
+```
+
+And it runs these, as often as it needs to:
+
+```sh
+lunna run tests
+lunna check proof.lunna0
+lunna status
+```
+
+Each answer is a line of JSON. A refusal says under `next` what to do, and a failed run brings the
+end of its log. The agent is done when `lunna status` says `"done":true`, with exit code 0.
+
+A pass is about `src` as it was. If the program changes, "done" is over, until the tests have run
+and the proof is checked again:
+
+```sh
+echo 'echo helo' > src/app.sh
+lunna status || echo "not done"
+```
+
+What may surprise you:
+
+- **`test` is pinned.** It has to stay as it was when the policy was declared, before a run and after
+  it. Not even a new test can be added. For that, rename `lunna.ledger`, and check and seal the policy
+  again.
+- **A run that writes into `src` or `test` doesn't count.** Python does so with its `__pycache__`,
+  unless you call it as `python3 -B`.
+
+`lunna help` lists all commands.
+
+## Connect an agent
+
+So far an agent can still say "done" without asking Lunna. [connect/](connect/README.md) has the
+lines that make Claude Code, a CI job or any script ask first, and what to tell the agent.
+
+## Use cases
+
+`sh usecases/NAME/run.sh` runs one for real, and its page says what it is good for.
+
+| | |
+|---|---|
+| [fixed-bug](usecases/fixed-bug/README.md) | An agent says the bug is fixed. Its own test has to fail on the old code and pass on the new. |
+| [database-change](usecases/database-change/README.md) | An agent wants to change a live database. Only the change that was rehearsed and signed can run. |
+| [refund-limit](usecases/refund-limit/README.md) | An agent writes the refund code. It is proved that it never gives back more than was paid. |
+| [fourth-try](usecases/fourth-try/README.md) | An agent repeats a shaky test until it passes. The history shows the runs that failed. |
+
+## More to run
+
+```sh
+sh examples/demo.sh            # an agent tries to ship a build whose tests fail
+sh examples/approval_demo.sh   # an agent tries to sign as the boss
+```
+
+To learn the language, open `learn/01-a-proof-is-a-program.lunna0` and follow it. From here on, this
+page is the reference.
+
+The source has more than a package. `src/README.md` says how Lunna 0 works and how it is compared with
+Lean's kernel. `MOONSHOT.md` says where this can go. `sh release.sh` says if it is fit to release: it
+tries the tests, the demos, the use cases and the package.
 
 ## The idea
 
@@ -28,8 +143,7 @@ Three things usually get mixed up when an agent says "done". Lunna 0 keeps them 
 | **Attested** | a recorded run of a declared command | the command exited with 0, once |
 | **Assumed** | an `axiom` | somebody said so |
 
-A person writes the policy and seals it. After that nobody can add an assumption or
-change a goal. An agent can only define and prove things and run the declared commands.
+After the seal, an agent can only define and prove things and run the declared commands.
 
 ```
 axiom release_rule : (b : Build) -> TestsPass b -> SizeOk b -> Releasable b
@@ -52,22 +166,25 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `theorem N : T := t` | prove a `Prop`; the proof stays closed, except where a recursor takes it apart to make data |
 | `shortcut N : Eq (f x) b := t` | prove that b gives the same as f; from then on the kernel computes b instead |
 | `evidence N : T by "command"` | true once the command passes |
-| `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
-| `... about "path" "path"` | and it expires when one of these changes after the pass |
+| `... using "file" "file"` | and these are pinned: they have to stay as they were when this was declared |
+| `... about "path" "path"` | and this is what it judges: when one of these changes, a new run is needed |
 | `approval N : T by "public key" about "path"` | true once the key's holder signs it, for these exact files |
 | `goal N : T` | must be proved, with exactly this statement |
 | `import N from MODULE` | brings a fact of Lean's library, such as `import Nat.add_comm from Init`, once the kernel has checked it |
 
 Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `let x := t; b`, `Prop`, `Type`,
-`Type 1` and so on, `100`, `"text"`, and `?name` for a hole. A comment starts with `--`.
+`Type 1` and so on, `100`, `"text"`, and `?name` for a hole. `Prop` is the type of statements, and
+`Type` the type of data types such as numbers. A comment starts with `--`.
 
 `let x := t; b` gives t a name in b, and b may count on x being t. In `(fun x => b) t` it
 may not: there, b has to be right for any x. `let x : A := t; b` also says the type, and
 `let f (x : A) := t; b` names a function.
 
-Arguments can stand before the colon: `def f (x : A) : B := t`. A name can take universe
-levels, as in `def id {u} {A : Sort u} (a : A) : A := a`. `Prop` is `Sort 0`, and `Type u`
-is `Sort {u+1}`.
+Arguments can stand before the colon: `def f (x : A) : B := t`.
+
+Since `Type` has a type too, `Type 1`, and so on without an end, these numbers are called levels. What
+should work at each level takes one as a variable: `def id {u} {A : Sort u} (a : A) : A := a`. Here
+`Sort 0` is `Prop`, `Sort 1` is `Type`, and `Type u` is `Sort {u+1}`.
 
 Lunna 0 works out what the rest of the text already says:
 
@@ -131,10 +248,11 @@ Write such a field out as `List Folder`: a form that only shows after computing 
 A quotient treats different things as the same, like 1/2 and 2/4. `Q.mk r a` is a, seen
 that way. `Q.lift` uses such a value through a function, and asks for a proof that the
 function gives the same for connected values. `Q.ind` proves what holds for all of them. That
-connected values are equal is an axiom, so it has to be in the policy: see `Quot.sound` in
-`referee/start.lunna0`. There it proves that functions with the same results are equal.
+connected values are equal is an axiom, so it has to be in the policy: see `Quot.sound` in the
+source, in `referee/start.lunna0`. There it proves that functions with the same results are equal.
 
-A data type with one constructor and no indices is a record. `Pair.1 p` is the first part
+A data type with one constructor is a record, unless it has an index: an input after the colon that a
+constructor sets, as `Nat` in `data Even : Nat -> Prop`. `Pair.1 p` is the first part
 of p, counted after the parameters, and a record equals any other with the same parts. A
 proof doesn't give out data this way: `Exists.1 h` is refused.
 
@@ -181,16 +299,21 @@ shortcut div_is_division (q r s : Nat) :
 With r at the end instead of q, it is the remainder. r + s + 1 stands for any divisor but 0,
 and r for any rest below it.
 
+### Examples
+
+Give each one a new ledger, since a name can be declared only once in one:
+`lunna check examples/steps.lunna0 --ledger /tmp/steps.ledger`
+
 | Example | Shows |
 |---|---|
 | `examples/logic.lunna0` | logic without data types |
 | `examples/steps.lunna0` | arithmetic, proved by steps |
 | `examples/paths.lunna0` | a rule about texts: where an agent may write |
 | `examples/division.lunna0` | division, a proof that it is right, and a bill split fairly |
-| `examples/shortcuts.lunna0` | "at most", the sum from 1 to n, and powers, each with a quicker way |
-| `examples/library.lunna0` | facts of Lean's library, used to show that no list of payments goes over a limit |
-| `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
-| `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
+| `examples/shortcuts.lunna0` | "at most", the sum from 1 to n, and powers, each with a quicker way. It goes into the ledger of `division.lunna0`, after that one |
+| `examples/library.lunna0` | facts of Lean's library, used to show that no list of payments goes over a limit. It needs [Lean's files](#leans-libraries) |
+| `examples/payments_policy.lunna0` | rules for payments. `payments_attempt.lunna0` goes into the same ledger: of an agent's three plans, two break a rule and are refused |
+| `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction, only in the source |
 
 ## What an agent gets back
 
@@ -223,7 +346,8 @@ theorem swap (a b : Nat) : Eq (Nat.add a b) (Nat.add b a) := Nat.add_comm a b
 
 Say where the library's `.olean` files are, with `--library FOLDERS` or in the variable
 `LUNNA_LIBRARY`. For Lean itself that is its folder `lib/lean`, and each package has a
-`.lake/build/lib/lean`; a `:` stands between two folders. `lunna find Init Nat add_comm` shows
+`.lake/build/lib/lean`; a `:` stands between two folders. Without them, `lunna check` judges nothing in
+a file that imports, and ends with exit code 2. `lunna find Init Nat add_comm` shows
 the facts with these words in their name, among all that the module `Init` knows.
 
 - **It is judged, not believed.** The fact and all that it needs go through the kernel, now
@@ -282,87 +406,20 @@ once more, and the name that needed it gets another try.
 
 A name may take 500 million steps and a few gigabytes.
 
-## How it works
-
-| File | Job | Trusted for |
-|---|---|---|
-| `src/kernel.rs` | checks terms; nothing else can admit one | every proof |
-| `src/kernel/data.rs` | checks data types, also those that hold each other, and makes their recursors | every proof |
-| `src/kernel/record.rs` | parts of records, and when two records are equal | every proof |
-| `src/kernel/quotient.rs` | quotients, which compute like recursors | every proof |
-| `src/kernel/level.rs` | compares universe levels | every proof |
-| `src/kernel/once.rs` | keeps each term only once, so that nothing is worked out twice | every proof |
-| `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
-| `src/kernel/shortcut.rs` | which theorems count as shortcuts, and computing with them | every proof |
-| `src/kernel/text.rs` | text in quotes, and what it needs to have a type | every proof |
-| `src/kernel/fill.rs` | works out what was left out | nothing: its answers are checked like any text |
-| `src/kernel/steps.rs`, `steps/` | writes a proof from steps; `auto.rs` searches, `simpler.rs` makes goals readable | nothing: the same |
-| `src/syntax.rs` | text to terms and back | what a statement says |
-| `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
-| `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
-| `src/ledger.rs` | the hash chain; replays it on each opening | the history |
-| `src/export.rs` | writes what is in force for another checker | nothing |
-| `src/library.rs` | reads Lean's `.olean` files | what a statement in a library says |
-| `src/shelf.rs` | brings library facts into a ledger, and finds the files that they need | that no axiom comes in unasked |
-| `library/lean.lunna0` | proves the quicker ways for Lean's arithmetic | nothing: the kernel checks it |
-
-Start with `infer` in the kernel: it is the whole logic, one rule for each kind of term.
-`check` compares the type found with the type wanted, and `equal` decides whether two
-types compute to the same thing.
-
-The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, universes
-with levels, definitions, quotients, and data types with parameters and indices, which may
-hold each other. Any two proofs of one statement are equal, so nothing can depend on which
-was given.
-
-Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
-that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
-doesn't mention it. `auto` never makes up data, so give it: `use Exists.intro 2`.
-
-## The second opinion
-
-`lunna export` prints everything in force, in a format that `src/export.rs` describes.
-`referee/Referee.lean` gives it to Lean's own kernel, and compares each recursor and its
-computation rules with the ones that Lean makes. What was imported, Lean has by itself, and it
-judges what was built on that.
-
-`referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
-alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
-Lean has one quotient, so only `quotient Quot by Eq` can be compared. Lean's kernel takes a
-text for a `String` without a look at what `String` is, since its own library declares it.
-Here anyone can, so Lunna 0 looks, and `tests/texts.rs` checks that it does.
-
-`referee/shortcuts.lunna0` has shortcuts, and theorems that are true and look like one, but
-would make the kernel compute something false. Lean gets both as theorems, and then judges
-what the functions give for random numbers.
-
-`referee/traps.lunna0` has false claims, each right after something true that looks the same.
-A kernel that remembers too much of what it has seen would let them in.
-
-The last run had no alarm in 400,000 random declarations. An earlier one found a real
-mistake: a constructor could return `T y` instead of `T x` when x and y were proofs. On a
-few data types that Lunna 0 refuses, Lean's kernel never ends. After five seconds the referee
-counts these as "gave up" and goes on.
-
-`referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
-at a time and takes back what is refused. Lean agreed with all 1,975 proofs that this found.
-
-`referee/planted.py` checks that silence means something. It plants 100 bugs in copies of
-the kernel: 73 raise an alarm, 8 show because true things are refused, and 19 are stopped
-by another check. The ten in `fill.rs` and the steps let nothing false in.
-
-Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`
-are equal levels. The referee tries the numbers 0 to 3 before it counts such a case as fine.
-
 ## Approvals
 
-1. `lunna request NAME` writes `NAME.request`: the policy, the statement and the
-   fingerprints of the files.
+1. `lunna request NAME` writes `NAME.request`: the policy, the statement, the fingerprints of the
+   files, and a round, which counts how often a change has ended an approval.
 2. The key's holder reads it and signs it: `ssh-keygen -Y sign -n lunna0 -f KEY NAME.request`.
 3. `lunna approve NAME` checks `NAME.request.sig` and records it.
 
-A signature counts for one policy, one version of the files, and once: after a change, going
-back to the old version needs a new one. Every replay checks it again.
+A signature counts for one policy and one version of the files, and in one ledger only once: after a
+change, going back to the old version needs a new one. Every replay checks it again.
+
+An agent that can write the ledger can put back an older copy of it, where an older signature still
+counts. If only the version that you signed last may count, note the `head` that `lunna replay` prints
+after the approval, and ask `lunna replay --anchor HEAD` before you act.
+[database-change](usecases/database-change/README.md) does it like that.
 
 A signature is worth as much as its key is safe. Keep the key where the agent can't use it:
 on another machine, or on a hardware key that needs a touch. An `ssh-agent` that the agent
@@ -372,30 +429,74 @@ can reach will sign for it. The holder approves fingerprints, so they should run
 ## Files and folders
 
 Commands run in the ledger's folder, and paths count from there. A path can be a folder,
-which covers everything in it, except that links inside are not followed. Leave out the
+which covers everything in it, except that links inside are not followed. With anything but files,
+folders and links in it, such as a pipe, it can't be read, and no pass about it counts. Leave out the
 folder that holds the ledger itself, since each record changes it.
+
+## Keeping a ledger
+
+**After a crash or on a full disk**, the last record can be cut off. Then every command refuses the
+ledger, until `lunna repair` takes this unfinished line away. The file as it was stays next to it,
+as `lunna.ledger.cut`. What was going on at that moment is not recorded, so do it again. If the line
+lacks nothing but its end, the record stays. A history that was edited is not repaired.
+
+**A new version of Lunna** opens only its own ledgers. In the folder of the old one, rename it and
+carry it over. The new one has to be in the same folder, for the same files.
+
+```sh
+mv lunna.ledger old.ledger
+lunna carry old.ledger
+```
+
+This judges every input again and writes a new `lunna.ledger`. The old file stays as it is. No
+command runs again: a run counts as it was recorded. There is one line for each verdict that
+differs, and the exit code is 0 only if there is none.
+
+- **The anchor is a new one**, since the version is part of every record. Compare `old_anchor` in
+  the last line with the one that you noted, and then note the new `anchor`.
+- **Approvals have to be signed again.** A signature names the policy by its anchor, so the old one
+  is now a `bad-signature`, and the proofs that rest on it fall with it.
+- **Imports need the library's files**, as they do whenever a ledger is opened.
+- **From 0.19.0 or older, folders seem to have changed**, since their fingerprints are made in another
+  way now. A pass about a folder needs a new run. Where the policy pins a folder, no run counts any
+  more, so start a new ledger instead of carrying the old one over.
+
+**Each command judges the whole ledger again**, so a long one gets slow:
+
+| Records | Size | Time to open |
+|---|---|---|
+| 100 | 0.2 MB | 0.014 s |
+| 1,000 | 1.9 MB | 0.12 s |
+| 10,000 | 19 MB | 1.2 s |
+
+Here a third of the records are small theorems, a third are refused ones, and a third are failed
+runs with a log of 4,000 characters, on a machine with 4 processors at 2.1 GHz. Larger proofs and
+imports take longer. To measure it again:
+`cargo test --release --test upkeep opening_time -- --ignored --nocapture`
 
 ## What it does not promise
 
 - **A passing command is not a proof.** Pin the files that decide the result with `using`,
   or an agent can make the test pass by editing it. Only the files you list are pinned,
-  not the helpers they load or the tools they call. They are compared before and after
-  the run, so a file that is swapped and put back while it runs goes unseen.
-- **Evidence expires only for what you list.** With `about`, a changed file ends the pass
-  and takes back every proof that rests on it. Without it, a pass counts forever. `check`,
+  not the helpers they load or the tools they call. With `python3 -m unittest`, for example, a file
+  `unittest.py` that the agent adds runs in place of the real one; `python3 -I` prevents that.
+  Pinned files are compared before and after the run, so a file that is swapped and put back while
+  it runs goes unseen.
+- **Evidence expires only for what you list.** When a file after `using` or `about` changes, the pass
+  ends, and every proof that rests on it is taken back. With neither, a pass counts forever. `check`,
   `run` and `status` look at the files when they are called, and nothing watches them in
   between, so ask `status` right before you act on an answer. `replay` judges the
   history only, and doesn't look at the files.
 - **The ledger shows edits, but does not prevent a rewrite.** Someone who can write the
-  file can build a new history. Keep the `anchor` that `seal` prints somewhere else, and
-  check with `lunna replay --anchor HASH`.
+  file can build a new history. `lunna replay --anchor HASH` with the anchor that you kept shows it if
+  what came before the seal is another one. What can happen after the seal, and what helps against it,
+  is in [connect](connect/README.md#what-it-does-not-do).
 - **`--actor` is a label**, not a login. Use `approval` where it matters who said yes.
 - **An agent that can replace the `lunna` program can make it say anything.** Before you act
   on an answer, get it from a copy that the agent can't write to.
 - **Logs are stored as they are**, up to 4,000 characters, secrets included.
-- **The kernel is not proved correct.** It is tested and compared, as above. Random tests
+- **The kernel is not proved correct.** It is tested, and compared with Lean's kernel. Random tests
   find common mistakes, not every mistake.
-- **Opening a ledger re-judges all of it**, so a very long history will get slow.
 
 ## Independence
 

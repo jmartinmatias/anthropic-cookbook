@@ -7,6 +7,7 @@ use lunna::ledger::Ledger;
 use lunna::library::{Fate, Loader};
 use lunna::shelf::Search;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const START: u64 = 0x10000;
 /// An object without fields is just its number: `0` for the empty name, level 0 and [].
@@ -117,8 +118,11 @@ fn anything(f: &mut File) -> u64 {
     f.all(prop, p0)
 }
 
+/// A new one at each call, since the tests run at the same time.
 fn folder(test: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("lunna-library-{test}-{}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("lunna-library-{test}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }
@@ -131,8 +135,9 @@ fn read(test: &str, bytes: &[u8], names: &[&str]) -> Result<Vec<String>, String>
     let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     with_stack(move || {
         let mut l = Loader::new(vec![folder.clone()]);
-        l.load("M", &mut |_, _, _| {})?;
+        let done = l.load("M", &mut |_, _, _| {});
         std::fs::remove_dir_all(folder).unwrap();
+        done?;
         Ok(names.iter().map(|n| match l.fates.get(&**n) {
             Some(Fate::Admitted) => "admitted".to_string(),
             Some(Fate::Refused(code)) => code.to_string(),
@@ -356,7 +361,7 @@ fn an_endless_or_very_deep_file_ends() {
 #[test]
 fn a_file_of_another_kind_is_told_apart() {
     assert!(read("other", &[b'x'; 200], &[]).unwrap_err().contains("no .olean file"));
-    let mut l = Loader::new(vec![folder("missing")]);
+    let mut l = Loader::new(vec![std::env::temp_dir()]);
     assert!(l.load("Not.There", &mut |_, _, _| {}).unwrap_err().contains("no module `Not.There`"));
 }
 

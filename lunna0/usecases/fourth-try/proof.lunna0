@@ -1,0 +1,1 @@
+theorem all_tests_pass : Tested := tests

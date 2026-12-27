@@ -2,3 +2,6 @@ target/
 *.ledger
 *.request
 *.request.sig
+dist/
+*.cut
+*.part

@@ -1,0 +1,1 @@
+theorem change_may_run : May_run := rule rehearsed yes

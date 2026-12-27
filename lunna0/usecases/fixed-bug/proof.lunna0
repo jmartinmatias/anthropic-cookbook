@@ -1,0 +1,1 @@
+theorem bug_is_fixed : Fixed := rule red green old

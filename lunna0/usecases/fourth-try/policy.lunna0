@@ -1,0 +1,3 @@
+axiom Tested : Prop
+evidence tests : Tested by "python3 -B -I test.py" using "test.py" about "code"
+goal all_tests_pass : Tested

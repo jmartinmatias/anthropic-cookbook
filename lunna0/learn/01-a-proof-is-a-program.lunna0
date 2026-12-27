@@ -1,7 +1,12 @@
 -- Lesson 1: a proof is a program.
 --
+-- Check this file as often as you like:
+--   lunna check learn/01-a-proof-is-a-program.lunna0 --ledger /tmp/learn.ledger
+--
+-- `Prop` is the type of statements, so `(P : Prop) -> ...` reads "for each statement P, ...".
 -- `P -> Q` reads "if P then Q". A proof of it is a function: give it a proof
--- of P, and it gives back a proof of Q.
+-- of P, and it gives back a proof of Q. `fun (p : P) => ...` is a function that
+-- takes p, a proof of P. `f p` gives p to the function f.
 
 -- "If P, then P." Take the proof p, hand it back.
 theorem same : (P : Prop) -> P -> P :=
@@ -13,6 +18,6 @@ theorem use : (P Q : Prop) -> P -> (P -> Q) -> Q :=
   fun (P Q : Prop) (p : P) (f : P -> Q) => f p
 
 -- Your turn: "if P gives Q, and Q gives R, then P gives R."
--- Replace ?answer. You have p, f and g, and you need a proof of R.
+-- Replace ?answer, which is a hole. You have p, f and g, and you need a proof of R.
 theorem chain : (P Q R : Prop) -> (P -> Q) -> (Q -> R) -> P -> R :=
   fun (P Q R : Prop) (f : P -> Q) (g : Q -> R) (p : P) => ?answer

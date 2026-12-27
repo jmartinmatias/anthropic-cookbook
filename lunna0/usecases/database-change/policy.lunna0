@@ -1,0 +1,12 @@
+-- When a change to the live database may run. run.sh puts the boss's public key in.
+-- copy.db is pinned too: on an empty copy nothing could get lost.
+axiom Rehearsed : Prop
+axiom Signed : Prop
+axiom May_run : Prop
+axiom rule : Rehearsed -> Signed -> May_run
+
+evidence rehearsed : Rehearsed by "python3 -B -I rehearse.py"
+  using "rehearse.py" "copy.db" about "up.sql" "down.sql"
+approval yes : Signed by "PUBLIC KEY" about "up.sql" "down.sql"
+
+goal change_may_run : May_run

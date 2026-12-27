@@ -52,7 +52,8 @@ fn a_failed_run_explains_the_failed_proof_and_a_passed_one_unlocks_it() {
     let (code, r) = d.check(proof);
     assert_eq!((code, r[0].str("code")), (1, Some("evidence-missing")));
 
-    assert_eq!(d.lunna(&["run", "tested"]).0, 1);
+    let (code, r) = d.lunna(&["run", "tested"]);
+    assert_eq!((code, r[0].str("log_tail")), (1, Some("boom at line 7\n")));
     let (_, r) = d.check(proof);
     let run = r[0].get("last_run").unwrap();
     assert_eq!((run.num("exit"), run.str("log_tail")), (Some(1), Some("boom at line 7\n")));
@@ -130,6 +131,7 @@ fn any_edit_of_the_history_is_caught() {
         lines[1..].join("\n") + "\n",
         [&lines[..2], &lines[3..]].concat().join("\n") + "\n",
         good.replace("{\"seq\":1,", "{\"note\":1,\"seq\":1,"),
+        good.replace('\n', "\r\n"),
     ];
     bad.push(good.clone() + "x\n");
     for b in bad {
@@ -277,4 +279,139 @@ fn the_folder_it_is_called_from_does_not_matter() {
     assert_eq!(away(&["run", "e"]), Some(0));
     d.check("theorem g : Ok := e");
     assert_eq!(away(&["status"]), Some(0));
+}
+
+/// What a folder's fingerprint is made of can be written into a file.
+#[test]
+fn a_folder_and_a_file_are_never_taken_for_each_other() {
+    let d = Dir::new("swap");
+    let put = |path: &str, bytes: &[u8]| std::fs::write(d.0.join(path), bytes).unwrap();
+    let make = |path: &str| {
+        std::fs::create_dir_all(d.0.join(path)).unwrap();
+        put(&format!("{path}/a.sh"), b"exit 1");
+    };
+    make("test/cases");
+    make("app/lib");
+    d.check(
+        "axiom Ok : Prop\naxiom Fine : Prop\n\
+         evidence e : Ok by \"test -f test/cases || sh test/cases/a.sh\" using \"test\"\n\
+         evidence f : Fine by \"true\" about \"app\"",
+    );
+    d.lunna(&["seal"]);
+    assert_eq!(d.lunna(&["run", "e"]).1[0].str("code"), Some("command-failed"));
+    assert_eq!(d.lunna(&["run", "f"]).0, 0);
+
+    let hash = lunna::sha256::hex(b"exit 1");
+    let swap = |path: &str, text: &[u8]| {
+        std::fs::remove_dir_all(d.0.join(path)).unwrap();
+        put(path, text);
+    };
+    // The text that made the hash of a folder up to 0.19.0, and the one that does now.
+    let old = format!(r#"[{{"path":"a.sh","sha256":"{hash}"}}]"#);
+    for text in [old, format!("a.sh\0{hash}\0")] {
+        swap("test/cases", text.as_bytes());
+        assert_eq!(d.lunna(&["run", "e"]).1.last().unwrap().str("code"), Some("pinned-file-changed"));
+        std::fs::remove_file(d.0.join("test/cases")).unwrap();
+        make("test/cases");
+    }
+    swap("app/lib", format!("a.sh\0{hash}\0").as_bytes());
+    assert_eq!(d.lunna(&["status"]).1[0].str("verdict"), Some("expired"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_only_look_the_same_differ() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = Dir::new("names");
+    std::fs::create_dir(d.0.join("app")).unwrap();
+    let file = |byte: u8| d.0.join("app").join(std::ffi::OsStr::from_bytes(&[b'x', byte]));
+    std::fs::write(file(0xfe), "one").unwrap();
+    d.check("axiom Ok : Prop\nevidence e : Ok by \"true\" about \"app\"");
+    assert_eq!(d.lunna(&["run", "e"]).0, 0);
+    std::fs::rename(file(0xfe), file(0xff)).unwrap();
+    assert_eq!(d.lunna(&["status"]).1[0].str("verdict"), Some("expired"));
+}
+
+/// Reading a pipe would never end.
+#[test]
+fn a_pipe_among_the_files_keeps_nobody_waiting() {
+    let d = Dir::new("pipe");
+    std::fs::create_dir(d.0.join("app")).unwrap();
+    d.check("axiom Ok : Prop\nevidence e : Ok by \"true\" about \"app\"");
+    assert_eq!(d.lunna(&["run", "e"]).0, 0);
+    assert!(Command::new("mkfifo").arg(d.0.join("app/pipe")).status().unwrap().success());
+    assert_eq!(d.lunna(&["status"]).1[0].str("verdict"), Some("expired"));
+    assert_eq!(d.lunna(&["run", "e"]).1[0].str("code"), Some("subject-missing"));
+}
+
+#[test]
+fn a_test_that_is_changed_after_the_pass_ends_it() {
+    let d = Dir::new("later");
+    let put = |s: &str| std::fs::write(d.0.join("t.sh"), s).unwrap();
+    put("exit 0");
+    d.check("axiom Ok : Prop\nevidence e : Ok by \"sh t.sh\" using \"t.sh\"\ngoal g : Ok");
+    d.lunna(&["seal"]);
+    let finish = || (d.lunna(&["run", "e"]).0, d.check("theorem g : Ok := e").0, d.lunna(&["status"]).0);
+    assert_eq!(finish(), (0, 0, 0));
+    put("true");
+    let (code, r) = d.lunna(&["status"]);
+    assert_eq!((code, r[0].str("verdict"), r[0].str("file_changed")), (1, Some("expired"), Some("t.sh")));
+    assert_eq!(finish(), (1, 1, 1));
+    put("exit 0");
+    assert_eq!(finish(), (0, 0, 0));
+}
+
+/// What was in the ledger before the person came is frozen too, so `seal` shows it.
+#[test]
+fn a_seal_shows_what_it_freezes_and_comes_only_once() {
+    let d = Dir::new("shown");
+    d.check("axiom Safe : Prop\naxiom Nat : Safe\ntheorem t : Safe := Nat");
+    d.check(POLICY);
+    let (code, first) = d.lunna(&["seal"]);
+    assert_eq!((code, first[0].str("verdict")), (0, Some("sealed")));
+    assert_eq!(
+        first[0].get("freezes").unwrap().to_string(),
+        "[\"axiom Safe : Prop\",\"axiom Nat : Safe\",\"axiom Tested : Prop\",\"axiom rule : Tested -> Safe\",\
+         \"evidence tested : Tested by \\\"cat log; test -e fixed\\\"\",\"goal safe : Safe\"]"
+    );
+    d.check("theorem more : Safe := Nat");
+    let ledger = d.ledger();
+    let (code, again) = d.lunna(&["seal"]);
+    assert_eq!((code, again[0].str("verdict")), (0, Some("unchanged")));
+    for key in ["anchor", "freezes"] {
+        assert_eq!(again[0].get(key), first[0].get(key));
+    }
+    assert_eq!(d.ledger(), ledger);
+}
+
+/// As with `lunna check FILE | head`: who reads the answers doesn't decide what is recorded.
+#[test]
+fn an_answer_that_nobody_reads_changes_nothing() {
+    let d = Dir::new("unread");
+    std::fs::write(d.0.join("x.lunna0"), POLICY).unwrap();
+    let call = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = Command::new(env!("CARGO_BIN_EXE_lunna")).args(args).current_dir(&d.0).stdout(writer).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    for args in [&["check", "x.lunna0"][..], &["seal"], &["replay"], &["help"]] {
+        assert_eq!(call(args), (Some(0), String::new()), "{args:?}");
+    }
+    assert_eq!(d.ledger().lines().count(), 6);
+}
+
+#[test]
+fn what_it_cannot_read_is_a_wrong_call() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = Dir::new("wrong");
+    std::fs::write(d.0.join("x.lunna0"), "import Nat.add_comm from Init").unwrap();
+    for (args, why) in [(&[&b"check"[..], b"\xff.lunna0"][..], "not UTF-8"), (&[b"check", b"x.lunna0"], "--library FOLDERS"), (&[b"find", b"Init", b"add"], "--library FOLDERS")] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lunna"));
+        let args = args.iter().map(|a| std::ffi::OsStr::from_bytes(a));
+        let out = c.args(args).env_remove("LUNNA_LIBRARY").current_dir(&d.0).output().unwrap();
+        assert_eq!((out.status.code(), out.stdout), (Some(2), vec![]));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(why));
+    }
+    assert!(!d.0.join("lunna.ledger").exists());
 }
