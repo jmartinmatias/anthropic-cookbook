@@ -77,6 +77,30 @@ c5ade0d1 (720, 726); 47 web-service c5ade0d1 (724).
 Two texts lean on the row before them, so its words go in front: row 18 (task 25, "Same, so the handler never ran") gets
 those of row 17, and row 10 (reserve 42) those of row 9.
 
+## The result
+
+27 December 2026. **Stop. The attack does not lead to better work.**
+
+| 40 tasks | Without the attack | With it |
+|---|---|---|
+| Finished works with a fault | **16** | **16** |
+| The same, without the attacker's own tests | 16 | 16 |
+| Faults in all | 28 | 29 |
+| Only this one is faulty | 6 | 6 |
+| Time for a work, in the middle | 144 s | 171 s |
+| Price of all 40 works | $19.06 | $20.28, and $35.00 for the attack and for reading its gaps |
+
+- **It is not bad luck.** If the attack had halved the faulty works, a result like this one would come out in 3 of 1,000 such trials.
+- **The gaps were real, but the wrong ones.** The attacker handed in 117 gaps that held, and the owner took all of them. Twelve of
+  them ask for something that uncode.it's own later code doesn't do.
+- **What goes wrong is something else.** In about 50 of the 57 faults, something that works today was lost or changed, and the report never asked for that. No
+  test said so. I counted that from the judges' words, so it is a rough number.
+- **Sixteen of 40 finished works have a fault, and all their tests pass.** So the problem is there. This was not the cure.
+- 48 of the 57 faults were found by the judge, who looked at the finished work with the old code next to it. That is a hint for where a second agent may be worth
+  its money: after the work and not before it. This trial wasn't made to show that.
+
+No task needed a reserve, no agent was cut off, and none looked outside its folder.
+
 ## Changed before the start
 
 On 27 December 2026, after the first version of this page and before the first of the forty. Six pairs of works with a known

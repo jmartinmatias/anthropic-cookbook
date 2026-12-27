@@ -59,4 +59,33 @@ wrong versions is worth it before anyone proves it.
 
 ## What came out
 
-Nothing yet.
+27 December 2026. **Ten of ten are proved.** So stage 2 is reached, by the rule above.
+
+| | Seconds | Dollars | Lines of proof | Times it was checked |
+|---|---|---|---|---|
+| 1 `skip` | 29 | 0.28 | 65 | 1 |
+| 2 `take_while` | 30 | 0.28 | 93 | 0 |
+| 3 `_distinct` | 43 | 0.34 | 183 | 0 |
+| 4 `_tally` | 47 | 0.37 | 156 | 3 |
+| 5 `batch` | 64 | 0.45 | 222 | 1 |
+| 6 `windowed` | 74 | 0.52 | 245 | 1 |
+| 7 `batch` of `transformer` | 114 | 0.68 | 315 | 0 |
+| 8 `chunk_by` | 44 | 0.39 | 135 | 0 |
+| 9 `joined` | 89 | 0.55 | 232 | 4 |
+| 10 `_match_parts` | 79 | 0.52 | 321 | 3 |
+| **All** | five and a half minutes, two at a time | **4.36** | 1,967 | |
+
+- **Checked twice.** Lunna judged the proofs with my own copies of the promises, and then Lean's own kernel judged them as well. It accepts
+  all ten. `sh check.sh` judges them again in a second.
+- **No agent looked outside its folder**, and none said that a promise was false.
+- **What this doesn't show.** The proofs found no mistake, since there was none, and the tests had said so before. What is proved is the
+  definition that I wrote by hand. The functions are small, with 99 lines together, and nothing in them happens at the same time as something else.
+- **So the proving is no longer the hard part.** What took the work was to write down the function and to say what is right. One of my ten
+  promises was too weak, and two were missing a case.
+
+**What held the agents up**, in their own words, and nearly all said the same:
+
+1. `split` on a condition doesn't keep what it was split on. They all built that by hand. They want `split t with h`.
+2. `rewrite` doesn't find what is only the same after computing.
+3. Small things: several steps in a nested `by` and levels like `{u, v}` aren't explained in the README, and the same small facts about equality have to be
+   proved anew each time.

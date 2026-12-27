@@ -1,0 +1,315 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem flip {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+theorem same {A B : Type} (f : A -> B) {a b : A} (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  use Eq.refl
+theorem no_or_yes (b : Bool) : Or (Eq b Bool.yes) (Eq b Bool.no) := by
+  split b
+  | no use Or.right Eq.refl
+  | yes use Or.left Eq.refl
+
+-- numbers
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem add_comm (m n : Nat) : Eq (add m n) (add n m) := by
+  split n
+  | zero auto zero_add
+  | succ k ih auto succ_add
+theorem add_assoc (a b c : Nat) : Eq (add (add a b) c) (add a (add b c)) := by
+  split c auto auto
+theorem zero_sub (n : Nat) : Eq (sub 0 n) 0 := by
+  split n auto auto
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+theorem sub_of_sum (m n : Nat) : Eq (sub (add m n) m) n := by
+  split m
+  | zero auto zero_add
+  | succ k ih
+    rewrite succ_add
+    use chain (sub_succ _ k) ih
+theorem sub_add (a b c : Nat) : Eq (sub a (add b c)) (sub (sub a b) c) := by
+  split c auto auto
+theorem add_sub_add (a b c : Nat) : Eq (sub (add a c) (add b c)) (sub a b) := by
+  split c
+  | zero auto
+  | succ c ih use chain (sub_succ (add a c) (add b c)) ih
+theorem succ_mul (m n : Nat) : Eq (mul (Nat.succ m) n) (add (mul m n) n) := by
+  split n
+  | zero auto
+  | succ n ih
+    have f : Eq (add (add (mul m n) n) m) (add (add (mul m n) m) n)
+    | f
+      rewrite add_assoc
+      rewrite add_comm n m
+      use flip (add_assoc _ m n)
+    use same Nat.succ (chain (same (fun x => add x m) ih) f)
+theorem zero_mul (n : Nat) : Eq (mul 0 n) 0 := by
+  split n auto auto
+theorem no_is_not_yes (P : Prop) (h : Eq Bool.no Bool.yes) : P :=
+  Eq.rec Bool Bool.no (fun (b : Bool) _ => Bool.rec (fun _ => Prop) (Eq 0 0) P b) Eq.refl Bool.yes h
+theorem less_succ (i n : Nat) : Eq (less (Nat.succ i) (Nat.succ n)) (less i n) := by
+  use same is_zero (sub_succ (Nat.succ i) n)
+theorem zero_less (n : Nat) : Eq (less 0 (Nat.succ n)) Bool.yes := by
+  use chain (same is_zero (sub_succ 0 n)) (same is_zero (zero_sub n))
+theorem not_less (i : Nat) : (n : Nat) -> Eq (less i n) Bool.no -> Eq (sub n i) 0 := by
+  split i
+  | zero
+    take n
+    split n
+    | zero
+      take h
+      use Eq.refl
+    | succ n
+      take h
+      use no_is_not_yes _ (chain (flip h) (zero_less n))
+  | succ i ih
+    take n
+    split n
+    | zero
+      take h
+      use zero_sub (Nat.succ i)
+    | succ n
+      take h
+      use chain (sub_succ n i) (ih n (chain (flip (less_succ i n)) h))
+theorem is_less (i : Nat) : (n : Nat) -> Eq (less i n) Bool.yes -> Exists (fun d => Eq n (add i (Nat.succ d))) := by
+  split i
+  | zero
+    take n
+    split n
+    | zero
+      take h
+      use no_is_not_yes _ h
+    | succ n
+      take h
+      use Exists.intro n (flip (zero_add (Nat.succ n)))
+  | succ i ih
+    take n
+    split n
+    | zero
+      take h
+      have e : Eq (less (Nat.succ i) 0) Bool.no
+      | e use Eq.refl
+      use no_is_not_yes _ (chain (flip e) h)
+    | succ n
+      take h
+      split ih n (chain (flip (less_succ i n)) h)
+      | intro d g
+        use Exists.intro d (chain (same Nat.succ g) (flip (succ_add i (Nat.succ d))))
+
+-- lists
+theorem append_nil {A : Type} (xs : List A) : Eq (append xs List.nil) xs := by
+  split xs auto auto
+theorem append_assoc {A : Type} (xs ys zs : List A) : Eq (append (append xs ys) zs) (append xs (append ys zs)) := by
+  split xs auto auto
+theorem map_append {A B : Type} (f : A -> B) (xs ys : List A) : Eq (map f (append xs ys)) (append (map f xs) (map f ys)) := by
+  split xs auto auto
+theorem len_map {A B : Type} (f : A -> B) (xs : List A) : Eq (len (map f xs)) (len xs) := by
+  split xs auto auto
+theorem drop_nil {A : Type} (n : Nat) : Eq (drop n (@List.nil A)) List.nil := by
+  split n auto auto
+theorem drop_add {A : Type} (i j : Nat) : (xs : List A) -> Eq (drop (add i j) xs) (drop j (drop i xs)) := by
+  split i
+  | zero
+    take xs
+    rewrite zero_add
+    use Eq.refl
+  | succ i ih
+    take xs
+    rewrite succ_add
+    split xs
+    | nil use flip (drop_nil j)
+    | cons x xs use ih xs
+theorem drop_all {A : Type} (i : Nat) : (xs : List A) -> Eq (sub (len xs) i) 0 -> Eq (drop i xs) List.nil := by
+  split i
+  | zero
+    take xs
+    split xs
+    | nil
+      take h
+      use Eq.refl
+    | cons x xs
+      take h
+      use no_is_not_yes _ (same is_zero h)
+  | succ i ih
+    take xs
+    split xs
+    | nil
+      take h
+      use Eq.refl
+    | cons x xs
+      take h
+      use ih xs (chain (flip (sub_succ (len xs) i)) h)
+theorem take_drop {A : Type} (n : Nat) : (xs : List A) -> Eq (append (take n xs) (drop n xs)) xs := by
+  split n
+  | zero
+    take xs
+    use Eq.refl
+  | succ n ih
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x xs
+      rewrite ih
+      use Eq.refl
+theorem slice_drop {A : Type} (xs : List A) (i s : Nat) : Eq (append (slice xs i (add i s)) (drop (add i s) xs)) (drop i xs) := by
+  have e : Eq (slice xs i (add i s)) (take (sub (add i s) i) (drop i xs))
+  | e use Eq.refl
+  rewrite e
+  rewrite sub_of_sum
+  rewrite drop_add
+  use take_drop
+
+-- loops that collect
+theorem loop_collects {A B : Type} (step : List B -> A -> List B) (g : A -> List B)
+    (h : (r : List B) -> (i : A) -> Eq (step r i) (append r (g i))) (is : List A) :
+    (r : List B) -> Eq (loop step r is) (append r (join (map g is))) := by
+  split is
+  | nil
+    take r
+    use flip (append_nil r)
+  | cons i is ih
+    take r
+    rewrite ih
+    rewrite h
+    use append_assoc
+theorem join_maps {A B C : Type} (f : B -> C) (g : A -> List B) (is : List A) :
+    Eq (join (map (fun i => map f (g i)) is)) (map f (join (map g is))) := by
+  split is
+  | nil use Eq.refl
+  | cons i is ih
+    rewrite ih
+    use flip (map_append f (g i) (join (map g is)))
+theorem join_singles {A B C : Type} (f : B -> C) (g : A -> B) (is : List A) :
+    Eq (join (map (fun i => List.cons (f (g i)) List.nil) is)) (map f (map g is)) := by
+  split is auto auto
+
+-- the batches
+def batches {A : Type} (xs : List A) (s : Nat) (is : List Nat) : List (List A) := map (fun i => slice xs i (add i s)) is
+theorem less_fuel (n i k r : Nat) (h : Eq (sub n (add i (Nat.succ r))) 0) : Eq (sub n (add (add i (Nat.succ k)) r)) 0 := by
+  have a : Eq (add (Nat.succ k) r) (add (Nat.succ r) k)
+  | a use chain (succ_add k r) (chain (same Nat.succ (add_comm k r)) (flip (succ_add r k)))
+  have e : Eq (add (add i (Nat.succ k)) r) (add (add i (Nat.succ r)) k)
+  | e use chain (add_assoc i (Nat.succ k) r) (chain (same (add i) a) (flip (add_assoc i (Nat.succ r) k)))
+  use chain (same (sub n) e) (chain (sub_add n (add i (Nat.succ r)) k) (chain (same (fun x => sub x k) h) (zero_sub k)))
+theorem batches_are_all {A : Type} (xs : List A) (k r : Nat) : (i : Nat) -> Eq (sub (len xs) (add i r)) 0 ->
+    Eq (join (batches xs (Nat.succ k) (range_in r i (len xs) (Nat.succ k)))) (drop i xs) := by
+  split r
+  | zero
+    take i h
+    use flip (drop_all i xs h)
+  | succ r ih
+    take i h
+    split no_or_yes (less i (len xs))
+    | left y
+      rewrite y
+      use chain (same (append (slice xs i (add i (Nat.succ k)))) (ih _ (less_fuel (len xs) i k r h))) (slice_drop xs i (Nat.succ k))
+    | right n
+      rewrite n
+      use flip (drop_all i xs (not_less i (len xs) n))
+theorem one_more_batch (n k i d l : Nat) (g : Eq n (add i (Nat.succ d)))
+    (h : Eq (sub (mul l (Nat.succ k)) (sub (add n k) (add i (Nat.succ k)))) 0) :
+    Eq (sub (mul (Nat.succ l) (Nat.succ k)) (sub (add n k) i)) 0 := by
+  have m : Eq (sub (add n k) i) (add d (Nat.succ k))
+  | m
+    use chain (same (fun x => sub (add x k) i) g) (chain (same (fun x => sub x i) (add_assoc i (Nat.succ d) k)) (chain (sub_of_sum i (add (Nat.succ d) k)) (succ_add d k)))
+  have r : Eq (sub (add n k) (add i (Nat.succ k))) d
+  | r
+    use chain (sub_add (add n k) i (Nat.succ k)) (chain (same (fun x => sub x (Nat.succ k)) m) (chain (same (fun x => sub x (Nat.succ k)) (add_comm d (Nat.succ k))) (sub_of_sum (Nat.succ k) d)))
+  use chain (same (fun x => sub x (sub (add n k) i)) (succ_mul l (Nat.succ k)))
+  use chain (same (fun x => sub (add (mul l (Nat.succ k)) (Nat.succ k)) x) m)
+  use chain (add_sub_add (mul l (Nat.succ k)) d (Nat.succ k))
+  use chain (same (fun x => sub (mul l (Nat.succ k)) x) (flip r)) h
+theorem none_is_not_too_many (k m : Nat) : Eq (sub (mul 0 (Nat.succ k)) m) 0 :=
+  chain (same (fun x => sub x m) (zero_mul (Nat.succ k))) (zero_sub m)
+theorem not_too_many (n k r : Nat) : (i : Nat) ->
+    Eq (sub (mul (len (range_in r i n (Nat.succ k))) (Nat.succ k)) (sub (add n k) i)) 0 := by
+  split r
+  | zero
+    take i
+    use none_is_not_too_many k
+  | succ r ih
+    take i
+    split no_or_yes (less i n)
+    | left y
+      rewrite y
+      split is_less i n y
+      | intro d g use one_more_batch n k i d (len (range_in r (add i (Nat.succ k)) n (Nat.succ k))) g (ih _)
+    | right no
+      rewrite no
+      use none_is_not_too_many k
+
+def step {A B : Type} (xs : List A) (s : Nat) (batch_fn : List A -> Out B) (results : List B) (i : Nat) : List B :=
+  Out.rec B (fun _ => List B) (fun result => append results result) (fun result => push results result) (batch_fn (slice xs i (add i s)))
+theorem in_batches_loops {A B : Type} (xs : List A) (k : Nat) (batch_fn : List A -> Out B) :
+    Eq (in_batches xs (Nat.succ k) batch_fn) (Result.value (loop (step xs (Nat.succ k) batch_fn) List.nil (range 0 (len xs) (Nat.succ k)))) := Eq.refl
+theorem all_joined {A : Type} (xs : List A) (k : Nat) :
+    Eq (join (batches xs (Nat.succ k) (range 0 (len xs) (Nat.succ k)))) xs := by
+  have fuel : Eq (sub (len xs) (add 0 (len xs))) 0
+  | fuel
+    rewrite zero_add
+    use sub_of_sum (len xs) 0
+  use batches_are_all xs k (len xs) 0 fuel
+
+theorem size_makes_no_difference : (A B : Type) -> (each : A -> B) -> (batch_fn : List A -> Out B) ->
+  ((xs : List A) -> Eq (batch_fn xs) (Out.list (map each xs))) -> (items : List A) -> (k : Nat) ->
+  Eq (in_batches items (Nat.succ k) batch_fn) (Result.value (map each items)) := by
+  take A B each batch_fn h items k
+  rewrite in_batches_loops
+  have s : (r : List B) -> (i : Nat) -> Eq (step items (Nat.succ k) batch_fn r i) (append r (map each (slice items i (add i (Nat.succ k)))))
+  | s
+    take r i
+    have e : Eq (step items (Nat.succ k) batch_fn r i) (Out.rec B (fun _ => List B) (fun result => append r result) (fun result => push r result) (batch_fn (slice items i (add i (Nat.succ k)))))
+    | e use Eq.refl
+    rewrite e
+    rewrite h
+    use Eq.refl
+  rewrite loop_collects _ (fun i => map each (slice items i (add i (Nat.succ k)))) s
+  rewrite join_maps each (fun i => slice items i (add i (Nat.succ k)))
+  have j : Eq (join (map (fun i => slice items i (add i (Nat.succ k))) (range 0 (len items) (Nat.succ k)))) items
+  | j use all_joined items k
+  rewrite j
+  use Eq.refl
+
+theorem one_for_each_batch : (A B : Type) -> (each : List A -> B) -> (batch_fn : List A -> Out B) ->
+  ((xs : List A) -> Eq (batch_fn xs) (Out.single (each xs))) -> (items : List A) -> (k : Nat) ->
+  Exists (fun (batches : List (List A)) => And (Eq (in_batches items (Nat.succ k) batch_fn) (Result.value (map each batches)))
+    (And (Eq (join batches) items) (Eq (at_most (mul (len batches) (Nat.succ k)) (add (len items) k)) Bool.yes))) := by
+  take A B each batch_fn h items k
+  use Exists.intro (batches items (Nat.succ k) (range 0 (len items) (Nat.succ k)))
+  have one : Eq (in_batches items (Nat.succ k) batch_fn) (Result.value (map each (batches items (Nat.succ k) (range 0 (len items) (Nat.succ k)))))
+  | one
+    rewrite in_batches_loops
+    have s : (r : List B) -> (i : Nat) -> Eq (step items (Nat.succ k) batch_fn r i) (append r (List.cons (each (slice items i (add i (Nat.succ k)))) List.nil))
+    | s
+      take r i
+      have e : Eq (step items (Nat.succ k) batch_fn r i) (Out.rec B (fun _ => List B) (fun result => append r result) (fun result => push r result) (batch_fn (slice items i (add i (Nat.succ k)))))
+      | e use Eq.refl
+      rewrite e
+      rewrite h
+      use Eq.refl
+    rewrite loop_collects _ (fun i => List.cons (each (slice items i (add i (Nat.succ k)))) List.nil) s
+    rewrite join_singles each (fun i => slice items i (add i (Nat.succ k)))
+    use Eq.refl
+  have few : Eq (at_most (mul (len (batches items (Nat.succ k) (range 0 (len items) (Nat.succ k)))) (Nat.succ k)) (add (len items) k)) Bool.yes
+  | few
+    have l : Eq (len (batches items (Nat.succ k) (range 0 (len items) (Nat.succ k)))) (len (range 0 (len items) (Nat.succ k)))
+    | l use len_map
+    rewrite l
+    have z : Eq (sub (mul (len (range 0 (len items) (Nat.succ k))) (Nat.succ k)) (add (len items) k)) 0
+    | z use not_too_many (len items) k (len items) 0
+    have e : Eq (at_most (mul (len (range 0 (len items) (Nat.succ k))) (Nat.succ k)) (add (len items) k)) (is_zero (sub (mul (len (range 0 (len items) (Nat.succ k))) (Nat.succ k)) (add (len items) k)))
+    | e use Eq.refl
+    rewrite e
+    rewrite z
+    use Eq.refl
+  use And.intro one (And.intro (all_joined items k) few)
+
+theorem in_batches_refuses_0 : (A B : Type) -> (items : List A) -> (batch_fn : List A -> Out B) -> Eq (in_batches items 0 batch_fn) Result.error := by
+  take A B items batch_fn
+  use Eq.refl

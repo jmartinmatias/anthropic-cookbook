@@ -1,0 +1,65 @@
+theorem cong {A B : Type} (f : A -> B) (a b : A) (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  use Eq.refl
+
+theorem zero_sub (n : Nat) : Eq (sub 0 n) 0 := by
+  split n
+  | zero use Eq.refl
+  | succ k ih use cong before (sub 0 k) 0 ih
+
+theorem succ_sub_succ (m n : Nat) : Eq (sub (Nat.succ m) (Nat.succ n)) (sub m n) := by
+  split n
+  | zero use Eq.refl
+  | succ k ih use cong before (sub (Nat.succ m) (Nat.succ k)) (sub m k) ih
+
+theorem at_most_zero (n : Nat) : Eq (at_most 0 n) Bool.yes :=
+  cong is_zero (sub 0 n) 0 (zero_sub n)
+
+theorem at_most_succ (m n : Nat) : Eq (at_most (Nat.succ m) (Nat.succ n)) (at_most m n) :=
+  cong is_zero (sub (Nat.succ m) (Nat.succ n)) (sub m n) (succ_sub_succ m n)
+
+theorem if_succ (c : Bool) (a b : Nat) : Eq (if c (Nat.succ a) (Nat.succ b)) (Nat.succ (if c a b)) := by
+  split c
+  | no use Eq.refl
+  | yes use Eq.refl
+
+theorem cons_eq {A : Type} (x : A) (xs ys : List A) (h : Eq xs ys) : Eq (List.cons x xs) (List.cons x ys) := by
+  rewrite h
+  use Eq.refl
+
+theorem succ_eq (a b : Nat) (h : Eq a b) : Eq (Nat.succ a) (Nat.succ b) := by
+  rewrite h
+  use Eq.refl
+
+theorem take_drop {A : Type} (n : Nat) : (xs : List A) -> Eq (append (take n xs) (drop n xs)) xs := by
+  split n
+  | zero
+    take xs
+    use Eq.refl
+  | succ k ih
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x rest use cons_eq x _ _ (ih rest)
+
+theorem len_take {A : Type} (n : Nat) : (xs : List A) -> Eq (len (take n xs)) (if (at_most n (len xs)) n (len xs)) := by
+  split n
+  | zero
+    take xs
+    rewrite at_most_zero
+    use Eq.refl
+  | succ k ih
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x rest
+      have h : Eq (len (take (Nat.succ k) (List.cons x rest))) (if (at_most (Nat.succ k) (Nat.succ (len rest))) (Nat.succ k) (Nat.succ (len rest)))
+      | h
+        rewrite at_most_succ
+        rewrite if_succ
+        use succ_eq _ _ (ih rest)
+      use h
+
+theorem skip_is_right : (A : Type) -> (items : List A) -> (n : Nat) ->
+  Exists (fun (front : List A) => And (Eq (append front (skip items n)) items) (Eq (len front) (if (at_most n (len items)) n (len items)))) :=
+  fun A items n => Exists.intro (take n items) (And.intro (take_drop n items) (len_take n items))

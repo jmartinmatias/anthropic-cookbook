@@ -117,6 +117,9 @@ Name each evidence of your policy in place of `tests`.
 
 ## Before the seal: attack the tests
 
+**Not recommended any more.** It finds real gaps, but in [a trial with 40 tasks](../tests/uncode/better.md#the-result) the finished work was not better
+for it: 16 of 40 had a fault with it, and 16 of 40 without. It is still here for whoever wants to know what their tests miss.
+
 A seal keeps the tests as they are, with their gaps. So let a second agent look for the gaps first. It writes a
 wrong solution that passes all tests, and a new test that stops it.
 

@@ -1,0 +1,222 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem cong {u, v} {A : Sort u} {B : Sort v} (f : A -> B) {a b : A} (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  use Eq.refl
+theorem turn {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+def IsNo (b : Bool) : Prop := Bool.rec (fun _ => Prop) (Eq 0 0) False b
+theorem no_is_yes (h : Eq Bool.no Bool.yes) (P : Prop) : P := by
+  have f : False
+  | f
+    have g : IsNo Bool.yes
+    | g
+      rewrite <- h
+      use @Eq.refl Nat 0
+    use g
+  split f
+
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+theorem sub_of_sum (m n : Nat) : Eq (sub (add m n) m) n := by
+  split m
+  | zero auto zero_add
+  | succ k ih
+    rewrite succ_add
+    use chain (sub_succ _ k) ih
+theorem nothing_minus (n : Nat) : Eq (sub 0 n) 0 := by
+  split n auto auto
+theorem sub_self (n : Nat) : Eq (sub n n) 0 := by
+  split n
+  | zero auto
+  | succ k ih use chain (sub_succ k k) ih
+theorem sub_before (a r : Nat) : Eq (sub a r) (before (sub (Nat.succ a) r)) := by
+  split r
+  | zero auto
+  | succ k ih use cong before ih
+theorem before_zero (n : Nat) : Eq (is_zero n) Bool.yes -> Eq (is_zero (before n)) Bool.yes := by
+  split n
+  | zero
+    take h
+    use h
+  | succ k ih
+    take h
+    use no_is_yes h
+theorem at_most_less (a r : Nat) (h : Eq (at_most (Nat.succ a) r) Bool.yes) : Eq (at_most a r) Bool.yes :=
+  chain (cong is_zero (sub_before a r)) (before_zero _ h)
+theorem at_most_succ (a b : Nat) : Eq (at_most (Nat.succ a) (Nat.succ b)) (at_most a b) := cong is_zero (sub_succ a b)
+theorem at_most_zero (n : Nat) : Eq (at_most 0 n) Bool.yes := cong is_zero (nothing_minus n)
+theorem at_most_self (n : Nat) : Eq (at_most n n) Bool.yes := cong is_zero (sub_self n)
+
+theorem drop_nil {A : Type} (n : Nat) : Eq (@drop A n List.nil) List.nil := by
+  split n auto auto
+theorem take_nil {A : Type} (n : Nat) : Eq (@take A n List.nil) List.nil := by
+  split n auto auto
+theorem drop_add {A : Type} (i n : Nat) : (xs : List A) -> Eq (drop (add i n) xs) (drop n (drop i xs)) := by
+  split i
+  | zero
+    take xs
+    rewrite zero_add
+    use Eq.refl
+  | succ i ih
+    take xs
+    rewrite succ_add
+    split xs
+    | nil
+      use chain (drop_nil (Nat.succ (add i n))) ?s
+      rewrite drop_nil
+      use Eq.refl
+    | cons x t _ use ih t
+theorem take_drop {A : Type} (n : Nat) : (xs : List A) -> Eq (append (take n xs) (drop n xs)) xs := by
+  split n
+  | zero
+    take xs
+    use Eq.refl
+  | succ n ih
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x t _ use cong (List.cons x) (ih t)
+theorem take_at_most {A : Type} (n : Nat) : (xs : List A) -> Eq (at_most (len (take n xs)) n) Bool.yes := by
+  split n
+  | zero
+    take xs
+    use Eq.refl
+  | succ n ih
+    take xs
+    split xs
+    | nil use at_most_zero
+    | cons x t _ use chain (at_most_succ _ n) (ih t)
+theorem last_or_full {A : Type} (n : Nat) : (xs : List A) -> Or (Eq (drop n xs) List.nil) (Eq (len (take n xs)) n) := by
+  split n
+  | zero
+    take xs
+    use Or.right Eq.refl
+  | succ n ih
+    take xs
+    split xs
+    | nil use Or.left Eq.refl
+    | cons x t _
+      split ih t
+      | left h use Or.left h
+      | right h use Or.right (cong Nat.succ h)
+theorem drop_at_most {A : Type} (r n : Nat) : (xs : List A) -> Eq (at_most (len xs) r) Bool.yes -> Eq (at_most (len (drop n xs)) r) Bool.yes := by
+  split n
+  | zero
+    take xs h
+    use h
+  | succ n ih
+    take xs
+    split xs
+    | nil
+      take h
+      use h
+    | cons x t _
+      take h
+      use ih t (at_most_less _ r h)
+
+def some_left {A : Type} (xs : List A) : Bool := List.rec A (fun _ => Bool) Bool.no (fun _ _ _ => Bool.yes) xs
+theorem less_drop {A : Type} (i : Nat) : (xs : List A) -> Eq (less i (len xs)) (some_left (drop i xs)) := by
+  split i
+  | zero
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x t _ use chain (at_most_succ 0 (len t)) (at_most_zero _)
+  | succ i ih
+    take xs
+    split xs
+    | nil use Eq.refl
+    | cons x t _ use chain (at_most_succ (Nat.succ i) (len t)) (ih t)
+
+-- The same batches, cut from what is left and without positions
+def chunks {A : Type} (size r : Nat) (xs : List A) : List (List A) :=
+  Nat.rec (fun _ => List A -> List (List A)) (fun _ => List.nil)
+    (fun _ later xs => if (some_left xs) (List.cons (take size xs) (later (drop size xs))) List.nil) r xs
+theorem map_if {A B : Type} (f : A -> B) (c : Bool) (x : A) (xs : List A) :
+    Eq (map f (if c (List.cons x xs) List.nil)) (if c (List.cons (f x) (map f xs)) List.nil) := by
+  split c
+  | no use Eq.refl
+  | yes use Eq.refl
+theorem slice_is {A : Type} (xs : List A) (i n : Nat) : Eq (slice xs i (add i n)) (take n (drop i xs)) :=
+  cong (fun m => take m (drop i xs)) (sub_of_sum i n)
+theorem as_chunks {A : Type} (xs : List A) (n r : Nat) : (i : Nat) ->
+    Eq (map (fun i => slice xs i (add i n)) (range_in r i (len xs) n)) (chunks n r (drop i xs)) := by
+  split r
+  | zero
+    take i
+    use Eq.refl
+  | succ r ih
+    take i
+    use chain (map_if (fun i => slice xs i (add i n)) (less i (len xs)) i (range_in r (add i n) (len xs) n))
+    rewrite ih
+    rewrite less_drop
+    rewrite drop_add
+    use cong (fun b => if (some_left (drop i xs)) (List.cons b (chunks n r (drop n (drop i xs)))) List.nil) (slice_is xs i n)
+theorem chunks_nil {A : Type} (n r : Nat) : Eq (@chunks A n r List.nil) List.nil := by
+  split r
+  | zero use Eq.refl
+  | succ r _ use Eq.refl
+theorem chunks_join {A : Type} (k r : Nat) : (xs : List A) -> Eq (at_most (len xs) r) Bool.yes ->
+    Eq (join (chunks (Nat.succ k) r xs)) xs := by
+  split r
+  | zero
+    take xs
+    split xs
+    | nil
+      take h
+      use Eq.refl
+    | cons x t _
+      take h
+      use no_is_yes h
+  | succ r ih
+    take xs
+    split xs
+    | nil
+      take h
+      use Eq.refl
+    | cons x t _
+      take h
+      have rest : Eq (join (chunks (Nat.succ k) r (drop k t))) (drop k t)
+      | rest use ih (drop k t) (drop_at_most r k t (chain (turn (at_most_succ (len t) r)) h))
+      use chain (cong (fun ys => append (List.cons x (take k t)) ys) rest) (cong (List.cons x) (take_drop k t))
+theorem chunks_cut {A : Type} (k r : Nat) : (xs : List A) -> Cut (Nat.succ k) (chunks (Nat.succ k) r xs) := by
+  split r
+  | zero
+    take xs
+    use Cut.nothing
+  | succ r ih
+    take xs
+    split xs
+    | nil use Cut.nothing
+    | cons x t _
+      split last_or_full k t
+      | right h use Cut.full (List.cons x (take k t)) (chunks (Nat.succ k) r (drop k t)) (cong Nat.succ h) (ih (drop k t))
+      | left h
+        have e : Eq (chunks (Nat.succ k) r (drop k t)) List.nil
+        | e use chain (cong (chunks (Nat.succ k) r) h) (chunks_nil _ r)
+        have c : Cut (Nat.succ k) (List.cons (List.cons x (take k t)) (chunks (Nat.succ k) r (drop k t)))
+        | c
+          rewrite e
+          use Cut.last (List.cons x (take k t)) (chain (at_most_succ 0 _) (at_most_zero _)) (chain (at_most_succ _ k) (take_at_most k t))
+        use c
+
+theorem batch_value {A : Type} (items : List A) (k : Nat) :
+    Eq (batch items (Nat.succ k)) (Result.value (chunks (Nat.succ k) (len items) items)) := by
+  split items
+  | nil use Eq.refl
+  | cons x t _ use cong Result.value (as_chunks (List.cons x t) (Nat.succ k) (len (List.cons x t)) 0)
+theorem batch_is_right : (A : Type) -> (items : List A) -> (k : Nat) ->
+  Exists (fun (batches : List (List A)) => And (Eq (batch items (Nat.succ k)) (Result.value batches))
+    (And (Eq (join batches) items) (Cut (Nat.succ k) batches))) :=
+  fun A items k => Exists.intro (chunks (Nat.succ k) (len items) items)
+    (And.intro (batch_value items k)
+      (And.intro (chunks_join k (len items) items (at_most_self (len items))) (chunks_cut k (len items) items)))
+theorem batch_refuses_0 : (A : Type) -> (items : List A) -> Eq (batch items 0) Result.error :=
+  fun A items => Eq.refl

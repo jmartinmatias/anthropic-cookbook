@@ -43,7 +43,7 @@ The first step is wide and shallow, the second deep and narrow. The third is whe
 **What comes next.** "Put the money where the value is" (the owner, 27 December 2026). So this language goes on in small, cheap
 steps, and a larger one has to earn its price first:
 
-1. Stage 2 with ten functions, not a hundred. If agents prove fewer than two of them, stage 2 stops there. Lunna 1 can use what comes out.
+1. ~~Stage 2 with ten functions.~~ [Ten of ten are proved](tests/proofs/README.md). What is open: does trying to prove something find real mistakes that tests miss?
 2. Stage 3 with two languages, if the ten show that proving pays.
 3. A faster kernel, more of Mathlib, and more languages wait until one of these needs them.
 
@@ -131,7 +131,7 @@ What this doesn't touch: a signature that is needed, a file that an agent may no
 repeated until it passes. There the tests alone say nothing. Those are the cases in `usecases/`, and they
 were tried with made-up work, not with real tasks.
 
-## Attack the promise: go on
+## Attack the promise: real gaps
 
 The weak spot was the promise, so that was next. Before the seal, a second agent gets the report
 and the tests, and tries to write a wrong solution that passes. Each one that it finds makes the tests better.
@@ -147,19 +147,23 @@ Decided before the first attack:
 | Proven by later tests | 8, in 5 tasks | 1 |
 | Proven or fair | 44 | 21 |
 
-**So: go on.** In finished work that everybody had taken as done, it also caught a setting that was never built, and two
+**So: go on**, was the verdict then. In finished work that everybody had taken as done, it also caught a setting that was never built, and two
 faults that the project found itself a month later. But it missed the gap of task 6. So it makes a
 promise tighter, not complete. [All 79 gaps](tests/uncode/attack.md), with the verdicts and how it was done.
 
-The step is part of [connect/README.md](connect/README.md#before-the-seal-attack-the-tests) now.
+How it is done is in [connect/README.md](connect/README.md#before-the-seal-attack-the-tests).
 
-## Next, if the owner wants it: does it lead to better work?
+## Does it lead to better work? No: stop
 
-So far the new tests were only laid over work that was finished. The question that counts is another one: does an
-agent hand in better work if the attack came first?
+The question that counts was another one: does an agent hand in better work if the attack came first? 40 new tasks, each done twice by fresh
+agents, and a judge who doesn't know which is which. **16 of 40 works had a fault without the attack, and 16 of 40 with it.** So it isn't
+recommended any more. [Rules and result](tests/uncode/better.md).
 
-- Take 40 new tasks, since of the first 20 only three ended with a fault (5, 6 and 15). Each is done twice by fresh
-  agents: once with the owner's tests, once with the gaps closed.
-- A judge who doesn't know which is which looks for faults in both, with the project's later tests at hand.
-- **Go on**: with the attack first, at least half of the faults are gone. **Stop**: less than a quarter, or there
-  are fewer than four without it, since then the problem is small.
+What the trial did show: in about 50 of 57 faults, something that worked before was lost, and nobody had asked for that.
+
+## Agents prove ten real functions: reached
+
+Ten small functions from `uncode.it`, one agent each, no help. **Ten of ten proved, for 4.36 dollars in all.** Lean's own kernel accepts the proofs too.
+But I wrote the definitions and the promises by hand, and plain tests had already shown that there is nothing to find in these ten.
+[Rules, functions and proofs](tests/proofs/README.md).
+

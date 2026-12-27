@@ -1,0 +1,321 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem flip {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  auto
+theorem cong {A B : Type} (f : A -> B) {a b : A} (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  auto
+theorem cong2 {A B C : Type} (f : A -> B -> C) {a b : A} {c d : B} (h : Eq a b) (g : Eq c d) : Eq (f a c) (f b d) := by
+  rewrite h
+  rewrite g
+  auto
+theorem carry {A : Type} (P : A -> Prop) {a b : A} (h : Eq a b) (p : P a) : P b := by
+  rewrite <- h
+  use p
+def IsNo (b : Bool) : Prop := Bool.rec (fun _ => Prop) (Eq 0 0) False b
+def IsZero (n : Nat) : Prop := Nat.rec (fun _ => Prop) (Eq 0 0) (fun _ _ => False) n
+theorem no_yes (h : Eq Bool.no Bool.yes) : False := carry IsNo h Eq.refl
+theorem zero_succ (n : Nat) (h : Eq 0 (Nat.succ n)) : False := carry IsZero h Eq.refl
+theorem never {P : Prop} (h : False) : P := False.rec (fun _ => P) h
+theorem succ_inj (m n : Nat) (h : Eq (Nat.succ m) (Nat.succ n)) : Eq m n := cong before h
+
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+theorem equal_succ (a b : Nat) : Eq (equal (Nat.succ a) (Nat.succ b)) (equal a b) := by
+  use cong2 (fun (m n : Nat) => and (is_zero m) (is_zero n)) (sub_succ a b) (sub_succ b a)
+theorem equal_same (a : Nat) : Eq (equal a a) Bool.yes := by
+  split a
+  | zero use Eq.refl
+  | succ a ih use chain (equal_succ a a) ih
+theorem and_no (b : Bool) : Eq (and b Bool.no) Bool.no := by
+  split b auto auto
+theorem equal_sound (a : Nat) : (b : Nat) -> Eq (equal a b) Bool.yes -> Eq a b := by
+  split a
+  | zero
+    take b
+    split b
+    | zero
+      take h
+      use Eq.refl
+    | succ b
+      take h
+      use never (no_yes (chain (flip (and_no (at_most 0 (Nat.succ b)))) h))
+  | succ a ih
+    take b
+    split b
+    | zero
+      take h
+      use never (no_yes h)
+    | succ b
+      take h
+      use cong Nat.succ (ih b (chain (flip (equal_succ a b)) h))
+
+-- the new entry of a row, as in match_parts
+def cell (p x : Nat) (a r : Bool) : Bool :=
+  if (equal p 2) (and (not (equal x 0)) (or a r))
+    (if (equal p 1) (and (not (equal x 0)) a) (and (equal p x) a))
+def more (p : Nat) (f : List Nat -> Bool) (ts : List Nat) : Bool :=
+  List.rec Nat (fun _ => Bool) Bool.no (fun x rest r => cell p x (f rest) r) ts
+def is_nil (ts : List Nat) : Bool := List.rec Nat (fun _ => Bool) Bool.yes (fun _ _ _ => Bool.no) ts
+def ok (ps : List Nat) : List Nat -> Bool :=
+  List.rec Nat (fun _ => List Nat -> Bool) is_nil (fun p _ f => more p f) ps
+-- f for every end of ts
+def row_of (f : List Nat -> Bool) (ts : List Nat) : List Bool :=
+  List.rec Nat (fun _ => List Bool) (List.cons (f List.nil) List.nil) (fun x rest r => List.cons (f (List.cons x rest)) r) ts
+
+theorem at_row (f : List Nat -> Bool) (j : Nat) :
+    (r : Nat) -> (ts : List Nat) -> Eq (len ts) (add r j) -> Eq (at (row_of f ts) j) (f (drop j ts)) := by
+  split j
+  | zero
+    take r ts h
+    split ts
+    | nil use Eq.refl
+    | cons x rest ih use Eq.refl
+  | succ j ih
+    take r ts
+    split ts
+    | nil
+      take h
+      use never (zero_succ _ h)
+    | cons x rest ih2
+      take h
+      use ih r rest (succ_inj _ _ h)
+theorem drop_step (j : Nat) : (r : Nat) -> (ts : List Nat) -> Eq (len ts) (add r (Nat.succ j)) ->
+    Eq (drop j ts) (List.cons (part ts j) (drop (Nat.succ j) ts)) := by
+  split j
+  | zero
+    take r ts
+    split ts
+    | nil
+      take h
+      use never (zero_succ _ h)
+    | cons x rest ih
+      take h
+      use Eq.refl
+  | succ j ih
+    take r ts
+    split ts
+    | nil
+      take h
+      use never (zero_succ _ h)
+    | cons x rest ih2
+      take h
+      use ih r rest (succ_inj _ _ h)
+theorem drop_all (ts : List Nat) : Eq (drop (len ts) ts) List.nil := by
+  split ts
+  | nil use Eq.refl
+  | cons x rest ih use ih
+theorem at_after (k : Nat) (r : List Bool) : Eq (at (append (repeat Bool.no k) r) k) (at r 0) := by
+  split k
+  | zero use Eq.refl
+  | succ k ih use ih
+theorem set_last (j : Nat) (b : Bool) (r : List Bool) :
+    Eq (set (append (repeat Bool.no (Nat.succ j)) r) j b) (append (repeat Bool.no j) (List.cons b r)) := by
+  split j
+  | zero use Eq.refl
+  | succ j ih use cong (fun (l : List Bool) => List.cons Bool.no l) ih
+
+def step (p : Nat) (ts : List Nat) (above : List Bool) (j : Nat) (row : List Bool) : List Bool :=
+  set row j (cell p (part ts j) (at above (add j 1)) (at row (add j 1)))
+theorem one_step (p : Nat) (f : List Nat -> Bool) (ts : List Nat) (r j : Nat) (h : Eq (len ts) (add r (Nat.succ j))) :
+    Eq (step p ts (row_of f ts) j (append (repeat Bool.no (Nat.succ j)) (row_of (more p f) (drop (Nat.succ j) ts))))
+      (append (repeat Bool.no j) (row_of (more p f) (drop j ts))) := by
+  let d := drop (Nat.succ j) ts
+  use chain (set_last j _ _)
+  rewrite drop_step j r ts h
+  have a : Eq (at (row_of f ts) (Nat.succ j)) (f d)
+  | a use at_row f (Nat.succ j) r ts h
+  have b : Eq (at (append (repeat Bool.no (Nat.succ j)) (row_of (more p f) d)) (Nat.succ j)) (more p f d)
+  | b use chain (at_after (Nat.succ j) _) (at_row (more p f) 0 (len d) d Eq.refl)
+  use cong2 (fun (v w : Bool) => append (repeat Bool.no j) (List.cons (cell p (part ts j) v w) (row_of (more p f) d))) a b
+theorem all_steps (p : Nat) (f : List Nat -> Bool) (ts : List Nat) (k : Nat) :
+    (r : Nat) -> Eq (len ts) (add r k) ->
+    Eq (downward k (step p ts (row_of f ts)) (append (repeat Bool.no k) (row_of (more p f) (drop k ts)))) (row_of (more p f) ts) := by
+  split k
+  | zero
+    take r h
+    use Eq.refl
+  | succ k ih
+    take r h
+    use chain (cong (downward k (step p ts (row_of f ts))) (one_step p f ts r k h))
+    use ih (Nat.succ r) (chain h (flip (succ_add r k)))
+theorem no_more (n : Nat) : Eq (repeat Bool.no (Nat.succ n)) (append (repeat Bool.no n) (List.cons Bool.no List.nil)) := by
+  split n
+  | zero use Eq.refl
+  | succ n ih use cong (fun (l : List Bool) => List.cons Bool.no l) ih
+def next_row (ts : List Nat) (above : List Bool) (p : Nat) : List Bool :=
+  downward (len ts) (step p ts above) (repeat Bool.no (add (len ts) 1))
+theorem next_row_right (p : Nat) (f : List Nat -> Bool) (ts : List Nat) :
+    Eq (next_row ts (row_of f ts) p) (row_of (more p f) ts) := by
+  have e : Eq (append (repeat Bool.no (len ts)) (row_of (more p f) (drop (len ts) ts))) (repeat Bool.no (Nat.succ (len ts)))
+  | e
+    rewrite drop_all
+    use flip (no_more (len ts))
+  use chain (cong (downward (len ts) (step p ts (row_of f ts))) (flip e))
+  use all_steps p f ts (len ts) 0 (flip (zero_add (len ts)))
+theorem loop_push {A S : Type} (g : S -> A -> S) (xs : List A) (x : A) :
+    (s : S) -> Eq (loop g s (push xs x)) (g (loop g s xs) x) := by
+  split xs
+  | nil
+    take s
+    use Eq.refl
+  | cons y rest ih
+    take s
+    use ih (g s y)
+theorem first_row (ts : List Nat) : Eq (append (repeat Bool.no (len ts)) (List.cons Bool.yes List.nil)) (row_of is_nil ts) := by
+  split ts
+  | nil use Eq.refl
+  | cons x rest ih use cong (fun (l : List Bool) => List.cons Bool.no l) ih
+theorem all_rows (ts ps : List Nat) :
+    Eq (loop (next_row ts) (row_of is_nil ts) (reversed ps)) (row_of (ok ps) ts) := by
+  split ps
+  | nil use Eq.refl
+  | cons p ps ih
+    use chain (loop_push (next_row ts) (reversed ps) p (row_of is_nil ts))
+    use chain (cong (fun (row : List Bool) => next_row ts row p) ih)
+    use next_row_right p (ok ps) ts
+theorem match_is_ok (ps ts : List Nat) : Eq (match_parts ps ts) (ok ps ts) := by
+  have e : Eq (at (loop (next_row ts) (append (repeat Bool.no (len ts)) (List.cons Bool.yes List.nil)) (reversed ps)) 0) (ok ps ts)
+  | e
+    rewrite first_row
+    rewrite all_rows
+    use at_row (ok ps) 0 (len ts) ts Eq.refl
+  use e
+
+theorem and_left (a b : Bool) : Eq (and a b) Bool.yes -> Eq a Bool.yes := by
+  split a
+  | no
+    take h
+    use h
+  | yes
+    take h
+    use Eq.refl
+theorem and_right (a b : Bool) : Eq (and a b) Bool.yes -> Eq b Bool.yes := by
+  split a
+  | no
+    take h
+    use never (no_yes h)
+  | yes
+    take h
+    use h
+theorem or_case (a b : Bool) : Eq (or a b) Bool.yes -> Or (Eq a Bool.yes) (Eq b Bool.yes) := by
+  split a
+  | no
+    take h
+    use Or.right h
+  | yes
+    take h
+    use Or.left Eq.refl
+theorem or_yes (a : Bool) : Eq (or a Bool.yes) Bool.yes := by
+  split a
+  | no use Eq.refl
+  | yes use Eq.refl
+theorem succ_not_zero (n : Nat) (h : Eq (Nat.succ n) 0) : False := zero_succ n (flip h)
+theorem filled (x : Nat) : Eq (not (equal x 0)) Bool.yes -> Not (Eq x 0) := by
+  split x
+  | zero
+    take h
+    use never (no_yes h)
+  | succ x
+    take h
+    use succ_not_zero x
+theorem is_filled (x : Nat) : Not (Eq x 0) -> Eq (not (equal x 0)) Bool.yes := by
+  split x
+  | zero
+    take h
+    use never (h Eq.refl)
+  | succ x
+    take h
+    use Eq.refl
+theorem and_both {a b : Bool} (h : Eq a Bool.yes) (g : Eq b Bool.yes) : Eq (and a b) Bool.yes := by
+  rewrite h
+  use g
+
+theorem itself_if (p x : Nat) (ps ts : List Nat) (n1 : Not (Eq p 1)) (n2 : Not (Eq p 2)) (a : Bool)
+    (h : Eq (and (equal p x) a) Bool.yes) (m : Eq a Bool.yes -> Matches ps ts) : Matches (List.cons p ps) (List.cons x ts) := by
+  rewrite <- equal_sound p x (and_left _ _ h)
+  use Matches.itself p ps ts n1 n2 (m (and_right _ _ h))
+theorem cell_sound (p x : Nat) (ps ts : List Nat) (a r : Bool) (m : Eq a Bool.yes -> Matches ps ts)
+    : (Eq r Bool.yes -> Matches (List.cons p ps) ts) -> Eq (cell p x a r) Bool.yes -> Matches (List.cons p ps) (List.cons x ts) := by
+  split p
+  | zero
+    take n h
+    use itself_if 0 x ps ts (zero_succ 0) (zero_succ 1) a h m
+  | succ p
+    split p
+    | zero
+      take n h
+      use Matches.one x ps ts (filled x (and_left _ _ h)) (m (and_right _ _ h))
+    | succ p
+      split p
+      | zero
+        take n h
+        have f : Not (Eq x 0)
+        | f use filled x (and_left _ _ h)
+        split or_case a r (and_right _ _ h)
+        | left e use Matches.last_of_many x ps ts f (m e)
+        | right e use Matches.one_of_many x ps ts f (n e)
+      | succ p
+        take n h
+        use itself_if (Nat.succ (Nat.succ (Nat.succ p))) x ps ts (fun e => succ_not_zero _ (succ_inj _ _ e)) (fun e => succ_not_zero _ (succ_inj _ _ (succ_inj _ _ e))) a h m
+theorem ok_sound (ps : List Nat) : (ts : List Nat) -> Eq (ok ps ts) Bool.yes -> Matches ps ts := by
+  split ps
+  | nil
+    take ts
+    split ts
+    | nil
+      take h
+      use Matches.end
+    | cons x rest
+      take h
+      use never (no_yes h)
+  | cons p ps ih
+    take ts
+    split ts
+    | nil
+      take h
+      use never (no_yes h)
+    | cons x rest ih2
+      use cell_sound p x ps rest (ok ps rest) (ok (List.cons p ps) rest) (ih rest) ih2
+
+theorem cell_itself (p : Nat) (r : Bool) : Not (Eq p 1) -> Not (Eq p 2) -> Eq (cell p p Bool.yes r) Bool.yes := by
+  split p
+  | zero
+    take a b
+    use Eq.refl
+  | succ p
+    split p
+    | zero
+      take a b
+      use never (a Eq.refl)
+    | succ p
+      split p
+      | zero
+        take a b
+        use never (b Eq.refl)
+      | succ p
+        take a b
+        use and_both (equal_same (Nat.succ (Nat.succ (Nat.succ p)))) Eq.refl
+theorem ok_complete (ps ts : List Nat) (h : Matches ps ts) : Eq (ok ps ts) Bool.yes := by
+  split h
+  | end use Eq.refl
+  | one x ps ts f m ih use and_both (is_filled x f) ih
+  | last_of_many x ps ts f m ih
+    use and_both (is_filled x f)
+    rewrite ih
+    use Eq.refl
+  | one_of_many x ps ts f m ih
+    use and_both (is_filled x f) (chain (cong (or (ok ps ts)) ih) (or_yes (ok ps ts)))
+  | itself p ps ts a b m ih
+    use chain (cong (fun (v : Bool) => cell p p v (ok (List.cons p ps) ts)) ih) (cell_itself p _ a b)
+
+theorem yes_only_for_a_match : (ps ts : List Nat) -> Eq (match_parts ps ts) Bool.yes -> Matches ps ts :=
+  fun ps ts h => ok_sound ps ts (chain (flip (match_is_ok ps ts)) h)
+theorem yes_for_every_match : (ps ts : List Nat) -> Matches ps ts -> Eq (match_parts ps ts) Bool.yes :=
+  fun ps ts h => chain (match_is_ok ps ts) (ok_complete ps ts h)

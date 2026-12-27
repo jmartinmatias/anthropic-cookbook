@@ -1,0 +1,232 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem flip {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+theorem carry {A : Type} (P : A -> Prop) {a b : A} (h : Eq a b) (p : P a) : P b := by
+  rewrite <- h
+  use p
+theorem no_is_not_yes (h : Eq Bool.no Bool.yes) : False :=
+  carry (fun b => Bool.rec (fun _ => Prop) (Eq 0 0) False b) h Eq.refl
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+theorem zero_sub (n : Nat) : Eq (sub 0 n) 0 := by
+  split n auto auto
+theorem and_no (a : Bool) : Eq (and a Bool.no) Bool.no := by
+  split a auto auto
+theorem and_left (a b : Bool) : Eq (and a b) Bool.yes -> Eq a Bool.yes := by
+  split a
+  | no
+    take h
+    use h
+  | yes
+    take h
+    use Eq.refl
+theorem and_right (a b : Bool) : Eq (and a b) Bool.yes -> Eq b Bool.yes := by
+  split a
+  | no
+    take h
+    use False.rec (fun _ => Eq b Bool.yes) (no_is_not_yes h)
+  | yes
+    take h
+    use h
+
+-- A list that is cut in two: what stands at the cut
+theorem less_succ (m n : Nat) : Eq (less (Nat.succ m) (Nat.succ n)) (less m n) :=
+  carry (fun x => Eq (is_zero x) (less m n)) (flip (sub_succ (Nat.succ m) n)) Eq.refl
+theorem less_zero (n : Nat) : Eq (less 0 (Nat.succ n)) Bool.yes :=
+  carry (fun x => Eq (is_zero x) Bool.yes) (flip (chain (sub_succ 0 n) (zero_sub n))) Eq.refl
+theorem less_cut {A : Type} (pre : List A) (c : A) (rest : List A) :
+    Eq (less (len pre) (len (append pre (List.cons c rest)))) Bool.yes := by
+  split pre
+  | nil use less_zero
+  | cons x xs ih use chain (less_succ _ _) ih
+theorem drop_cut {A : Type} (pre suf : List A) : Eq (drop (len pre) (append pre suf)) suf := by
+  split pre
+  | nil use Eq.refl
+  | cons x xs ih use ih
+theorem at_cut (pre suf : List Nat) : Eq (at (append pre suf) (len pre)) (at suf 0) :=
+  carry (fun d => Eq (Option.rec Nat (fun _ => Nat) 0 (fun c => c) (List.rec Nat (fun _ => Option Nat) Option.none (fun x _ _ => Option.some x) d)) (at suf 0))
+    (flip (drop_cut pre suf)) Eq.refl
+theorem len_push {A : Type} (xs : List A) (x : A) : Eq (len (push xs x)) (Nat.succ (len xs)) := by
+  split xs
+  | nil use Eq.refl
+  | cons y ys ih use carry (fun n => Eq (Nat.succ (len (push ys x))) (Nat.succ n)) ih Eq.refl
+theorem append_push {A : Type} (xs : List A) (x : A) (ys : List A) :
+    Eq (append (push xs x) ys) (append xs (List.cons x ys)) := by
+  split xs
+  | nil use Eq.refl
+  | cons z zs ih use carry (fun r => Eq (List.cons z (append (push zs x) ys)) (List.cons z r)) ih Eq.refl
+
+-- Induction where the rule also holds for the list without its first two
+def tail {A : Type} (xs : List A) : List A := List.rec A (fun _ => List A) List.nil (fun _ r _ => r) xs
+theorem by_two {A : Type} (P : List A -> Prop) (base : P List.nil)
+    (step : (c : A) -> (rest : List A) -> P rest -> P (tail rest) -> P (List.cons c rest)) (xs : List A) : P xs := by
+  have both : And (P xs) (P (tail xs))
+  | both
+    split xs
+    | nil use And.intro base base
+    | cons c rest ih use And.intro (step c rest (And.1 ih) (And.2 ih)) (And.1 ih)
+  use And.1 both
+
+-- The loop of `joined`, for any two tests and any way to make one of two. So no proof about it meets a large number
+def pairs (hi lo : Nat -> Bool) (points : List Nat) (i : Nat) : Bool :=
+  and (hi (at points i)) (and (less (add i 1) (len points)) (lo (at points (add i 1))))
+def run (hi lo : Nat -> Bool) (ch : Nat -> Nat -> Nat) (points : List Nat) (rounds : Nat) : Nat -> List Nat -> List Nat :=
+  Nat.rec (fun _ => Nat -> List Nat -> List Nat) (fun _ out => out)
+    (fun _ later i out => if (less i (len points))
+      (if (and (hi (at points i)) (and (less (add i 1) (len points)) (lo (at points (add i 1)))))
+        (later (add i 2) (push out (ch (at points i) (at points (add i 1)))))
+        (later (add i 1) (push out (at points i))))
+      out) rounds
+
+theorem next_cut (pre : List Nat) (c : Nat) (rest : List Nat) :
+    Eq (at (append pre (List.cons c rest)) (add (len pre) 1)) (at rest 0) := by
+  rewrite <- append_push pre c rest
+  rewrite <- len_push pre c
+  use at_cut
+theorem room (pre : List Nat) (c d : Nat) (rest : List Nat) :
+    Eq (less (add (len pre) 1) (len (append pre (List.cons c (List.cons d rest))))) Bool.yes := by
+  rewrite <- append_push pre c (List.cons d rest)
+  rewrite <- len_push pre c
+  use less_cut
+theorem pairs_cut (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (pre : List Nat) (c : Nat) (rest : List Nat) :
+    Eq (pairs hi lo (append pre (List.cons c rest)) (len pre)) (and (hi c) (lo (at rest 0))) := by
+  have open : Eq (pairs hi lo (append pre (List.cons c rest)) (len pre)) (and (hi (at (append pre (List.cons c rest)) (len pre))) (and (less (add (len pre) 1) (len (append pre (List.cons c rest)))) (lo (at (append pre (List.cons c rest)) (add (len pre) 1)))))
+  | open use Eq.refl
+  use chain open
+  rewrite at_cut pre (List.cons c rest)
+  rewrite next_cut pre c rest
+  split rest
+  | nil
+    have g : Eq (lo (at List.nil 0)) Bool.no
+    | g use nought
+    rewrite g
+    rewrite and_no
+    use Eq.refl
+  | cons d ds
+    rewrite room pre c d ds
+    use Eq.refl
+
+-- One round
+theorem round_alone (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (pre : List Nat) (c : Nat) (rest : List Nat) (n : Nat) (out : List Nat)
+    (h : Eq (and (hi c) (lo (at rest 0))) Bool.no) :
+    Eq (run hi lo ch (append pre (List.cons c rest)) (Nat.succ n) (len pre) out)
+       (run hi lo ch (append (push pre c) rest) n (len (push pre c)) (push out c)) := by
+  let ps := append pre (List.cons c rest)
+  have open : Eq (run hi lo ch ps (Nat.succ n) (len pre) out) (if (less (len pre) (len ps)) (if (pairs hi lo ps (len pre)) (run hi lo ch ps n (add (len pre) 2) (push out (ch (at ps (len pre)) (at ps (add (len pre) 1))))) (run hi lo ch ps n (add (len pre) 1) (push out (at ps (len pre))))) out)
+  | open use Eq.refl
+  use chain open
+  rewrite less_cut pre c rest
+  rewrite pairs_cut hi lo nought pre c rest
+  rewrite h
+  rewrite at_cut pre (List.cons c rest)
+  rewrite append_push pre c rest
+  rewrite len_push pre c
+  use Eq.refl
+theorem round_pair (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (pre : List Nat) (c d : Nat) (rest : List Nat) (n : Nat) (out : List Nat)
+    (h : Eq (and (hi c) (lo d)) Bool.yes) :
+    Eq (run hi lo ch (append pre (List.cons c (List.cons d rest))) (Nat.succ n) (len pre) out)
+       (run hi lo ch (append (push (push pre c) d) rest) n (len (push (push pre c) d)) (push out (ch c d))) := by
+  let ps := append pre (List.cons c (List.cons d rest))
+  have open : Eq (run hi lo ch ps (Nat.succ n) (len pre) out) (if (less (len pre) (len ps)) (if (pairs hi lo ps (len pre)) (run hi lo ch ps n (add (len pre) 2) (push out (ch (at ps (len pre)) (at ps (add (len pre) 1))))) (run hi lo ch ps n (add (len pre) 1) (push out (at ps (len pre))))) out)
+  | open use Eq.refl
+  have g : Eq (and (hi c) (lo (at (List.cons d rest) 0))) Bool.yes
+  | g use h
+  use chain open
+  rewrite less_cut pre c (List.cons d rest)
+  rewrite pairs_cut hi lo nought pre c (List.cons d rest)
+  rewrite g
+  rewrite at_cut pre (List.cons c (List.cons d rest))
+  rewrite next_cut pre c (List.cons d rest)
+  rewrite append_push (push pre c) d rest
+  rewrite append_push pre c (List.cons d rest)
+  rewrite len_push (push pre c) d
+  rewrite len_push pre c
+  use Eq.refl
+
+-- From any cut on, with rounds enough, the loop adds what the rest says
+def Good (hi lo : Nat -> Bool) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop) (suf : List Nat) : Prop := (k : Nat) -> (pre out : List Nat) ->
+  Exists (fun res => And (Eq (run hi lo ch (append pre suf) (add k (len suf)) (len pre) out) (append out res)) (S suf res))
+theorem append_nil {A : Type} (xs : List A) : Eq (append xs List.nil) xs := by
+  split xs
+  | nil use Eq.refl
+  | cons x xs ih use carry (fun r => Eq (List.cons x (append xs List.nil)) (List.cons x r)) ih Eq.refl
+theorem less_self (n : Nat) : Eq (less n n) Bool.no := by
+  split n
+  | zero use Eq.refl
+  | succ n ih use chain (less_succ n n) ih
+theorem good_nil (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop)
+    (end_ : S List.nil List.nil)
+    (pair_ : (h l : Nat) -> (rest out : List Nat) -> Eq (hi h) Bool.yes -> Eq (lo l) Bool.yes -> S rest out -> S (List.cons h (List.cons l rest)) (List.cons (ch h l) out))
+    (alone_ : (c : Nat) -> (rest out : List Nat) -> Eq (and (hi c) (lo (at rest 0))) Bool.no -> S rest out -> S (List.cons c rest) (List.cons c out))
+    : Good hi lo ch S List.nil := by
+  take k pre out
+  use Exists.intro List.nil (And.intro ?same end_)
+  rewrite append_nil pre
+  rewrite append_nil out
+  split k
+  | zero use Eq.refl
+  | succ k use carry (fun b => Eq (if b (if (pairs hi lo pre (len pre)) (run hi lo ch pre k (add (len pre) 2) (push out (ch (at pre (len pre)) (at pre (add (len pre) 1))))) (run hi lo ch pre k (add (len pre) 1) (push out (at pre (len pre))))) out) out) (flip (less_self (len pre))) Eq.refl
+theorem good_alone (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop)
+    (end_ : S List.nil List.nil)
+    (pair_ : (h l : Nat) -> (rest out : List Nat) -> Eq (hi h) Bool.yes -> Eq (lo l) Bool.yes -> S rest out -> S (List.cons h (List.cons l rest)) (List.cons (ch h l) out))
+    (alone_ : (c : Nat) -> (rest out : List Nat) -> Eq (and (hi c) (lo (at rest 0))) Bool.no -> S rest out -> S (List.cons c rest) (List.cons c out))
+    (c : Nat) (rest : List Nat) (ih : Good hi lo ch S rest)
+    (h : Eq (and (hi c) (lo (at rest 0))) Bool.no) : Good hi lo ch S (List.cons c rest) := by
+  take k pre out
+  split (ih k (push pre c) (push out c))
+  | intro res both
+    use Exists.intro (List.cons c res) (And.intro ?same (alone_ c rest res h (And.2 both)))
+    use chain (round_alone hi lo nought ch pre c rest (add k (len rest)) out h) (chain (And.1 both) (append_push out c res))
+theorem good_pair (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop)
+    (end_ : S List.nil List.nil)
+    (pair_ : (h l : Nat) -> (rest out : List Nat) -> Eq (hi h) Bool.yes -> Eq (lo l) Bool.yes -> S rest out -> S (List.cons h (List.cons l rest)) (List.cons (ch h l) out))
+    (alone_ : (c : Nat) -> (rest out : List Nat) -> Eq (and (hi c) (lo (at rest 0))) Bool.no -> S rest out -> S (List.cons c rest) (List.cons c out))
+    (c d : Nat) (rest : List Nat) (ih : Good hi lo ch S rest)
+    (h : Eq (and (hi c) (lo d)) Bool.yes) : Good hi lo ch S (List.cons c (List.cons d rest)) := by
+  take k pre out
+  split (ih (Nat.succ k) (push (push pre c) d) (push out (ch c d)))
+  | intro res both
+    use Exists.intro (List.cons (ch c d) res) (And.intro ?same (pair_ c d rest res (and_left _ _ h) (and_right _ _ h) (And.2 both)))
+    use chain (round_pair hi lo nought ch pre c d rest (Nat.succ (add k (len rest))) out h)
+    rewrite <- succ_add k (len rest)
+    use chain (And.1 both) (append_push out (ch c d) res)
+theorem yes_or_no (b : Bool) : Or (Eq b Bool.yes) (Eq b Bool.no) := by
+  split b
+  | no use Or.right Eq.refl
+  | yes use Or.left Eq.refl
+theorem good_step (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop)
+    (end_ : S List.nil List.nil)
+    (pair_ : (h l : Nat) -> (rest out : List Nat) -> Eq (hi h) Bool.yes -> Eq (lo l) Bool.yes -> S rest out -> S (List.cons h (List.cons l rest)) (List.cons (ch h l) out))
+    (alone_ : (c : Nat) -> (rest out : List Nat) -> Eq (and (hi c) (lo (at rest 0))) Bool.no -> S rest out -> S (List.cons c rest) (List.cons c out))
+    (c : Nat) (rest : List Nat) : Good hi lo ch S rest -> Good hi lo ch S (tail rest) -> Good hi lo ch S (List.cons c rest) := by
+  split rest
+  | nil
+    take one two
+    use good_alone hi lo nought ch S end_ pair_ alone_ c List.nil one (carry (fun b => Eq (and (hi c) b) Bool.no) (flip nought) (and_no (hi c)))
+  | cons d ds
+    take one two
+    split (yes_or_no (and (hi c) (lo d)))
+    | left h use good_pair hi lo nought ch S end_ pair_ alone_ c d ds two h
+    | right h use good_alone hi lo nought ch S end_ pair_ alone_ c (List.cons d ds) one h
+theorem all_good (hi lo : Nat -> Bool) (nought : Eq (lo 0) Bool.no) (ch : Nat -> Nat -> Nat) (S : List Nat -> List Nat -> Prop)
+    (end_ : S List.nil List.nil)
+    (pair_ : (h l : Nat) -> (rest out : List Nat) -> Eq (hi h) Bool.yes -> Eq (lo l) Bool.yes -> S rest out -> S (List.cons h (List.cons l rest)) (List.cons (ch h l) out))
+    (alone_ : (c : Nat) -> (rest out : List Nat) -> Eq (and (hi c) (lo (at rest 0))) Bool.no -> S rest out -> S (List.cons c rest) (List.cons c out))
+    (xs : List Nat) : Good hi lo ch S xs := by_two (Good hi lo ch S) (good_nil hi lo nought ch S end_ pair_ alone_) (good_step hi lo nought ch S end_ pair_ alone_) xs
+
+-- And now for the real one
+theorem joined_runs (points : List Nat) : Eq (joined points) (run high low (fun h l => add (add 65536 (mul (sub h 55296) 1024)) (sub l 56320)) points (len points) 0 List.nil) := Eq.refl
+theorem joined_is_right : (points : List Nat) -> Says points (joined points) := by
+  take points
+  split (all_good high low Eq.refl (fun h l => add (add 65536 (mul (sub h 55296) 1024)) (sub l 56320)) Says Says.end Says.pair Says.alone points 0 List.nil List.nil)
+  | intro res both
+    have same : Eq (run high low (fun h l => add (add 65536 (mul (sub h 55296) 1024)) (sub l 56320)) points (len points) 0 List.nil) res
+    | same use carry (fun n => Eq (run high low (fun h l => add (add 65536 (mul (sub h 55296) 1024)) (sub l 56320)) points n 0 List.nil) res) (zero_add (len points)) (And.1 both)
+    use carry (fun r => Says points r) (flip (chain (joined_runs points) same)) (And.2 both)

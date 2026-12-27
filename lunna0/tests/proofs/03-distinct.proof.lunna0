@@ -1,0 +1,183 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem flip {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+theorem either (b : Bool) : Or (Eq b Bool.yes) (Eq b Bool.no) := by
+  split b
+  | no use Or.right Eq.refl
+  | yes use Or.left Eq.refl
+def holds (b : Bool) : Prop := Bool.rec (fun _ => Prop) False (Eq 0 0) b
+theorem clash {P : Prop} {b : Bool} (h : Eq b Bool.yes) (g : Eq b Bool.no) : P := by
+  have f : False
+  | f
+    have t : holds Bool.no
+    | t
+      rewrite <- g
+      rewrite h
+      use Eq.refl
+    use t
+  split f
+
+theorem append_nil {A : Type} (xs : List A) : Eq (append xs List.nil) xs := by
+  split xs auto auto
+theorem append_assoc {A : Type} (xs ys zs : List A) : Eq (append (append xs ys) zs) (append xs (append ys zs)) := by
+  split xs auto auto
+theorem loop_append {A S : Type} (step : S -> A -> S) (xs ys : List A) : (s : S) -> Eq (loop step s (append xs ys)) (loop step (loop step s xs) ys) := by
+  split xs
+  | nil auto
+  | cons x xs ih
+    take s
+    use ih (step s x)
+
+def step {A : Type} (same : A -> A -> Bool) (out : List A) (n : A) : List A := if (has same out n) out (push out n)
+theorem step_old {A : Type} (same : A -> A -> Bool) (out : List A) (n : A) (h : Eq (has same out n) Bool.yes) : Eq (step same out n) out := by
+  have e : Eq (step same out n) (if (has same out n) out (push out n))
+  | e use Eq.refl
+  rewrite e
+  rewrite h
+  use Eq.refl
+theorem step_new {A : Type} (same : A -> A -> Bool) (out : List A) (n : A) (h : Eq (has same out n) Bool.no) : Eq (step same out n) (push out n) := by
+  have e : Eq (step same out n) (if (has same out n) out (push out n))
+  | e use Eq.refl
+  rewrite e
+  rewrite h
+  use Eq.refl
+
+theorem step_grows {A : Type} (same : A -> A -> Bool) (out : List A) (n : A) : Exists (fun (more : List A) => Eq (step same out n) (append out more)) := by
+  split either (has same out n)
+  | left h use Exists.intro List.nil (chain (step_old same out n h) (flip (append_nil out)))
+  | right h use Exists.intro (List.cons n List.nil) (step_new same out n h)
+theorem loop_grows {A : Type} (same : A -> A -> Bool) (xs : List A) : (out : List A) -> Exists (fun (more : List A) => Eq (loop (step same) out xs) (append out more)) := by
+  split xs
+  | nil
+    take out
+    use Exists.intro List.nil (flip (append_nil out))
+  | cons x xs ih
+    take out
+    split step_grows same out x
+    | intro m hm
+      split ih (step same out x)
+      | intro k hk
+        use Exists.intro (append m k)
+        use chain hk
+        rewrite hm
+        use append_assoc
+
+theorem distinct_keeps_the_order : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (first later : List A) ->
+  Exists (fun (more : List A) => Eq (distinct same (append first later)) (append (distinct same first) more)) := by
+  take A same tells first later
+  split loop_grows same later (distinct same first)
+  | intro m hm
+    use Exists.intro m (chain (loop_append (step same) first later List.nil) hm)
+
+theorem if_yes {A : Type} {c : Bool} (a b : A) (h : Eq c Bool.yes) : Eq (if c a b) a := by
+  rewrite h
+  use Eq.refl
+theorem if_no {A : Type} {c : Bool} (a b : A) (h : Eq c Bool.no) : Eq (if c a b) b := by
+  rewrite h
+  use Eq.refl
+
+theorem has_push {A : Type} (same : A -> A -> Bool) (xs : List A) (n x : A) : Eq (has same (push xs n) x) (or (has same xs x) (same n x)) := by
+  split xs
+  | nil
+    have e : (b : Bool) -> Eq (or b Bool.no) b
+    | e
+      take b
+      split b auto auto
+    use e (same n x)
+  | cons y ys ih
+    have e : (b c d r : Bool) -> Eq r (or c d) -> Eq (or b r) (or (or b c) d)
+    | e
+      take b c d r h
+      rewrite h
+      split b auto auto
+    use e (same y x) (has same ys x) (same n x) _ ih
+theorem count_push {A : Type} (same : A -> A -> Bool) (xs : List A) (n x : A) : Eq (count same (push xs n) x) (if (same n x) (Nat.succ (count same xs x)) (count same xs x)) := by
+  split xs
+  | nil use Eq.refl
+  | cons y ys ih
+    have e : (b c : Bool) -> (r k : Nat) -> Eq r (if c (Nat.succ k) k) -> Eq (if b (Nat.succ r) r) (if c (Nat.succ (if b (Nat.succ k) k)) (if b (Nat.succ k) k))
+    | e
+      take b c r k h
+      rewrite h
+      split b
+      | no split c auto auto
+      | yes split c auto auto
+    use e (same y x) (same n x) _ _ ih
+theorem count_absent {A : Type} (same : A -> A -> Bool) (xs : List A) (x : A) : Eq (has same xs x) Bool.no -> Eq (count same xs x) 0 := by
+  split xs
+  | nil
+    take h
+    use Eq.refl
+  | cons y ys ih
+    have e : (b r : Bool) -> (k : Nat) -> (Eq r Bool.no -> Eq k 0) -> Eq (or b r) Bool.no -> Eq (if b (Nat.succ k) k) 0
+    | e
+      take b r k f
+      split b
+      | no use f
+      | yes
+        take h
+        use clash Eq.refl h
+    use e (same y x) (has same ys x) _ ih
+theorem differ {A : Type} (same : A -> A -> Bool) (tells : Tells same) (out : List A) (n x : A) (b c : Bool)
+    (h : Eq (has same out n) b) (g : Eq (has same out x) c) (d : Eq b c -> False) : Eq (same n x) Bool.no := by
+  split either (same n x)
+  | right e use e
+  | left e
+    have q : Eq n x
+    | q use And.1 (tells n x) e
+    have f : False
+    | f
+      use d
+      use chain (flip h)
+      rewrite q
+      use g
+    split f
+
+theorem count_loop {A : Type} (same : A -> A -> Bool) (tells : Tells same) (x : A) (names : List A) : (out : List A) ->
+    Eq (count same (loop (step same) out names) x) (if (has same out x) (count same out x) (if (has same names x) 1 0)) := by
+  split names
+  | nil
+    take out
+    split either (has same out x)
+    | left h use flip (if_yes _ _ h)
+    | right h use chain (count_absent same out x h) (flip (if_no _ _ h))
+  | cons n rest ih
+    take out
+    use chain (ih (step same out n))
+    split either (has same out n)
+    | left h
+      rewrite step_old same out n h
+      split either (has same out x)
+      | left g
+        rewrite g
+        use Eq.refl
+      | right g
+        have d : Eq (same n x) Bool.no
+        | d use differ same tells out n x Bool.yes Bool.no h g (fun e => clash Eq.refl e)
+        rewrite d
+        use Eq.refl
+    | right h
+      rewrite step_new same out n h
+      rewrite has_push
+      rewrite count_push
+      split either (has same out x)
+      | left g
+        have d : Eq (same n x) Bool.no
+        | d use differ same tells out n x Bool.no Bool.yes h g (fun e => clash Eq.refl (flip e))
+        rewrite d
+        rewrite g
+        use Eq.refl
+      | right g
+        rewrite g
+        rewrite count_absent same out x g
+        split same n x
+        | no use Eq.refl
+        | yes use Eq.refl
+
+theorem distinct_has_each_once : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (names : List A) -> (x : A) ->
+  Eq (count same (distinct same names) x) (if (has same names x) 1 0) := by
+  take A same tells names x
+  use count_loop same tells x names List.nil

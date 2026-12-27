@@ -1,0 +1,135 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem sym {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+theorem carry {A : Type} (P : A -> Prop) (a b : A) (h : Eq a b) (p : P b) : P a := by
+  rewrite h
+  use p
+theorem no_is_not_yes (h : Eq Bool.no Bool.yes) : False :=
+  carry (fun b => Bool.rec (fun _ => Prop) (Eq 0 0 -> False) (Eq 0 0) b) Bool.no Bool.yes h Eq.refl Eq.refl
+theorem if_cases {A : Type} (P : A -> Prop) (a b : A) (c : Bool) :
+    (Eq c Bool.yes -> P a) -> (Eq c Bool.no -> P b) -> P (if c a b) := by
+  split c
+  | no
+    take y n
+    use n Eq.refl
+  | yes
+    take y n
+    use y Eq.refl
+
+theorem append_nil {A : Type} (xs : List A) : Eq (append xs List.nil) xs := by
+  split xs auto auto
+theorem append_assoc {A : Type} (xs ys zs : List A) : Eq (append (append xs ys) zs) (append xs (append ys zs)) := by
+  split xs auto auto
+theorem all_push {A : Type} (P : A -> Prop) (y : A) (p : P y) (xs : List A) : All P xs -> All P (push xs y) := by
+  split xs
+  | nil
+    take h
+    use And.intro p Eq.refl
+  | cons x xs ih
+    take h
+    split h
+    | intro a b use And.intro a (ih b)
+
+-- The loop again, but with the finished chunks in front of what is still to come.
+def go {A K : Type} (same : K -> K -> Bool) (key_fn : A -> K) (items : List A) : List A -> K -> List (List A) :=
+  List.rec A (fun _ => List A -> K -> List (List A)) (fun cur k => List.cons cur List.nil)
+    (fun item _ later cur k => if (same (key_fn item) k) (later (push cur item) k)
+      (List.cons cur (later (List.cons item List.nil) (key_fn item)))) items
+def step {A K : Type} (same : K -> K -> Bool) (key_fn : A -> K) (s : Pair (List (List A)) (Pair (List A) K)) (item : A) : Pair (List (List A)) (Pair (List A) K) :=
+  if (same (key_fn item) (Pair.2 (Pair.2 s)))
+    (Pair.pair (Pair.1 s) (Pair.pair (push (Pair.1 (Pair.2 s)) item) (Pair.2 (Pair.2 s))))
+    (Pair.pair (push (Pair.1 s) (Pair.1 (Pair.2 s))) (Pair.pair (List.cons item List.nil) (key_fn item)))
+def finish {A K : Type} (s : Pair (List (List A)) (Pair (List A) K)) : List (List A) := push (Pair.1 s) (Pair.1 (Pair.2 s))
+
+theorem loop_is_go {A K : Type} (same : K -> K -> Bool) (key_fn : A -> K) (items : List A) :
+    (done : List (List A)) -> (cur : List A) -> (k : K) ->
+    Eq (finish (loop (step same key_fn) (Pair.pair done (Pair.pair cur k)) items)) (append done (go same key_fn items cur k)) := by
+  split items
+  | nil
+    take done cur k
+    use Eq.refl
+  | cons item items ih
+    take done cur k
+    have both : (c : Bool) -> Eq (finish (loop (step same key_fn)
+        (if c (Pair.pair done (Pair.pair (push cur item) k)) (Pair.pair (push done cur) (Pair.pair (List.cons item List.nil) (key_fn item)))) items))
+        (append done (if c (go same key_fn items (push cur item) k) (List.cons cur (go same key_fn items (List.cons item List.nil) (key_fn item)))))
+    | both
+      take c
+      split c
+      | no use chain (ih (push done cur) (List.cons item List.nil) (key_fn item)) (append_assoc done (List.cons cur List.nil) _)
+      | yes use ih done (push cur item) k
+    use both (same (key_fn item) k)
+
+theorem chunk_is_go {A K : Type} (same : K -> K -> Bool) (key_fn : A -> K) (x : A) (xs : List A) :
+    Eq (chunk_by same (List.cons x xs) key_fn) (go same key_fn xs (List.cons x List.nil) (key_fn x)) :=
+  loop_is_go same key_fn xs List.nil (List.cons x List.nil) (key_fn x)
+
+theorem join_go {A K : Type} (same : K -> K -> Bool) (key_fn : A -> K) (items : List A) :
+    (cur : List A) -> (k : K) -> Eq (join (go same key_fn items cur k)) (append cur items) := by
+  split items
+  | nil
+    take cur k
+    use Eq.refl
+  | cons item items ih
+    take cur k
+    use if_cases (fun r => Eq (join r) (append cur (List.cons item items))) (go same key_fn items (push cur item) k) (List.cons cur (go same key_fn items (List.cons item List.nil) (key_fn item))) (same (key_fn item) k) ?y ?n
+    | y
+      take e
+      use chain (ih (push cur item) k) (append_assoc cur (List.cons item List.nil) items)
+    | n
+      take e
+      have h : Eq (join (go same key_fn items (List.cons item List.nil) (key_fn item))) (List.cons item items)
+      | h use ih (List.cons item List.nil) (key_fn item)
+      use carry (fun r => Eq (append cur r) (append cur (List.cons item items))) _ _ h Eq.refl
+
+-- Grouped, and the first chunk starts with x.
+data From {A K : Type} (key_fn : A -> K) (x : A) : List (List A) -> Prop
+| from : (ys : List A) -> (rest : List (List A)) -> Grouped key_fn (List.cons (List.cons x ys) rest) -> From key_fn x (List.cons (List.cons x ys) rest)
+
+theorem from_grouped {A K : Type} (key_fn : A -> K) (x : A) (r : List (List A)) (h : From key_fn x r) : Grouped key_fn r := by
+  split h
+  | from ys rest g use g
+theorem more_from {A K : Type} (key_fn : A -> K) (x : A) (xs : List A) (all : All (fun y => Eq (key_fn y) (key_fn x)) xs)
+    (z : A) (other : Not (Eq (key_fn x) (key_fn z))) (r : List (List A)) (h : From key_fn z r) :
+    From key_fn x (List.cons (List.cons x xs) r) := by
+  split h
+  | from ys rest g use From.from xs _ (Grouped.more x xs all z ys rest other g)
+
+theorem go_groups {A K : Type} (same : K -> K -> Bool) (tells : Tells same) (key_fn : A -> K) (items : List A) :
+    (x : A) -> (xs : List A) -> All (fun y => Eq (key_fn y) (key_fn x)) xs ->
+    From key_fn x (go same key_fn items (List.cons x xs) (key_fn x)) := by
+  split items
+  | nil
+    take x xs all
+    use From.from xs List.nil (Grouped.last x xs all)
+  | cons item items ih
+    take x xs all
+    use if_cases (From key_fn x) (go same key_fn items (List.cons x (push xs item)) (key_fn x)) (List.cons (List.cons x xs) (go same key_fn items (List.cons item List.nil) (key_fn item))) (same (key_fn item) (key_fn x)) ?y ?n
+    | y
+      take e
+      split tells (key_fn item) (key_fn x)
+      | intro f g use ih x (push xs item) (all_push (fun y => Eq (key_fn y) (key_fn x)) item (f e) xs all)
+    | n
+      take e
+      split tells (key_fn item) (key_fn x)
+      | intro f g use more_from key_fn x xs all item (fun q => no_is_not_yes (chain (sym e) (g (sym q)))) _ (ih item List.nil Eq.refl)
+
+theorem chunk_by_loses_nothing : (A K : Type) -> (same : K -> K -> Bool) -> Tells same -> (items : List A) -> (key_fn : A -> K) ->
+  Eq (join (chunk_by same items key_fn)) items := by
+  take A K same tells items key_fn
+  split items
+  | nil use Eq.refl
+  | cons x xs ih
+    use carry (fun r => Eq (join r) (List.cons x xs)) _ _ (chunk_is_go same key_fn x xs) ?all
+    use join_go same key_fn xs (List.cons x List.nil) (key_fn x)
+theorem chunk_by_groups : (A K : Type) -> (same : K -> K -> Bool) -> Tells same -> (items : List A) -> (key_fn : A -> K) ->
+  Grouped key_fn (chunk_by same items key_fn) := by
+  take A K same tells items key_fn
+  split items
+  | nil use Grouped.nothing
+  | cons x xs ih
+    use carry (Grouped key_fn) _ _ (chunk_is_go same key_fn x xs) ?all
+    use from_grouped key_fn x _ (go_groups same tells key_fn xs x List.nil Eq.refl)

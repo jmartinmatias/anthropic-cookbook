@@ -1,0 +1,156 @@
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem flip {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  use Eq.refl
+theorem cong {u, v} {A : Sort u} {B : Sort v} (f : A -> B) {a b : A} (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  use Eq.refl
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+
+-- A condition is yes or no, and one may count on which
+theorem cases {P : Prop} (b : Bool) : (Eq b Bool.yes -> P) -> (Eq b Bool.no -> P) -> P := by
+  split b
+  | no
+    take y n
+    use n Eq.refl
+  | yes
+    take y n
+    use y Eq.refl
+theorem if_yes {A : Type} {c : Bool} (a b : A) (h : Eq c Bool.yes) : Eq (if c a b) a := by
+  rewrite h
+  use Eq.refl
+theorem if_no {A : Type} {c : Bool} (a b : A) (h : Eq c Bool.no) : Eq (if c a b) b := by
+  rewrite h
+  use Eq.refl
+def IsYes (b : Bool) : Prop := Bool.rec (fun _ => Prop) False (Eq 0 0) b
+theorem no_is_not_yes {P : Prop} (h : Eq Bool.yes Bool.no) : P := by
+  have f : False
+  | f
+    have g : Eq (Eq 0 0) False
+    | g use cong IsYes h
+    rewrite <- g
+    use Eq.refl
+  split f
+
+theorem put_yes {A : Type} (same : A -> A -> Bool) (e : Pair A Nat) (rest : List (Pair A Nat)) (x : A) (n : Nat)
+    (h : Eq (same (Pair.1 e) x) Bool.yes) :
+    Eq (put same (List.cons e rest) x n) (List.cons (Pair.pair (Pair.1 e) n) rest) := if_yes _ _ h
+theorem put_no {A : Type} (same : A -> A -> Bool) (e : Pair A Nat) (rest : List (Pair A Nat)) (x : A) (n : Nat)
+    (h : Eq (same (Pair.1 e) x) Bool.no) :
+    Eq (put same (List.cons e rest) x n) (List.cons e (put same rest x n)) := if_no _ _ h
+
+-- What stands at y after a put at x
+theorem get_put {A : Type} (same : A -> A -> Bool) (t : Tells same) (x y : A) (n : Nat) (d : List (Pair A Nat)) :
+    Eq (get same (put same d x n) y 0) (if (same x y) n (get same d y 0)) := by
+  split d
+  | nil use Eq.refl
+  | cons e rest ih
+    use cases (same (Pair.1 e) x) ?known ?other
+    | known
+      take h
+      have k : Eq (Pair.1 e) x
+      | k use And.1 (t (Pair.1 e) x) h
+      use chain (cong (fun d => get same d y 0) (put_yes same e rest x n h)) ?then
+      use chain (cong (fun k => if (same k y) n (get same rest y 0)) k) ?then
+      use cases (same x y) ?a ?b
+      | a
+        take g
+        use chain (if_yes _ _ g) (flip (if_yes _ _ g))
+      | b
+        take g
+        have g2 : Eq (same (Pair.1 e) y) Bool.no
+        | g2 use chain (cong (fun k => same k y) k) g
+        use chain (if_no _ _ g) (flip (chain (if_no _ _ g) (if_no _ _ g2)))
+    | other
+      take h
+      use chain (cong (fun d => get same d y 0) (put_no same e rest x n h)) ?then
+      use chain (cong (fun r => if (same (Pair.1 e) y) (Pair.2 e) r) ih) ?then
+      use cases (same x y) ?a ?b
+      | a
+        take g
+        use cases (same (Pair.1 e) y) ?c ?d
+        | c
+          take f
+          use no_is_not_yes (chain (flip ?s) h)
+          use And.2 (t (Pair.1 e) x) (chain (And.1 (t (Pair.1 e) y) f) (flip (And.1 (t x y) g)))
+        | d
+          take f
+          use chain (if_no _ _ f) (chain (if_yes _ _ g) (flip (if_yes _ _ g)))
+      | b
+        take g
+        use chain (cong (fun r => if (same (Pair.1 e) y) (Pair.2 e) r) (if_no _ _ g)) (flip (if_no _ _ g))
+
+def one_more {A : Type} (same : A -> A -> Bool) (d : List (Pair A Nat)) (x : A) : List (Pair A Nat) :=
+  put same d x (add (get same d x 0) 1)
+
+theorem counts_from {A : Type} (same : A -> A -> Bool) (t : Tells same) (x : A) (xs : List A) :
+    (d : List (Pair A Nat)) -> Eq (get same (loop (one_more same) d xs) x 0) (add (get same d x 0) (count same xs x)) := by
+  split xs
+  | nil
+    take d
+    use Eq.refl
+  | cons y rest ih
+    take d
+    use chain (ih (one_more same d y)) ?then
+    use chain (cong (fun g => add g (count same rest x)) (get_put same t y x _ d)) ?then
+    use cases (same y x) ?a ?b
+    | a
+      take h
+      have k : Eq y x
+      | k use And.1 (t y x) h
+      use chain (cong (fun g => add g (count same rest x)) (if_yes _ _ h)) ?then
+      use chain (cong (fun z => add (add (get same d z 0) 1) (count same rest x)) k) ?then
+      use chain (succ_add _ _) (flip (cong (add (get same d x 0)) (if_yes _ _ h)))
+    | b
+      take h
+      use chain (cong (fun g => add g (count same rest x)) (if_no _ _ h)) (flip (cong (add (get same d x 0)) (if_no _ _ h)))
+
+theorem tally_counts_each : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (xs : List A) -> (x : A) ->
+  Eq (get same (tally same xs) x 0) (count same xs x) :=
+  fun A same t xs x => chain (counts_from same t x xs List.nil) (zero_add _)
+
+def total {A : Type} (s : Nat) (d : List (Pair A Nat)) : Nat := loop (fun sum e => add sum (Pair.2 e)) s d
+theorem total_succ {A : Type} (d : List (Pair A Nat)) :
+    (s : Nat) -> Eq (total (Nat.succ s) d) (Nat.succ (total s d)) := by
+  split d
+  | nil
+    take s
+    use Eq.refl
+  | cons e rest ih
+    take s
+    use chain (cong (fun s => total s rest) (succ_add s (Pair.2 e))) (ih (add s (Pair.2 e)))
+theorem total_one_more {A : Type} (same : A -> A -> Bool) (x : A) (d : List (Pair A Nat)) :
+    (s : Nat) -> Eq (total s (one_more same d x)) (Nat.succ (total s d)) := by
+  split d
+  | nil
+    take s
+    use Eq.refl
+  | cons e rest ih
+    take s
+    use cases (same (Pair.1 e) x) ?a ?b
+    | a
+      take h
+      use chain (cong (total s) (put_yes same e rest x _ h)) ?then
+      use chain (cong (fun g => total (add s (add g 1)) rest) (if_yes _ _ h)) (total_succ rest (add s (Pair.2 e)))
+    | b
+      take h
+      use chain (cong (total s) (put_no same e rest x _ h)) ?then
+      use chain (cong (fun g => total (add s (Pair.2 e)) (put same rest x (add g 1))) (if_no _ _ h)) (ih (add s (Pair.2 e)))
+theorem total_from {A : Type} (same : A -> A -> Bool) (xs : List A) :
+    (d : List (Pair A Nat)) -> Eq (total 0 (loop (one_more same) d xs)) (add (total 0 d) (len xs)) := by
+  split xs
+  | nil
+    take d
+    use Eq.refl
+  | cons x rest ih
+    take d
+    use chain (ih (one_more same d x)) (chain (cong (fun s => add s (len rest)) (total_one_more same x d 0)) (succ_add _ _))
+
+theorem tally_counts_all : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (xs : List A) ->
+  Eq (loop (fun sum e => add sum (Pair.2 e)) 0 (tally same xs)) (len xs) :=
+  fun A same t xs => chain (total_from same xs List.nil) (zero_add _)

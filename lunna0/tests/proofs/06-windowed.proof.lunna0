@@ -1,0 +1,245 @@
+theorem zero_add (n : Nat) : Eq (add 0 n) n := by
+  split n auto auto
+theorem chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem sym {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  auto
+theorem cong {A B : Type} (f : A -> B) {a b : A} (h : Eq a b) : Eq (f a) (f b) := by
+  rewrite h
+  auto
+theorem succ_add (m n : Nat) : Eq (add (Nat.succ m) n) (Nat.succ (add m n)) := by
+  split n auto auto
+theorem add_comm (m n : Nat) : Eq (add m n) (add n m) := by
+  split n
+  | zero auto zero_add
+  | succ k ih auto succ_add
+theorem add_assoc (a b c : Nat) : Eq (add (add a b) c) (add a (add b c)) := by
+  split c auto auto
+theorem sub_succ (a b : Nat) : Eq (sub (Nat.succ a) (Nat.succ b)) (sub a b) := by
+  split b auto auto
+-- the same on both sides falls away
+theorem sub_both (a b c : Nat) : Eq (sub (add a c) (add b c)) (sub a b) := by
+  split c
+  | zero auto
+  | succ k ih use chain (sub_succ (add a k) (add b k)) ih
+theorem sub_of_sum (m n : Nat) : Eq (sub (add m n) m) n := by
+  split m
+  | zero auto zero_add
+  | succ k ih
+    rewrite succ_add
+    use chain (sub_succ _ k) ih
+theorem sub_zero_left (n : Nat) : Eq (sub 0 n) 0 := by
+  split n auto auto
+theorem sub_sum (m n : Nat) : Eq (sub m (add m n)) 0 := by
+  split m
+  | zero use sub_zero_left
+  | succ k ih
+    rewrite succ_add
+    use chain (sub_succ k _) ih
+-- a <= a + k, and a + j + 1 <= a is wrong
+theorem below (a k : Nat) : Eq (at_most a (add a k)) Bool.yes := by
+  have h : Eq (is_zero (sub a (add a k))) Bool.yes
+  | h
+    rewrite sub_sum
+    auto
+  use h
+theorem above (a k : Nat) : Eq (at_most (add a (Nat.succ k)) a) Bool.no := by
+  have h : Eq (is_zero (sub (add a (Nat.succ k)) a)) Bool.no
+  | h
+    rewrite sub_of_sum
+    auto
+  use h
+theorem compare (a : Nat) : (b : Nat) -> Or (Exists (fun k => Eq b (add (Nat.succ a) k))) (Exists (fun k => Eq a (add b k))) := by
+  split a
+  | zero
+    take b
+    split b
+    | zero use Or.right (Exists.intro 0 Eq.refl)
+    | succ b use Or.left (Exists.intro b (sym (chain (succ_add 0 b) (by auto zero_add))))
+  | succ a ih
+    take b
+    split b
+    | zero use Or.right (Exists.intro (Nat.succ a) (sym (zero_add _)))
+    | succ b
+      split (ih b)
+      | left h
+        split h
+        | intro k e
+          use Or.left (Exists.intro k ?l)
+          rewrite e
+          use sym (succ_add _ k)
+      | right h
+        split h
+        | intro k e
+          use Or.right (Exists.intro k ?r)
+          rewrite e
+          use sym (succ_add _ k)
+theorem zero_mul (n : Nat) : Eq (mul 0 n) 0 := by
+  split n auto auto
+theorem succ_mul (m n : Nat) : Eq (mul (Nat.succ m) n) (add (mul m n) n) := by
+  split n
+  | zero auto
+  | succ n ih
+    have h : Eq (Nat.succ (add (mul (Nat.succ m) n) m)) (Nat.succ (add (add (mul m n) m) n))
+    | h
+      rewrite ih
+      rewrite add_assoc
+      rewrite add_comm n m
+      rewrite add_assoc
+      auto
+    use h
+theorem nth_nil {A : Type} (i : Nat) : Eq (nth (@List.nil A) i) Option.none := by
+  split i auto auto
+-- past the end E, no number counts
+theorem past (E k j : Nat) : Eq (less (add (add E k) j) E) Bool.no := by
+  have h : Eq (at_most (add E (Nat.succ (add k j))) E) Bool.no
+  | h use above
+  rewrite add_assoc
+  use h
+
+theorem nth_range {B : Type} (f : Nat -> B) (E s r : Nat) : (a i : Nat) -> Exists (fun k => Eq (add a r) (add E k)) ->
+    Eq (nth (map f (range_in r a E (Nat.succ s))) i)
+      (if (less (add a (mul i (Nat.succ s))) E) (Option.some (f (add a (mul i (Nat.succ s))))) Option.none) := by
+  split r
+  | zero
+    take a i h
+    split h
+    | intro k e
+      have e2 : Eq a (add E k)
+      | e2 use e
+      rewrite e2
+      rewrite past
+      use nth_nil
+  | succ r ih
+    take a i h
+    split (compare a E)
+    | left c
+      split c
+      | intro k e
+        have y : Eq (less a E) Bool.yes
+        | y
+          rewrite e
+          use below
+        rewrite y
+        split i
+        | zero
+          have z : Eq (add a (mul 0 (Nat.succ s))) a
+          | z use cong (add a) (zero_mul (Nat.succ s))
+          rewrite z
+          rewrite y
+          use Eq.refl
+        | succ j
+          have g : Eq (add a (mul (Nat.succ j) (Nat.succ s))) (add (add a (Nat.succ s)) (mul j (Nat.succ s)))
+          | g use chain (cong (add a) (chain (succ_mul j (Nat.succ s)) (add_comm (mul j (Nat.succ s)) (Nat.succ s)))) (sym (add_assoc a (Nat.succ s) (mul j (Nat.succ s))))
+          use chain (ih (add a (Nat.succ s)) j ?enough) (cong (fun (x : Nat) => if (less x E) (Option.some (f x)) Option.none) (sym g))
+          split h
+          | intro q e3
+            use Exists.intro (add q s) ?sum
+            rewrite <- add_assoc
+            rewrite <- e3
+            rewrite succ_add
+            rewrite succ_add
+            rewrite add_assoc
+            rewrite add_assoc
+            rewrite add_comm s r
+            auto
+    | right c
+      split c
+      | intro k e
+        rewrite e
+        rewrite past
+        have p0 : Eq (less (add E k) E) Bool.no
+        | p0 use past E k 0
+        rewrite p0
+        use nth_nil
+
+theorem slice_is {A : Type} (xs : List A) (i w : Nat) : Eq (slice xs i (add i w)) (take w (drop i xs)) := by
+  have h : Eq (take (sub (add i w) i) (drop i xs)) (take w (drop i xs))
+  | h
+    rewrite sub_of_sum
+    auto
+  use h
+
+theorem fits (m k W : Nat) : Eq (at_most (add m W) (add W k)) (less m (Nat.succ k)) := by
+  have h : Eq (is_zero (sub (add m W) (add W k))) (is_zero (sub (Nat.succ m) (Nat.succ k)))
+  | h
+    rewrite add_comm W k
+    use cong is_zero (chain (sub_both m k W) (sym (sub_succ m k)))
+  use h
+
+theorem too_long (m n k : Nat) : Eq (at_most (add m (add (Nat.succ n) k)) n) Bool.no := by
+  have h : Eq (add m (add (Nat.succ n) k)) (add n (Nat.succ (add k m)))
+  | h
+    rewrite add_comm m
+    rewrite succ_add
+    rewrite succ_add
+    rewrite add_assoc
+    auto
+  rewrite h
+  use above
+
+theorem same_window {A : Type} (items : List A) (x : Option (List A)) (m W k : Nat) (e : Eq (len items) (add W k))
+    (q : Eq x (if (less (add 0 m) (Nat.succ k)) (Option.some (slice items (add 0 m) (add (add 0 m) W))) Option.none)) :
+    Eq x (if (at_most (add m W) (len items)) (Option.some (take W (drop m items))) Option.none) := by
+  rewrite q
+  rewrite e
+  rewrite fits
+  rewrite zero_add
+  rewrite slice_is
+  auto
+
+theorem windowed_is_right : (A : Type) -> (items : List A) -> (w s : Nat) ->
+  Exists (fun (windows : List (List A)) => And (Eq (windowed items (Nat.succ w) (Nat.succ s)) (Result.value windows))
+    ((i : Nat) -> Eq (nth windows i)
+      (if (at_most (add (mul i (Nat.succ s)) (Nat.succ w)) (len items)) (Option.some (take (Nat.succ w) (drop (mul i (Nat.succ s)) items))) Option.none))) := by
+  take A items w s
+  let f := fun (i : Nat) => slice items i (add i (Nat.succ w))
+  have open : Eq (windowed items (Nat.succ w) (Nat.succ s)) (if (less (len items) (Nat.succ w)) (Result.value List.nil)
+      (Result.value (map f (range 0 (add (sub (len items) (Nat.succ w)) 1) (Nat.succ s)))))
+  | open
+    have o1 : Eq (at_most (Nat.succ w) 0) Bool.no
+    | o1 use Eq.refl
+    use Eq.refl
+  rewrite open
+  split (compare (len items) (Nat.succ w))
+  | left c
+    split c
+    | intro k e
+      use Exists.intro List.nil (And.intro ?short ?none)
+      | short
+        rewrite e
+        have y : Eq (less (len items) (add (Nat.succ (len items)) k)) Bool.yes
+        | y use below
+        rewrite y
+        auto
+      | none
+        take i
+        have n : Eq (at_most (add (mul i (Nat.succ s)) (Nat.succ w)) (len items)) Bool.no
+        | n
+          rewrite e
+          use too_long
+        rewrite n
+        use nth_nil
+  | right c
+    split c
+    | intro k e
+      use Exists.intro (map f (range 0 (Nat.succ k) (Nat.succ s))) (And.intro ?long ?all)
+      | long
+        rewrite e
+        have n : Eq (less (add (Nat.succ w) k) (Nat.succ w)) Bool.no
+        | n use past (Nat.succ w) k 0
+        rewrite n
+        use cong (fun (x : Nat) => Result.value (map f (range 0 (Nat.succ x) (Nat.succ s)))) (sub_of_sum (Nat.succ w) k)
+      | all
+        take i
+        use same_window items _ (mul i (Nat.succ s)) (Nat.succ w) k e (nth_range f (Nat.succ k) s (Nat.succ k) 0 i (Exists.intro 0 (zero_add _)))
+
+theorem windowed_refuses_0 : (A : Type) -> (items : List A) -> (n : Nat) -> And (Eq (windowed items 0 n) Result.error) (Eq (windowed items n 0) Result.error) := by
+  take A items n
+  use And.intro ?a ?b
+  | a use Eq.refl
+  | b split n
+    | zero use Eq.refl
+    | succ k use Eq.refl

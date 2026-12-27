@@ -1,0 +1,93 @@
+theorem trans {A : Type} (a b c : A) (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+
+theorem append_nil {A : Type} (xs : List A) : Eq (append xs List.nil) xs := by
+  split xs
+  | nil auto
+  | cons x r ih
+    rewrite ih
+    auto
+
+theorem push_append {A : Type} (xs : List A) (x : A) (ys : List A) :
+    Eq (append (push xs x) ys) (append xs (List.cons x ys)) := by
+  split xs
+  | nil auto
+  | cons y r ih
+    rewrite <- ih
+    auto
+
+def front {A : Type} (p : A -> Bool) (xs : List A) : List A :=
+  List.rec A (fun _ => List A) List.nil (fun x _ r => if (p x) (List.cons x r) List.nil) xs
+
+def go {A : Type} (p : A -> Bool) (xs acc : List A) : List A :=
+  List.rec A (fun _ => List A -> List A) (fun result => result)
+    (fun item _ later result => if (p item) (later (push result item)) result) xs acc
+
+theorem go_step {A : Type} (b : Bool) (x : A) (acc f l : List A) (h : Eq l (append (push acc x) f)) :
+    Eq (if b l acc) (append acc (if b (List.cons x f) List.nil)) := by
+  split b
+  | no
+    rewrite (append_nil acc)
+    auto
+  | yes
+    use (trans l (append (push acc x) f) (append acc (List.cons x f)) h (push_append acc x f))
+
+theorem go_front {A : Type} (p : A -> Bool) (xs : List A) :
+    (acc : List A) -> Eq (go p xs acc) (append acc (front p xs)) := by
+  split xs
+  | nil
+    take acc
+    rewrite (append_nil acc)
+    auto
+  | cons x r ih
+    take acc
+    use (go_step (p x) x acc (front p r) (go p r (push acc x)) (ih (push acc x)))
+
+def Stops {A : Type} (p : A -> Bool) (rest : List A) : Prop :=
+  Or (Eq rest List.nil) (Exists (fun (x : A) => Exists (fun (more : List A) => And (Eq rest (List.cons x more)) (Eq (p x) Bool.no))))
+
+def Right {A : Type} (p : A -> Bool) (items f : List A) : Prop :=
+  Exists (fun (rest : List A) => And (Eq (append f rest) items)
+    (And (All (fun x => Eq (p x) Bool.yes) f) (Stops p rest)))
+
+theorem cons_same {A : Type} (x : A) (a b : List A) (h : Eq a b) : Eq (List.cons x a) (List.cons x b) := by
+  rewrite h
+  auto
+
+theorem cons_right {A : Type} (p : A -> Bool) (x : A) (r f : List A) (hx : Eq (p x) Bool.yes)
+    (h : Right p r f) : Right p (List.cons x r) (List.cons x f) := by
+  split h
+  | intro rest h
+    split h
+    | intro e h
+      split h
+      | intro a s
+        use (Exists.intro rest (And.intro (cons_same x (append f rest) r e) (And.intro (And.intro hx a) s)))
+
+theorem front_step {A : Type} (p : A -> Bool) (x : A) (r f : List A) (h : Right p r f) (b : Bool) :
+    Eq (p x) b -> Right p (List.cons x r) (if b (List.cons x f) List.nil) := by
+  split b
+  | no
+    take e
+    use (Exists.intro (List.cons x r) (And.intro Eq.refl (And.intro Eq.refl (Or.right (Exists.intro x (Exists.intro r (And.intro Eq.refl e)))))))
+  | yes
+    take e
+    use (cons_right p x r f e h)
+
+theorem front_right {A : Type} (p : A -> Bool) (xs : List A) : Right p xs (front p xs) := by
+  split xs
+  | nil
+    use (Exists.intro List.nil (And.intro Eq.refl (And.intro Eq.refl (Or.left Eq.refl))))
+  | cons x r ih
+    use (front_step p x r (front p r) ih (p x) Eq.refl)
+
+theorem move {A : Type} (P : A -> Prop) (a b : A) (e : Eq a b) (h : P b) : P a := by
+  rewrite e
+  use h
+
+theorem take_while_is_right : (A : Type) -> (items : List A) -> (predicate : A -> Bool) ->
+  Exists (fun (rest : List A) => And (Eq (append (take_while items predicate) rest) items)
+    (And (All (fun x => Eq (predicate x) Bool.yes) (take_while items predicate))
+      (Or (Eq rest List.nil) (Exists (fun (x : A) => Exists (fun (more : List A) => And (Eq rest (List.cons x more)) (Eq (predicate x) Bool.no))))))) :=
+  fun A items p => move (Right p items) (take_while items p) (front p items) (go_front p items List.nil) (front_right p items)
