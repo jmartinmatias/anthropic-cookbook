@@ -23,7 +23,9 @@ With nobody watching, a wrong yes is far worse than a wrong no, since no one wil
 
 ## The steps
 
-Each has its number before it starts. Between "reached" and "stop", mend it and try once more.
+Most of the effort goes here and not into Lunna 0, since value has shown up here first: a second agent found 65 real
+gaps in the tests of 30 tasks. But a step is only paid for once the one before has reached its number. Between "reached" and
+"stop", mend it and try once more. Before each step the owner hears what it costs, what it should show, and when it stops.
 
 | | What | Reached | Stop |
 |---|---|---|---|

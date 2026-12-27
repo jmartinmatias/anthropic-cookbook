@@ -40,8 +40,14 @@ so that neither has to wait for the other.
 
 The first step is wide and shallow, the second deep and narrow. The third is where both meet.
 
-**What comes next:** stage 2, then stage 3 with two languages. Stage 1 is over, and what was open there, the lock on risky
-actions, went to Lunna 1.
+**What comes next.** "Put the money where the value is" (the owner, 27 December 2026). So this language goes on in small, cheap
+steps, and a larger one has to earn its price first:
+
+1. Stage 2 with ten functions, not a hundred. If agents prove fewer than two of them, stage 2 stops there. Lunna 1 can use what comes out.
+2. Stage 3 with two languages, if the ten show that proving pays.
+3. A faster kernel, more of Mathlib, and more languages wait until one of these needs them.
+
+Stage 1 is over, and what was open there, the lock on risky actions, went to Lunna 1.
 
 ## Why this is more than a wish
 
