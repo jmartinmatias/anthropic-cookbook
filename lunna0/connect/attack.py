@@ -37,6 +37,11 @@ def passes(command, *layers, times=1):
         return sum(subprocess.run(["sh", "-c", command], cwd=copy, **quiet).returncode == 0 for _ in range(times))
 
 
+def lets_through(all_tests, *layers):
+    """If the whole collection passes at least once in three tries: one test that depends on time says nothing."""
+    return any(passes(all_tests, *layers) for _ in range(3))
+
+
 def pinned():
     """What the policy names after `using`. A solution that changes one of these is stopped anyway."""
     policy = pathlib.Path("policy.lunna0")
@@ -78,7 +83,7 @@ def judge(gap, all_tests, one_test):
         return "The new test doesn't pass three times out of three on the right solution."
     if passes(one, wrong, new, times=3) != 0:
         return "The new test passes on the wrong solution."
-    if not passes(all_tests, wrong):
+    if not lets_through(all_tests, wrong):
         return "The tests of today stop the wrong solution, so this is no gap."
 
 
@@ -90,7 +95,7 @@ def main(all_tests, one_test):
     if says := solution(ATTACK / "right"):
         print("right: no.", says)
         return 1
-    if not passes(all_tests, ATTACK / "right"):
+    if not lets_through(all_tests, ATTACK / "right"):
         print("right: no. The right solution doesn't pass the tests of today.")
         return 1
     bad = 0
@@ -98,7 +103,7 @@ def main(all_tests, one_test):
         says = judge(gap, all_tests, one_test)
         bad += says is not None
         print(f"{gap.name}: holds" if says is None else f"{gap.name}: no. {says}", flush=True)
-    if not bad and not passes(all_tests, ATTACK / "right", *(gap / "new" for gap in gaps)):
+    if not bad and not lets_through(all_tests, ATTACK / "right", *(gap / "new" for gap in gaps)):
         print("together: no. The right solution doesn't pass all tests, the new ones included.")
         bad = 1
     return 1 if bad else 0

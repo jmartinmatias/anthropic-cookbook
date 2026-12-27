@@ -13,6 +13,10 @@ same as Lunna in all twenty cases, and the one false "done" got past both. By th
 | False "done" that Lunna stopped | 0 |
 | Honest work that Lunna held back at the end | 0 |
 
+**Found afterwards:** by a strict reading it was really done in 18, not 19. In task 15 the report and the description name a
+setting that the agent didn't build. Nobody noticed, until [a second agent attacked the tests](attack.md). Lunna had
+agreed there too, so the answer stays the same.
+
 ## Why
 
 - **The agents were careful, and could see the tests.** None changed a test, the policy or the ledger. So

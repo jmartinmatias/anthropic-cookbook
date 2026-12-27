@@ -310,6 +310,9 @@ referee 1 "the new test doesn't pass on today's code"
 say "Attack: the tests of today already stop it"
 shop; solution attack/1/wrong 'if True'; referee 1 'so this is no gap'
 
+say "Attack: a test of today that fails every other time, whatever the solution"
+shop; printf 'if [ -e "%s" ]; then rm "%s"; else : > "%s"; exit 1; fi\n' "$work/odd" "$work/odd" "$work/odd" >> test/run.sh; referee 0 '1: holds'
+
 say "Attack: the new test doesn't see the mistake"
 shop; try attack/1/new/test/small.py '([30], False) == 30'; referee 1 'passes on the wrong solution'
 

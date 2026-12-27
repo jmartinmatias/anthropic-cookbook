@@ -127,10 +127,12 @@ wrong solution that passes all tests, and a new test that stops it.
    python3 -B attack.py "sh test/run.sh" "python3 -B {}"
    ```
    The first command is that of your evidence. The second runs one test file.
+   If your tests take long, so does this: it runs all of them at least once for each gap.
 4. Read each `gap.json`. If you agree, copy its `new/` over the project and name the file after `using`. Then
    take `attack/` away and seal.
 
-The referee shows that a gap is there. Whether it matters is for you to say.
+The referee shows that a gap is there. Whether it matters is for you to say. In 30 real tasks, about four out of five of
+the gaps mattered, and the one that was known beforehand was missed (`tests/uncode/attack.md` in the source).
 
 ## What it does not do
 

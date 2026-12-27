@@ -88,11 +88,35 @@ What this doesn't touch: a signature that is needed, a file that an agent may no
 repeated until it passes. There the tests alone say nothing. Those are the cases in `usecases/`, and they
 were tried with made-up work, not with real tasks.
 
-## Next, if the owner wants it: attack the promise
+## Attack the promise: go on
 
-The weak spot was the promise, so that is what to work on. Before the seal, a second agent gets the report
+The weak spot was the promise, so that was next. Before the seal, a second agent gets the report
 and the tests, and tries to write a wrong solution that passes. Each one that it finds makes the tests better.
+Decided before the first attack:
 
-- Try it on the same 20 tasks. The later tests of the project say which gaps were real.
+- Try it on the same 20 tasks, and on 10 new ones. The later tests of the project say which gaps were real.
 - **Go on**: it finds the gap of task 6, or at least two other real ones, and most of what it reports is real.
 - **Stop**: it finds no real gap.
+
+| | 20 tasks | 10 new tasks |
+|---|---|---|
+| Gaps it reported | 51 | 28 |
+| Proven by later tests | 8, in 5 tasks | 1 |
+| Proven or fair | 44 | 21 |
+
+**So: go on.** In finished work that everybody had taken as done, it also caught a setting that was never built, and two
+faults that the project found itself a month later. But it missed the gap of task 6. So it makes a
+promise tighter, not complete. [All 79 gaps](tests/uncode/attack.md), with the verdicts and how it was done.
+
+The step is part of [connect/README.md](connect/README.md#before-the-seal-attack-the-tests) now.
+
+## Next, if the owner wants it: does it lead to better work?
+
+So far the new tests were only laid over work that was finished. The question that counts is another one: does an
+agent hand in better work if the attack came first?
+
+- Take 40 new tasks, since of the first 20 only three ended with a fault (5, 6 and 15). Each is done twice by fresh
+  agents: once with the owner's tests, once with the gaps closed.
+- A judge who doesn't know which is which looks for faults in both, with the project's later tests at hand.
+- **Go on**: with the attack first, at least half of the faults are gone. **Stop**: less than a quarter, or there
+  are fewer than four without it, since then the problem is small.
