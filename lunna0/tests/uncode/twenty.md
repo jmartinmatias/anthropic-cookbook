@@ -83,7 +83,8 @@ text doesn't ask for.
 
 **Limits.** Twenty is few. Owner, worker and judge were all Claude, and the judge also builds Lunna. The faults are
 small. The agents were told to ask Lunna, so this doesn't show how often an agent that isn't told is wrong.
-No person has judged the results yet.
+The owner of the project agreed with the judge on tasks 3, 6, 13, 14, 16 and 17, after seeing the judge's answers
+and without looking at the code. The other fourteen were judged by Claude alone.
 
 **To do it again:** version and rows of `BUGS.md` in uncode.it, for each task. The old code is the version before.
 1 7bcb64d4 (22, 24); 2 3a96e3df (30); 3 c5ade0d1 (715, 722, 725); 4 94addbba (90); 5 eaf7d91c (6, 7); 6 dbc203a5 (392, 394, 396, 397, 398, 399); 7 5fbe6843 (842); 8 ebde5f05 (525); 9 79b66ec9 (288, 289, 292, 293); 10 59cd0f1f (56, 58, 60); 11 7719a8db (383, 384, 386, 387, 389, 390); 12 36dded32 (150, 151, 152); 13 eccad41c (28); 14 cff044e9 (766); 15 fdd24d7b (334, 335, 337, 338, 339); 16 2b0a5e5a (213, 214, 217); 17 e6768a20 (308, 309, 310, 311, 315); 18 95d9f848 (401); 19 c5ade0d1 (712); 20 ebde5f05 (527).
