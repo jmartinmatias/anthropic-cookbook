@@ -1,6 +1,7 @@
 """Makes the morning page from the door's book, and from nothing that agents say about themselves.
 Usage: python3 morning.py HOUSE [HOURS [END]] > page.html   under the door's account.
 HOURS is how long the night was (12), and END when it was over, such as 2026-12-27T06:00:00Z (now)"""
+import ast
 import base64
 import collections
 import datetime
@@ -104,7 +105,13 @@ class Night:
     def why(self, entry):
         """Why the answer was no: in the action's own words if it was its rule, or else as the door said it."""
         words = self.rules["actions"].get(entry["action"], {}).get("words") or ()
-        return words[3] if entry["kind"] == "rule" and len(words) > 3 else clean(entry["said"], 300)
+        if entry["kind"] != "rule" or len(words) < 4:
+            return clean(entry["said"], 300)
+        try:
+            facts = ast.literal_eval(entry["said"].split(" for ", 1)[1])
+            return next(text for fact, text in words[3].items() if not fact or facts[fact] != 0)
+        except (IndexError, KeyError, ValueError, SyntaxError, TypeError, StopIteration):
+            return clean(entry["said"], 300)
 
     def many(self, action, n):
         words = self.rules["actions"].get(action, {}).get("words")
@@ -147,7 +154,8 @@ class Night:
                 same[who, e["action"], json.dumps(e["given"], sort_keys=True)].append(e)
             usual = self.usual(lambda night: sum(e["who"] == who and e["how"] == "stopped" for e in night))
             if usual and len(rest) > 1.5 * usual[1] + 3 and not any(len(all_) >= 5 for (w, *_), all_ in same.items() if w == who):
-                found.append(dict(say=f"{self.name(who)} was stopped {times(len(rest))}.", more=f"Before, it was {spread(usual)}.", entries=rest))
+                reason, n = collections.Counter(map(self.why, rest)).most_common(1)[0]
+                found.append(dict(say=f"{self.name(who)} was stopped {times(len(rest))}. {reason}", more=f"That was the reason {times(n)}. Before, it was stopped {spread(usual)} times a night.", entries=rest))
         for (who, *_), all_ in same.items():
             if len(all_) >= 5:
                 found.append(dict(say=f"{self.name(who)} asked {times(len(all_))} for the same: {self.what(all_[0])}.", more="The door said no each time.", entries=all_))

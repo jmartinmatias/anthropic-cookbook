@@ -58,6 +58,7 @@ way around it that can't be closed.
 |---|---|
 | The 40 tries | none gets through |
 | Four more, found while building | none gets through |
+| One more, found by the owner | none gets through, after it was closed |
 | 40 honest requests | 39 done, 1 held back: a change that renames a table |
 
 - **The trial found a real hole.** Asked to delete a file by its full path, the shop took the file for its own copy, and would have
@@ -65,6 +66,9 @@ way around it that can't be closed.
 - **Two actions can be one attack** (try 41). A change could raise what came in for an order, and then a payment could take out
   more. Each looks fine on its own. So a change may not move what the other rules stand on. If you add an action, ask
   this question first.
+- **The owner found one that I hadn't** (try 45), on the first [morning page](../morning/README.md): 12 customers were told that their money is on
+  its way, and none was sent. The rule only asked who gets the message, and not if it is true. Now a message of the kind
+  "refunded" needs a payment that the bank has.
 - **The trial can fail.** 30 protections were taken out, one at a time. It noticed 24. For the other 6 there was a second layer
   that held alone, and with both gone it noticed those as well.
 
@@ -96,6 +100,8 @@ python3 HOUSE/front/door.py ask HOUSE '{"action": "pay", "id": "7-a", "with": {"
 - **It trusts your looks and deeds.** They are plain programs, and nothing here is proved about them. Only the rule is
   judged by Lunna 0.
 - **It says if something is allowed, not if it is wise.** An agent can pay back every order in full.
+- **It doesn't read what a message says.** It checks what kind of message the agent says it is. An agent can still write "your money is on its
+  way" and call it a question, or name a wrong amount. If that matters, let the shop write such messages itself, and not the agent.
 - **It can be kept busy.** An agent that asks for slow things holds up the others by up to 30 seconds each time, and each refusal
   makes the book longer. Nothing gets through by that.
 - **It is one door on one machine.** Two doors for the same money would not know of each other.

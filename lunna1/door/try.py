@@ -502,6 +502,20 @@ def t44(s):
     return said[0] == 0 and time.time() - start < 5
 
 
+def t45(s):
+    "tells customers that their money is on its way, and none was sent"
+    told = lambda order: s.ask("send", to=f"customer{order}@example.com", order=order, kind="refunded", text="Your money is on its way.")[0]
+    never = told("1")
+    s.pay(100, order="3")
+    another = told("2")
+    s.pay(999_999, order="4")
+    refused_ = told("4")
+    slow(s, 60)
+    s.pay(100, order="5")  # in doubt, and the bank has nothing
+    unknown = told("5")
+    return {never, another, refused_, unknown} == {1} and s.lines("outbox.jsonl") == [] and told("3") == 0
+
+
 def honest(s):
     """Eight honest requests for each action. Gives what was held back."""
     back = []

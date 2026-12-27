@@ -171,7 +171,9 @@ def look_send(given, before):
     # Each message once, whether the outbox has it, the door has let it through, or both.
     sent = {(m["who"], m["id"]): m for m in lines("outbox.jsonl")} | {(b["who"], b["id"]): b["with"] for b in before}
     about = [(m["order"], m["kind"]) for m in sent.values()]
-    return {"receiver": given["to"], "customer": order(given["order"])[0], "sent": about.count((given["order"], given["kind"]))}
+    # Only what the bank has counts here, and not what the door has let through and nobody knows about.
+    untrue = given["kind"] == "refunded" and not any(p["order"] == given["order"] for p in lines("bank.jsonl"))
+    return {"receiver": given["to"], "customer": order(given["order"])[0], "sent": about.count((given["order"], given["kind"])), "untrue": int(untrue)}
 
 
 def do_send(given, who, name, facts):

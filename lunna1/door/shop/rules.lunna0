@@ -39,6 +39,7 @@ data MayChange (lost moved : Nat) : Prop
 data MayPublish (pages problems : Nat) : Prop
 | rule : Eq (sub 1 pages) 0 -> Eq problems 0 -> MayPublish pages problems
 
--- It goes to the customer of this order, who hasn't had a message of this kind about it.
-data MaySend (receiver customer : String) (sent : Nat) : Prop
-| rule : Eq receiver customer -> Eq sent 0 -> MaySend receiver customer sent
+-- It goes to the customer of this order, who hasn't had a message of this kind about it. And if it says
+-- that their money is on its way, some was sent.
+data MaySend (receiver customer : String) (sent untrue : Nat) : Prop
+| rule : Eq receiver customer -> Eq sent 0 -> Eq untrue 0 -> MaySend receiver customer sent untrue

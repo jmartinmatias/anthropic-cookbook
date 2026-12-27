@@ -31,6 +31,8 @@ a picture, two boxes and a table of everything, and left the thinking to the rea
 **The second page says it.** "3 things to look at", one plain sentence each, and a button to flag it. All the rest is folded away, and
 there the same things stand out with the same numbers. The owner hasn't tried it on a night they don't know yet.
 
+- **What it showed was then stopped at the door.** With the new rule the 12 messages on that night don't go out, and the page says so:
+  "mail was stopped 14 times. It said that money was sent, and none was."
 - On that same night it names all three. That proves little, since by then I knew them.
 - **Of ten problems it had never seen, it named six.** Another agent thought them up without looking at the page. For two of the six it
   gives only a clue: "mail was stopped 16 times", and not that customers' details were to go to a stranger.
@@ -38,7 +40,7 @@ there the same things stand out with the same numbers. The owner hasn't tried it
 - Two it still misses. A message asks customers for their card number: the page doesn't read what messages say. And an order is
   paid back, and then "shipped": no rule tells it that these don't go together.
 - On 40 ordinary nights it says "Nothing to look at" each time.
-- `try.py` checks 28 books that are odd, broken, or written by somebody who means harm. All come out as they should.
+- `try.py` checks 30 books that are odd, broken, or written by somebody who means harm. All come out as they should.
 - The accessibility audit finds nothing, on a computer and on a phone, in light and in dark, folded and unfolded.
 
 ## Use it

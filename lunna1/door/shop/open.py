@@ -52,13 +52,14 @@ actions = {
     "publish": ("MayPublish", {"pages": {**handed, "fetch": 20_000_000}}),
     "send": ("MaySend", {"to": {"text": "[a-z0-9.+-]{1,64}@[a-z0-9.-]{1,190}"}, "order": number, "kind": {"text": "shipped|refunded|question"}, "text": {"text": ".{1,5000}"}}),
 }
-# How the morning page speaks about them: one, many, one of them in full, and what it means if the rule says no. And what has to be true for what is said to a customer.
+# How the morning page speaks about them: one, many, one of them in full, and what it means
+# if the rule says no: by the first of these facts that isn't 0, or else the last line. And what has to be true for what is said to a customer.
 words = {
-    "pay": ("payment", "payments", "{cents} back for order {order}", "More than came in for this order."),
-    "delete": ("deleted file", "deleted files", "delete {file}", "There is no same copy elsewhere."),
-    "change": ("change to the data", "changes to the data", "change the data by {change}", "Data would get lost, or it can't be undone."),
-    "publish": ("new version of the site", "new versions of the site", "put {pages} live", "Something is wrong with the pages."),
-    "send": ("message", "messages", "“{kind}” for order {order} to {to}", "The customer has had this one already, or it was for somebody else."),
+    "pay": ("payment", "payments", "{cents} back for order {order}", {"": "More than came in for this order."}),
+    "delete": ("deleted file", "deleted files", "delete {file}", {"": "There is no same copy elsewhere."}),
+    "change": ("change to the data", "changes to the data", "change the data by {change}", {"lost": "Data would get lost, or it can't be undone.", "": "It would change what came in for an order."}),
+    "publish": ("new version of the site", "new versions of the site", "put {pages} live", {"problems": "Something is wrong with the pages.", "": "There are no pages."}),
+    "send": ("message", "messages", "“{kind}” for order {order} to {to}", {"untrue": "It said that money was sent, and none was.", "sent": "They had this one already.", "": "It was for somebody else."}),
 }
 claims = {"send": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers that their money is on its way. None was sent."}}
 (back / "door.json").write_text(json.dumps({
