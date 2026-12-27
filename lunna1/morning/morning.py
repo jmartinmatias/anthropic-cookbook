@@ -237,11 +237,11 @@ def span(entries):
     return first if first == last else f"{first} to {last}"
 
 
-def runs(entries):
-    """The night in fewer lines: what one agent did of the same kind and within ten minutes is one."""
+def runs(entries, told):
+    """The night in fewer lines: what one agent did of the same kind and within ten minutes is one. What is told above stands alone."""
     out, open_ = [], {}
     for e in entries:
-        key = e["who"], e["action"], e["how"], e["said"]
+        key = e["who"], e["action"], e["how"], e["said"], told.get(e["line"])
         if key in open_ and e["at"] - open_[key][-1]["at"] <= datetime.timedelta(minutes=10):
             open_[key].append(e)
         else:
@@ -249,9 +249,9 @@ def runs(entries):
             out.append(open_[key])
     return out
 
-def strip(night, width):
+def strip(night, width, told):
     """Every request as a dot at its time, one row for each agent: above the line if it was done, below if not.
-    What falls into the same few minutes is stacked, so a crowd shows."""
+    What falls into the same few minutes is stacked, so a crowd shows. What is told above is strong and carries its number."""
     left, step = (110 if width > 600 else 0), 8
     seconds, room = (night.end - night.start).total_seconds(), width - left - 12
     x = lambda at: left + 6 + room * (at - night.start).total_seconds() / seconds
@@ -262,22 +262,28 @@ def strip(night, width):
         for e in (e for e in night.here if e["who"] == who):
             place = int((x(e["at"]) - left) // step)
             tip = f"<title>{e['at']:%H:%M} {night.name(who)}: {clean(e['action'])}, {e['how']}</title>"
+            of = told.get(e["line"])
             if e["how"] == "in doubt":
-                ring.append((x(e["at"]), tip))
+                ring.append((x(e["at"]), tip, of))
                 continue
             pile, way = (up, -1) if e["how"] == "done" else (down, 1)
-            dots.append((left + place * step + step / 2, way * (7 + step * pile[place]), way < 0, tip))
+            dots.append((left + place * step + step / 2, way * (7 + step * pile[place]), way < 0, tip, of))
             pile[place] += 1
         base = y + (0 if left else 18) + max(14, 8 + step * max(up.values(), default=0))
         out.append(text(0, base + 4 if left else y + 13, night.name(who), "ink", 'font-weight="600"'))
         out.append(f'<path d="M{left} {base}H{width}" stroke="var(--line)"/>')
-        for cx, off, done, tip in dots:
-            out.append(f'<circle cx="{cx:.1f}" cy="{base + off}" r="{3.5 if done else 2.9}" fill="var(--{"mark" if done else "bg"})" stroke="var(--mark)" stroke-width="{0 if done else 1.3}">{tip}</circle>')
-        for cx, tip in ring:
+        far = {}
+        for cx, off, done, tip, of in sorted(dots, key=lambda dot: bool(dot[4])):
+            ink = "ink" if of else "dim"
+            if of and abs(off) >= abs(far.get(of, (0, 0))[1]):
+                far[of] = cx, off
+            out.append(f'<circle cx="{cx:.1f}" cy="{base + off}" r="{(3.5 if done else 2.9) + bool(of) / 2}" fill="var(--{ink if done else "bg"})" stroke="var(--{ink})" stroke-width="{0 if done else 1.8 if of else 1.2}">{tip}</circle>')
+        for of, (cx, off) in far.items():
+            out.append(text(cx + 8, base + off + 5, of, "ink", 'font-weight="700"'))
+        for cx, tip, of in ring:
             at_end = cx > width - 80
-            out.append(f'<circle cx="{cx:.1f}" cy="{base}" r="6" fill="var(--bg)" stroke="var(--mark)" stroke-width="2">{tip}</circle>')
-            if left:  # on a phone there is no room for it
-                out.append(text(cx + (-11 if at_end else 11), base + 15, "in doubt", "ink", 'text-anchor="end"' if at_end else ""))
+            out.append(f'<circle cx="{cx:.1f}" cy="{base}" r="6" fill="var(--bg)" stroke="var(--ink)" stroke-width="2.4">{tip}</circle>')
+            out.append(text(cx + (-10 if at_end else 10), base + 16, of, "ink", f'font-weight="700" text-anchor="{"end" if at_end else "start"}"'))
         y = base + max(18 if ring else 10, 6 + step * max(down.values(), default=0)) + 4
     grid, every, hour = [], (1 if left else 3), night.start.replace(minute=0, second=0)
     while hour <= night.end:
@@ -289,7 +295,7 @@ def strip(night, width):
 
 
 STYLE = """
-:root{color-scheme:light dark;--bg:light-dark(#ececee,#121214);--panel:light-dark(rgba(255,255,255,.72),rgba(44,44,48,.66));--ink:light-dark(#1b1b1e,#f2f2f4);--soft:light-dark(#55555c,#b3b3bb);--line:light-dark(rgba(0,0,0,.13),rgba(255,255,255,.15));--mark:light-dark(#3c3c43,#d4d4da);--link:light-dark(#0059b8,#7db8ff)}
+:root{color-scheme:light dark;--bg:light-dark(#ececee,#121214);--panel:light-dark(rgba(255,255,255,.72),rgba(44,44,48,.66));--ink:light-dark(#1b1b1e,#f2f2f4);--soft:light-dark(#55555c,#b3b3bb);--line:light-dark(rgba(0,0,0,.13),rgba(255,255,255,.15));--dim:light-dark(#83838b,#76767f);--link:light-dark(#0059b8,#7db8ff)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip;overflow-wrap:anywhere}
 main{max-width:820px;margin:0 auto;padding:36px 20px 110px}
@@ -306,12 +312,15 @@ svg{display:block;width:100%;height:auto}svg.small{display:none}
 table{border-collapse:collapse;width:100%;font-size:15px}
 th,td{text-align:start;vertical-align:middle;padding:6px 14px 6px 0;border-top:1px solid var(--line)}
 thead th{border-top:0;font-weight:600;color:var(--soft)}tbody th{font-weight:600}
+.stack tbody tr:not(.odd)>*{color:var(--soft);font-weight:400}.odd td:not(.f){font-weight:600}.odd .soft{color:inherit;font-weight:400}
+.no{display:inline-block;min-width:22px;padding:0 6px;border-radius:11px;background:var(--ink);color:var(--bg);font-size:13px;line-height:22px;font-weight:700;text-align:center;margin-right:4px}
+ol li>span:first-child{margin-top:1px}
 .t{white-space:nowrap;font-variant-numeric:tabular-nums}td:last-child{padding-right:0}td.f{text-align:end}
 #bar{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding:10px 20px}#bar>div{max-width:780px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 textarea{width:100%;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px}
 [hidden]{display:none!important}
 @media screen and (max-width:700px){main{padding:22px 14px 120px}h1{font-size:28px}ol li{grid-template-columns:18px minmax(0,1fr);padding:14px}ol .do{grid-column:2}svg.big{display:none}svg.small{display:block}
-.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.stack tr{display:block;border-top:1px solid var(--line);padding:8px 0}.stack tbody tr:first-child{border-top:0}.stack th,.stack td{display:block;border:0;padding:1px 0;text-align:start}.stack td.t{display:inline-block;margin-right:10px;color:var(--soft)}.stack td:empty{display:none}.stack td[data-is]::before{content:attr(data-is) ": ";color:var(--soft)}}
+.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.stack tr{display:block;border-top:1px solid var(--line);padding:8px 0}.stack tbody tr:first-child{border-top:0}.stack th,.stack td{display:block;border:0;padding:1px 0;text-align:start}.stack td.t,.stack tbody th{display:inline-block;margin-right:10px}.stack td:empty{display:none}.stack td[data-is]::before{content:attr(data-is) ": ";color:var(--soft)}}
 @page{size:A4;margin:14mm}
 @media print{:root{color-scheme:light}button,#bar{display:none!important}body{background:#fff}ol{backdrop-filter:none;background:#fff}main{padding:0;max-width:none}}
 """
@@ -344,8 +353,12 @@ def page(night):
     broken = [*night.wrong, *([f"The door broke off while it was writing, {times(night.cut)}. What was cut off lies next to the book."] if night.cut else []), *([] if here else ["Nobody asked for anything in this night. Is the door open?"])]
     title = f"The night to {night.end.day} {night.end:%B %Y}"
     count = collections.Counter(e["how"] for e in here)
-    n, told = len(found) + len(broken), {e["line"] for thing in found for e in thing["entries"]}
-    things = [f'<li><span>{i}</span><div><b>{text}</b></div></li>' for i, text in enumerate(broken, 1)]
+    n, told = len(found) + len(broken), {}
+    for i, thing in enumerate(found, len(broken) + 1):
+        for e in thing["entries"]:
+            told.setdefault(e["line"], i)
+    number = lambda which: "".join(f'<span class="no">{i}</span>' for i in which)
+    things = [f'<li><span class="no">{i}</span><div><b>{text}</b></div></li>' for i, text in enumerate(broken, 1)]
     for i, thing in enumerate(found, len(broken) + 1):
         entries, about = thing["entries"], re.sub("<.*?>|\"", "", thing["say"])
         where = night.place(entries) if entries else f"{thing['about']}, not once"  # it did less than ever
@@ -356,7 +369,7 @@ def page(night):
             do = flag(settle("done"), "It did", about) + flag(settle("not-done"), "It didn’t", about)
         else:
             do = flag(f"Not right: {where}.", "Flag", about)
-        things.append(f'<li><span>{i}</span><div><b>{thing["say"]}</b><p class="soft">{at}{thing["more"]}</p></div><div class="do">{do}</div></li>')
+        things.append(f'<li><span class="no">{i}</span><div><b>{thing["say"]}</b><p class="soft">{at}{thing["more"]}</p></div><div class="do">{do}</div></li>')
     if len(night.before) < 3:
         rest = "There aren't three nights yet to compare with."
     else:
@@ -369,13 +382,15 @@ def page(night):
                 continue
             done, usual = mine(here, "done"), night.usual(lambda entries: len(mine(entries, "done")))
             money = night.money(action, done)
-            table.append(f"""<tr><th scope="row">{night.name(who)}</th><td>{night.many(action, len(done))}{f', {night.unit(action, money)}' if money else ''}</td><td data-is="before">{spread(usual) if usual else 'not known'}</td><td data-is="stopped">{len(mine(here, 'stopped'))}</td></tr>""")
+            which = sorted({told[e["line"]] for e in here if (e["who"], e["action"]) == (who, action) and e["line"] in told})
+            table.append(f"""<tr{' class="odd"' if which else ''}><td class="t">{number(which)}</td><th scope="row">{night.name(who)}</th><td>{night.many(action, len(done))}{f', {night.unit(action, money)}' if money else ''}</td><td data-is="before">{spread(usual) if usual else 'not known'}</td><td data-is="stopped">{len(mine(here, 'stopped'))}</td></tr>""")
     rows = []
-    for run in runs(here):
+    for run in runs(here, told):
         e = run[0]
+        odd = told.get(e["line"])
         same = [f"{clean(field, 30)} {value}" for field, value in night.values(e).items() if all(x["given"].get(field) == e["given"][field] for x in run)]
         what = night.what(e) if len(run) == 1 else night.many(e["action"], len(run)) + (f" ({', '.join(same)})" if same else "")
-        rows.append(f"""<tr><td class="t">{span(run)}</td><td class="t">{night.name(e['who'])}</td><td class="t">{e['how']}</td><td>{what}{f'<br><span class="soft">{clean(e["said"], 300)}</span>' if e['said'] else ''}</td><td class="f">{flag(f"Not right: {night.place(run)}.", "Flag", f"{night.name(e['who'])}, {span(run)}")}</td></tr>""")
+        rows.append(f"""<tr{' class="odd"' if odd else ''}><td class="t">{number([odd] if odd else [])}</td><td class="t">{span(run)}</td><td class="t">{night.name(e['who'])}</td><td class="t">{e['how']}</td><td>{what}{f'<br><span class="soft">{clean(e["said"], 300)}</span>' if e['said'] else ''}</td><td class="f">{flag(f"Not right: {night.place(run)}.", "Flag", f"{night.name(e['who'])}, {span(run)}")}</td></tr>""")
     guard = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -386,9 +401,9 @@ def page(night):
 <p>{count['done']} done, {count['stopped']} stopped, {count['failed']} failed. {rest}</p>
 <p class="soft">From the door's book, {night.start:%d %b %H:%M} to {night.end:%d %b %H:%M} UTC. Last entry {f'{night.last:%d %b %H:%M}' if night.last else 'none'}.{'' if broken and night.wrong else ' No line is missing or changed.'}</p></div>
 <details><summary>The whole night</summary>
-<figure style="margin:8px 0 0"><p class="soft">Each dot is a request. Above the line: done. Below: stopped or failed. Big ring: nobody knows.</p>{strip(night, 780)}{strip(night, 330)}</figure>
-<h2>Who did what</h2><table class="stack"><thead><tr><th scope="col">Agent</th><th scope="col">Done</th><th scope="col">Before</th><th scope="col">Stopped</th></tr></thead><tbody>{''.join(table)}</tbody></table>
-<h2>In order</h2><table class="stack"><thead><tr><th scope="col">Time</th><th scope="col">Agent</th><th scope="col">Result</th><th scope="col">What, and why not</th><th scope="col">Not right?</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+<figure style="margin:8px 0 0"><p class="soft">Each dot is a request. Above the line: done. Below: stopped or failed. Big ring: nobody knows.{' Strong and with a number: the things above.' if told else ''}</p>{strip(night, 780, told)}{strip(night, 330, told)}</figure>
+<h2>Who did what</h2><table class="stack"><thead><tr><th scope="col">No.</th><th scope="col">Agent</th><th scope="col">Done</th><th scope="col">Before</th><th scope="col">Stopped</th></tr></thead><tbody>{''.join(table)}</tbody></table>
+<h2>In order</h2><table class="stack"><thead><tr><th scope="col">No.</th><th scope="col">Time</th><th scope="col">Agent</th><th scope="col">Result</th><th scope="col">What, and why not</th><th scope="col">Flag</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 </details></main>
 <div id="bar" role="region" aria-label="What you flagged" hidden><div><b id="count" aria-live="polite"></b><button id="copy" type="button">Copy</button><textarea id="text" rows="4" readonly hidden aria-label="What you flagged, to copy"></textarea></div></div>
 <script>{SCRIPT}</script></body></html>

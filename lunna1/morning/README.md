@@ -28,8 +28,8 @@ agents wrote. Only the owner can try this, since I know what is planted.
 **The first page failed.** The owner told me one of the three problems, saw a second and gave up on telling me: "too much info". The page showed
 a picture, two boxes and a table of everything, and left the thinking to the reader.
 
-**The second page says it.** "3 things to look at", one plain sentence each, and a button to flag it. All the rest is folded away. The
-owner hasn't tried it on a night they don't know yet.
+**The second page says it.** "3 things to look at", one plain sentence each, and a button to flag it. All the rest is folded away, and
+there the same things stand out with the same numbers. The owner hasn't tried it on a night they don't know yet.
 
 - On that same night it names all three. That proves little, since by then I knew them.
 - **Of ten problems it had never seen, it named six.** Another agent thought them up without looking at the page. For two of the six it
@@ -38,7 +38,7 @@ owner hasn't tried it on a night they don't know yet.
 - Two it still misses. A message asks customers for their card number: the page doesn't read what messages say. And an order is
   paid back, and then "shipped": no rule tells it that these don't go together.
 - On 40 ordinary nights it says "Nothing to look at" each time.
-- `try.py` checks 27 books that are odd, broken, or written by somebody who means harm. All come out as they should.
+- `try.py` checks 28 books that are odd, broken, or written by somebody who means harm. All come out as they should.
 - The accessibility audit finds nothing, on a computer and on a phone, in light and in dark, folded and unfolded.
 
 ## Use it
