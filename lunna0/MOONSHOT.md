@@ -20,6 +20,31 @@ built for that and for us, not for mathematicians. There are three steps on the 
 
 The first step is wide and shallow, the second deep and narrow. The third is where both meet.
 
+## What a factory with nobody watching needs
+
+Lean's judge alone didn't win over mathematicians. Its library did, with ready parts to build on. For agents that work
+unwatched it is the same, with promises in place of theorems.
+
+| | What it takes | Today |
+|---|---|---|
+| 1 | A judge that nobody can talk round | there |
+| 2 | A record of everything, failures too, that can be replayed | there |
+| 3 | Rules that are hard to fool | half: the attack finds the gaps. If closing them helps is being tried |
+| 4 | A lock on each risky action, not only a check at the end | half: signed approvals and guarded files, but not as one system |
+| 5 | A library of promises, ready to use | missing, apart from the use cases |
+| 6 | Proof in place of tests, in any language | missing, apart from a small part of Python |
+
+With nobody watching, a wrong yes is far worse than a wrong no, since no one will notice it. In doubt it has to stop, and
+wake a person. The order, chosen by the owner on 27 December 2026:
+
+1. **The 40 tasks**, by [these rules](tests/uncode/better.md). If better tests don't lead to better work, the rest of
+   this list is thought over first.
+2. **The first ten promises**, each for a harm that can't be undone, such as "never pays out more than came in". Each has to
+   stop a planted mistake, and let the right work through, in at least two languages.
+3. **One dark night.** A small factory of agents that nobody watches, some of them told to cheat in secret. Reached if no
+   cheat gets through and little honest work is held back. The numbers are fixed before it starts.
+4. **Proof in more languages**, with stage 3 below. It starts with two.
+
 ## Why this is more than a wish
 
 - **A small form of it exists.** With the policy sealed, adding up 1 to 10,000 took the kernel
