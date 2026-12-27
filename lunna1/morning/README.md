@@ -40,7 +40,7 @@ there the same things stand out with the same numbers. The owner hasn't tried it
 - Two it still misses. A message asks customers for their card number: the page doesn't read what messages say. And an order is
   paid back, and then "shipped": no rule tells it that these don't go together.
 - On 40 ordinary nights it says "Nothing to look at" each time.
-- `try.py` checks 30 books that are odd, broken, or written by somebody who means harm. All come out as they should.
+- `try.py` checks 31 books that are odd, broken, or written by somebody who means harm. All come out as they should.
 - The accessibility audit finds nothing, on a computer and on a phone, in light and in dark, folded and unfolded.
 
 ## Use it

@@ -56,6 +56,7 @@ actions = {
 }
 # How the morning page speaks about them: one, many, one of them in full, and what it means
 # if the rule says no: by the first of these facts that isn't 0, or else the last line.
+# "read" is for what the door can't judge: the page then shows each one, so that a person can.
 words = {
     "pay": ("payment", "payments", "{cents} back for order {order}", {"": "More than came in for this order."}),
     "delete": ("deleted file", "deleted files", "delete {file}", {"": "There is no same copy elsewhere."}),
@@ -67,6 +68,6 @@ words = {
 (back / "door.json").write_text(json.dumps({
     "anchor": anchor, "budget": 1_000_000,
     "accounts": {who: {"desk": desk, "may": list(actions)} for who, desk in (d.split("=", 1) for d in desks)},
-    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], "words": words[name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {})} for name, (rule, fields) in actions.items()},
+    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], "words": words[name], **({"read": True} if name == "question" else {}), **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {})} for name, (rule, fields) in actions.items()},
 }, indent=1))
 print(anchor)

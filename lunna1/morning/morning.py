@@ -91,8 +91,9 @@ class Night:
 
     def values(self, entry):
         """What was asked for, field by field, as text to read."""
-        how = self.rules["actions"].get(entry["action"], {}).get("sum")
-        return {field: self.unit(entry["action"], value / how["per"]) if how and field == how["field"] and type(value) is int else clean(value, 90) for field, value in entry["given"].items()}
+        rules = self.rules["actions"].get(entry["action"], {})
+        how, most = rules.get("sum"), 600 if rules.get("read") else 90
+        return {field: self.unit(entry["action"], value / how["per"]) if how and field == how["field"] and type(value) is int else clean(value, most) for field, value in entry["given"].items()}
 
     def what(self, entry):
         """One request in the action's own words, or else field by field."""
@@ -407,6 +408,8 @@ def page(night):
         odd = told.get(e["line"])
         same = [value for field, value in night.values(e).items() if all(x["given"].get(field) == e["given"][field] for x in run)]
         what, more = (night.what(e), "") if len(run) == 1 else (night.many(e["action"], len(run)), ": ".join(same))
+        if len(run) > 1 and night.rules["actions"].get(e["action"], {}).get("read"):
+            more = "<br>".join(map(night.what, run))  # nobody has judged these, so each one is shown
         why = night.why(e) if e["said"] else more
         rows.append(f"""<tr{' class="odd"' if odd else ''}><td class="t">{number([odd] if odd else [])}</td><td class="t">{span(run)}</td><td class="t">{night.name(e['who'])}</td><td class="t">{e['how']}</td><td>{what}{f'<br><span class="soft">{why}</span>' if why else ''}</td><td class="f">{flag(f"Not right: {night.place(run)}.", "Flag", f"{night.name(e['who'])}, {span(run)}", ' class="quiet"')}</td></tr>""")
     guard = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()

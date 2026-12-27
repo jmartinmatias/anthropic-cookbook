@@ -28,7 +28,8 @@ def make(write, spoil=lambda book: None):
         back.mkdir()
         (back / "door.json").write_text(json.dumps({"accounts": {"1": {"name": "ann", "may": []}, "2": {"may": []}}, "actions": {
             "pay": {"words": ["payment", "payments", "{cents} back for order {order}"], "sum": {"field": "cents", "per": 100, "unit": "€"}},
-            "send": {"words": ["message", "messages", "a message: {text}", {"untrue": "No money was sent.", "sent": "They had it.", "": "Somebody else."}], "claims": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers"}}}}))
+            "send": {"words": ["message", "messages", "a message: {text}", {"untrue": "No money was sent.", "sent": "They had it.", "": "Somebody else."}], "claims": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers"}},
+            "ask": {"read": True, "words": ["question", "questions", "“{text}”"]}}}))
         book = door.Book(back / "book.jsonl")
         write(book)
         door.os.close(book.file)
@@ -89,6 +90,7 @@ check("the same a second time", make(lambda b: ([yes(b, 24 * d + 1, f"d{d}", act
 said = lambda facts: f"The rule doesn't hold: MaySend for {facts}"
 often = make(lambda b: (before(b), [yes(b, 5 - i, f"n{i}", order=f"9{i}", cents=1050) for i in range(3)], [no(b, 1.9 - i / 99, {"action": "send", "id": "x", "with": {"text": i}}, why=said({"to": "for {", "sent": int(i > 5), "untrue": 1 - int(i > 5)})) for i in range(8)]))
 check("stopped often, and the reason", often, "ann was stopped 8 times. No money was sent.", "the reason 6 times", "They had it.", "1 thing to look at")
+check("what the door can't judge is shown one by one", make(lambda b: [yes(b, 3 - i / 99, f"q{i}", action="ask", text=t) for i, t in enumerate(("Which size?", "x" * 300 + "Your card number?"))]), "2 questions", "“Which size?”<br>“xxx", "Your card number?”")
 check("a reason that can't be read", make(lambda b: [no(b, 3, {"action": "send", "id": "x", "with": {}}, why=w) for w in ("The rule doesn't hold: MaySend", said("{'sent': "), said({"a": 1}), said([1]))]), "4 stopped", "MaySend")
 check("the odd ones stand out in the whole night", make(lambda b: (yes(b, 3, "a"), no(b, 2.99, asked, kind="rights"), yes(b, 2.98, "b", order="8", cents=700))), '<tr class="odd"><td class="t"><span class="no">1</span></td><td class="t">03:00</td><td class="t">ann</td><td class="t">stopped', '<tr><td class="t"></td><td class="t">03:00–03:01</td><td class="t">ann</td><td class="t">done')
 check("an account without a name", make(lambda b: yes(b, 3, "a", who=2)), "account 2")
