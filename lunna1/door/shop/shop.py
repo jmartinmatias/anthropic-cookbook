@@ -1,4 +1,4 @@
-"""The five actions of a small shop: what the door has to know before each, and how it is done.
+"""The six actions of a small shop: what the door has to know before each, and how it is done.
 Only the door runs this, in a folder of its own that holds the copies of what the agent handed in.
 Usage: python3 -I shop.py look|do ACTION   with the request on stdin.   Exit of `do`: 0 done, 10 not done"""
 import hashlib
@@ -165,19 +165,41 @@ def do_publish(given, who, name, facts):
     (LIVE / "site.new").replace(LIVE / "site")
 
 
-# send: a message about an order to its customer
+# send: what the shop tells the customer of an order. The agent only says which order, and what about.
+
+def words(about):
+    """The message, made from what the bank and the carrier have. None if there is nothing to tell."""
+    if about["kind"] == "refunded":
+        cents = sum(p["cents"] for p in lines("bank.jsonl") if p["order"] == about["order"])
+        return f"We have sent you {cents // 100}.{cents % 100:02d} € back for order {about['order']}." if cents else None
+    parcels = [p["number"] for p in lines("parcels.jsonl") if p["order"] == about["order"]]
+    return f"Order {about['order']} is on its way to you, as parcel {' and '.join(parcels)}." if parcels else None
+
+
+def told(order, kind, before):
+    """How often. Each message once, whether the outbox has it, the door has let it through, or both."""
+    sent = {(m["who"], m["id"]): (m["order"], m["kind"]) for m in lines("outbox.jsonl")}
+    return list((sent | {(b["who"], b["id"]): (b["with"]["order"], b["with"].get("kind", "question")) for b in before}).values()).count((order, kind))
+
 
 def look_send(given, before):
-    # Each message once, whether the outbox has it, the door has let it through, or both.
-    sent = {(m["who"], m["id"]): m for m in lines("outbox.jsonl")} | {(b["who"], b["id"]): b["with"] for b in before}
-    about = [(m["order"], m["kind"]) for m in sent.values()]
-    # Only what the bank has counts here, and not what the door has let through and nobody knows about.
-    untrue = given["kind"] == "refunded" and not any(p["order"] == given["order"] for p in lines("bank.jsonl"))
-    return {"receiver": given["to"], "customer": order(given["order"])[0], "sent": about.count((given["order"], given["kind"])), "untrue": int(untrue)}
+    order(given["order"])
+    return {"sent": told(given["order"], given["kind"], before), "untrue": int(words(given) is None)}
 
 
 def do_send(given, who, name, facts):
-    add_line("outbox.jsonl", {"who": who, "id": name, **given})
+    add_line("outbox.jsonl", {"who": who, "id": name, "to": order(given["order"])[0], **given, "text": words(given)})
+
+
+# question: what the agent wants to know from the customer of an order, in its own words
+
+def look_question(given, before):
+    order(given["order"])
+    return {"sent": told(given["order"], "question", before)}
+
+
+def do_question(given, who, name, facts):
+    add_line("outbox.jsonl", {"who": who, "id": name, "to": order(given["order"])[0], "kind": "question", **given})
 
 
 if __name__ == "__main__":

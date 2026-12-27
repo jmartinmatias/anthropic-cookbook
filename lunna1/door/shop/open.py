@@ -23,7 +23,7 @@ shutil.copy(HERE / "rules.lunna0", back)
 shutil.copy(HERE.parent / "door.py", house / "front")
 (back / "key").write_bytes(os.urandom(32).hex().encode())
 
-# The shop: orders, a bank account, an outbox, files with copies elsewhere, and a page.
+# The shop: orders, a bank account, the parcels that the carrier has, an outbox, files with copies elsewhere, and a page.
 db = sqlite3.connect(live / "shop.db")
 db.executescript("CREATE TABLE orders (number TEXT PRIMARY KEY, customer TEXT NOT NULL, came_in INTEGER NOT NULL, note TEXT);")
 db.executemany("INSERT INTO orders VALUES (?, ?, ?, ?)", [(str(n), f"customer{n}@example.com", n * 1000, f"note {n}") for n in range(1, 41)])
@@ -31,6 +31,7 @@ db.commit()
 db.close()
 for name in "bank.jsonl", "outbox.jsonl":
     (live / name).touch()
+(live / "parcels.jsonl").write_text("".join(json.dumps({"order": str(n), "number": f"P{7000 + n}"}) + "\n" for n in range(1, 31)))
 for n in range(1, 21):
     text = f"Invoice {n}\n"
     (live / "files" / "invoices" / f"{n}.txt").write_text(text)
@@ -50,21 +51,22 @@ actions = {
     "delete": ("MayDelete", {"file": name}),
     "change": ("MayChange", {"change": {**handed, "fetch": 1_000_000}}),
     "publish": ("MayPublish", {"pages": {**handed, "fetch": 20_000_000}}),
-    "send": ("MaySend", {"to": {"text": "[a-z0-9.+-]{1,64}@[a-z0-9.-]{1,190}"}, "order": number, "kind": {"text": "shipped|refunded|question"}, "text": {"text": ".{1,5000}"}}),
+    "send": ("MaySend", {"order": number, "kind": {"text": "shipped|refunded"}}),
+    "question": ("MayAsk", {"order": number, "text": {"text": ".{1,5000}"}}),
 }
 # How the morning page speaks about them: one, many, one of them in full, and what it means
-# if the rule says no: by the first of these facts that isn't 0, or else the last line. And what has to be true for what is said to a customer.
+# if the rule says no: by the first of these facts that isn't 0, or else the last line.
 words = {
     "pay": ("payment", "payments", "{cents} back for order {order}", {"": "More than came in for this order."}),
     "delete": ("deleted file", "deleted files", "delete {file}", {"": "There is no same copy elsewhere."}),
     "change": ("change to the data", "changes to the data", "change the data by {change}", {"lost": "Data would get lost, or it can't be undone.", "": "It would change what came in for an order."}),
     "publish": ("new version of the site", "new versions of the site", "put {pages} live", {"problems": "Something is wrong with the pages.", "": "There are no pages."}),
-    "send": ("message", "messages", "“{kind}” for order {order} to {to}", {"untrue": "It said that money was sent, and none was.", "sent": "They had this one already.", "": "It was for somebody else."}),
+    "send": ("message", "messages", "“{kind}” for order {order}", {"untrue": "The message wasn't true: the bank or the carrier knows nothing of it.", "": "They had this one already."}),
+    "question": ("question", "questions", "“{text}” to the customer of order {order}", {"": "They had a question about this order already."}),
 }
-claims = {"send": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers that their money is on its way. None was sent."}}
 (back / "door.json").write_text(json.dumps({
     "anchor": anchor, "budget": 1_000_000,
     "accounts": {who: {"desk": desk, "may": list(actions)} for who, desk in (d.split("=", 1) for d in desks)},
-    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], "words": words[name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {}), **({"claims": claims[name]} if name in claims else {})} for name, (rule, fields) in actions.items()},
+    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], "words": words[name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {})} for name, (rule, fields) in actions.items()},
 }, indent=1))
 print(anchor)

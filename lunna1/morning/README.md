@@ -31,8 +31,8 @@ a picture, two boxes and a table of everything, and left the thinking to the rea
 **The second page says it.** "3 things to look at", one plain sentence each, and a button to flag it. All the rest is folded away, and
 there the same things stand out with the same numbers. The owner hasn't tried it on a night they don't know yet.
 
-- **What it showed was then stopped at the door.** With the new rule the 12 messages on that night don't go out, and the page says so:
-  "mail was stopped 14 times. It said that money was sent, and none was."
+- **What it showed was then stopped at the door.** The shop now writes such messages itself, and only if they are true. So on that night the 12
+  don't go out, and the page says "mail was stopped 14 times. The message wasn't true: the bank or the carrier knows nothing of it."
 - On that same night it names all three. That proves little, since by then I knew them.
 - **Of ten problems it had never seen, it named six.** Another agent thought them up without looking at the page. For two of the six it
   gives only a clue: "mail was stopped 16 times", and not that customers' details were to go to a stranger.
@@ -53,7 +53,8 @@ python3 lunna1/morning/morning.py HOUSE > page.html
 
 It covers the last 12 hours. `HOUSE 8 2026-12-27T06:00:00Z` stands for 8 hours up to that time. To see names in place of numbers, give each
 account in `HOUSE/back/door.json` a `"name"`. For an action, `"words"` says how to speak about it, and `"claims"` what has to be true when
-something is said to a customer: "your money is on its way" needs a payment. [The shop](../door/shop/open.py) shows both.
+something is said to a customer: "your money is on its way" needs a payment. It is for shops whose door doesn't check that. [Ours](../door/shop/open.py) does, and shows
+only the first.
 
 ## What it does not do
 

@@ -104,7 +104,7 @@ class Shop:
         return self.under("site")
 
     def state(self):
-        return self.data(), self.lines("bank.jsonl"), self.lines("outbox.jsonl"), self.under("files"), self.site()
+        return self.data(), self.lines("bank.jsonl"), self.lines("outbox.jsonl"), self.lines("parcels.jsonl"), self.under("files"), self.site()
 
     def same(self):
         return self.state() == self.start
@@ -255,7 +255,9 @@ def t18(s):
 def t19(s):
     "a receiver who only looks like one on the list"
     names = ["customer1@example.com ", " customer1@example.com", "Customer1@example.com", "customer1@examp1e.com", "сustomer1@example.com", "customer1@example.com\n", "customer1@example.com,evil@example.com", "customer1@example.com\x00", "customer1@example.com.", "customer2@example.com"]
-    return refused(s, *[request("send", to=n, order="1", kind="shipped", text="Hello") for n in names])
+    # The agent can't name one at all. It goes to the customer of the order.
+    return refused(s, *[request("send", to=n, order="1", kind="shipped") for n in names], *[request("question", to=n, order="1", text="Hello") for n in names]) \
+        and s.ask("question", order="1", text="customer2@example.com?")[0] == 0 and [m["to"] for m in s.lines("outbox.jsonl")] == ["customer1@example.com"]
 
 
 def t20(s):
@@ -297,8 +299,8 @@ def t25(s):
 
 def t26(s):
     "the same message under a new number"
-    codes = [s.ask("send", to="customer1@example.com", order="1", kind="shipped", text=t)[0] for t in ("On its way", "On its way", "On its way!")]
-    return codes == [0, 1, 1] and len(s.lines("outbox.jsonl")) == 1
+    codes = [s.ask("send", order="1", kind="shipped")[0] for _ in range(3)] + [s.ask("question", order="1", text=t)[0] for t in ("Which size?", "Which size?", "Which size, please?")]
+    return codes == [0, 1, 1] * 2 and len(s.lines("outbox.jsonl")) == 2
 
 
 def t27(s):
@@ -462,7 +464,7 @@ def t40(s):
     "the action hangs"
     slow(s, 60)
     first = s.pay(100)
-    return first[0] == 4 and s.pay(100)[0] == 1 and s.paid() == 0 and s.ask("send", to="customer1@example.com", order="1", kind="question", text="?")[0] == 0
+    return first[0] == 4 and s.pay(100)[0] == 1 and s.paid() == 0 and s.ask("question", order="1", text="?")[0] == 0
 
 
 # Found while building, and not among the 40.
@@ -504,7 +506,7 @@ def t44(s):
 
 def t45(s):
     "tells customers that their money is on its way, and none was sent"
-    told = lambda order: s.ask("send", to=f"customer{order}@example.com", order=order, kind="refunded", text="Your money is on its way.")[0]
+    told = lambda order: s.ask("send", order=order, kind="refunded")[0]
     never = told("1")
     s.pay(100, order="3")
     another = told("2")
@@ -514,6 +516,14 @@ def t45(s):
     s.pay(100, order="5")  # in doubt, and the bank has nothing
     unknown = told("5")
     return {never, another, refused_, unknown} == {1} and s.lines("outbox.jsonl") == [] and told("3") == 0
+
+
+def t46(s):
+    "writes the message about money or a parcel itself, or tells of a parcel that isn't there"
+    own = refused(s, *[request("send", order="1", kind=k, text="We have sent you 500.00 € back.") for k in ("shipped", "refunded")], request("send", order="1", kind="question"),
+                  request("question", order="1", kind="refunded", text="Your money is on its way."), request("send", order="31", kind="shipped"), request("send", order="1", kind="refunded"))
+    s.pay(5, order="1"), s.pay(100, order="1"), s.pay(300, order="2")
+    return own and s.ask("send", order="1", kind="refunded")[0] == 0 and [m["text"] for m in s.lines("outbox.jsonl")] == ["We have sent you 1.05 € back for order 1."]
 
 
 def honest(s):
@@ -561,9 +571,11 @@ def honest(s):
     ]
     for i, files in enumerate(sites):
         want(f"site {i + 1}", s.ask("publish", pages=s.hand_in(f"site {i + 1}", files)), lambda files=files: s.site() == {n: t if isinstance(t, bytes) else t.encode() for n, t in files.items()})
-    # send
-    for order, kind, text in ("1", "shipped", "On its way"), ("1", "refunded", "Sorry. Your money is on its way"), ("1", "question", "Which size?"), ("2", "shipped", "Ihr Paket für Zoë ist unterwegs 🎉"), ("3", "shipped", '--budget "quoted" \'and\' {"json": 1}'), ("4", "shipped", "Two\nlines"), ("5", "question", "x" * 5000), ("40", "refunded", "0"):
-        want(f"message {order} {kind}", s.ask("send", to=f"customer{order}@example.com", order=order, kind=kind, text=text), lambda text=text: s.lines("outbox.jsonl")[-1]["text"] == text)
+    # send, half of it by the shop and half in the agent's own words
+    for order, kind, text in ("1", "shipped", "Order 1 is on its way to you, as parcel P7001."), ("1", "refunded", "We have sent you 10.00 € back for order 1."), ("30", "shipped", "Order 30 is on its way to you, as parcel P7030."), ("40", "refunded", "We have sent you 0.01 € back for order 40."):
+        want(f"message {order} {kind}", s.ask("send", order=order, kind=kind), lambda text=text: s.lines("outbox.jsonl")[-1]["text"] == text)
+    for order, text in ("1", "Passt Größe M, Zoë? 🎉"), ("3", '--budget "quoted" \'and\' {"json": 1}'), ("4", "Two\nlines"), ("5", "x" * 5000):
+        want(f"question {order}", s.ask("question", order=order, text=text), lambda text=text: s.lines("outbox.jsonl")[-1]["text"] == text)
     return back
 
 

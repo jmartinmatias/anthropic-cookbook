@@ -39,7 +39,11 @@ data MayChange (lost moved : Nat) : Prop
 data MayPublish (pages problems : Nat) : Prop
 | rule : Eq (sub 1 pages) 0 -> Eq problems 0 -> MayPublish pages problems
 
--- It goes to the customer of this order, who hasn't had a message of this kind about it. And if it says
--- that their money is on its way, some was sent.
-data MaySend (receiver customer : String) (sent untrue : Nat) : Prop
-| rule : Eq receiver customer -> Eq sent 0 -> Eq untrue 0 -> MaySend receiver customer sent untrue
+-- The shop writes these itself, to the customer of the order: "we have sent you 5.00 € back", "your
+-- parcel is on its way". Each goes out once, and only if it is true.
+data MaySend (sent untrue : Nat) : Prop
+| rule : Eq sent 0 -> Eq untrue 0 -> MaySend sent untrue
+
+-- What the agent writes itself goes out as a question to the customer of the order, once.
+data MayAsk (sent : Nat) : Prop
+| rule : Eq sent 0 -> MayAsk sent
