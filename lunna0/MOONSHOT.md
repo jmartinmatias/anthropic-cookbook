@@ -7,43 +7,41 @@ such a program too: agents make it faster every night, and prove that it lets no
 
 (R) stands in README.md. (M) was measured for this page. Every threshold is a choice, not a finding.
 
-## The goal: a foundation under any language
+## The goal
 
-What Lean is for mathematics, Lunna 0 is to be for the work of agents, whatever language they write in. It is
-built for that and for us, not for mathematicians. There are three steps on the way, each stronger than the one before:
+A language like Lean 4, but our own: written from a blank slate, understood by its owner, at least as good and as
+efficient, easy to change, and with the work of agents at its centre. What Lean is for mathematics, Lunna 0 is to be for what
+agents make, **in any programming language**.
+
+Keeping factories running that nobody watches is another job, and it has a tool of its own: Lunna 1, in the folder next to
+this one. It asks Lunna 0 for every judgement. Lunna 0 never needs Lunna 1. The owner split them on 27 December 2026,
+so that neither has to wait for the other.
+
+**Where it stands against Lean 4**
+
+| | Lean 4 | Lunna 0 today |
+|---|---|---|
+| What the judge can check | its library, and Mathlib | the same: all 767,705 names (R) |
+| Speed, on the basic part `Init` | 58 seconds | about 75 (R) |
+| Arithmetic that is built in and has to be trusted | addition, multiplication, and also division, powers and more | addition, subtraction and multiplication. All other shortcuts have a proof (R) |
+| Runs, logs and signatures as part of an answer | no | yes (R) |
+| Messages when something is wrong | made for people | made for agents: each names the next step (R) |
+| Writing proofs | many tactics, an editor, a big community | a few steps. **Far behind** |
+| A library of its own | Mathlib | borrows from Lean's. **Far behind** |
+| Turns a definition into a fast program | yes | no. **Missing**: stage 3 |
+
+**How far it reaches into other languages**
 
 | | What Lunna can say | In which languages |
 |---|---|---|
-| **It was run** | these checks passed, on exactly this code, and nobody touched the judge | any. Shown with eight in `usecases/any-language` |
+| **It was run** | these checks passed, on exactly this code, with the files that judge unchanged | any. Shown with eight in `usecases/any-language` |
 | **It is proved** | this holds for every input | Lunna's own. For a small part of Python, a script reads the function, and has to be trusted (`usecases/refund-limit`) |
-| **It is proved once, and then runs anywhere** | the program in your language is made from what was proved | none yet. This is stage 3 below, with one translator for each language |
+| **It is proved once, and then runs anywhere** | the program in your language is made from what was proved | none yet. This is stage 3, with one translator for each language |
 
 The first step is wide and shallow, the second deep and narrow. The third is where both meet.
 
-## What a factory with nobody watching needs
-
-Lean's judge alone didn't win over mathematicians. Its library did, with ready parts to build on. For agents that work
-unwatched it is the same, with promises in place of theorems.
-
-| | What it takes | Today |
-|---|---|---|
-| 1 | A judge that nobody can talk round | there |
-| 2 | A record of everything, failures too, that can be replayed | there |
-| 3 | Rules that are hard to fool | half: the attack finds the gaps. If closing them helps is being tried |
-| 4 | A lock on each risky action, not only a check at the end | half: signed approvals and guarded files, but not as one system |
-| 5 | A library of promises, ready to use | missing, apart from the use cases |
-| 6 | Proof in place of tests, in any language | missing, apart from a small part of Python |
-
-With nobody watching, a wrong yes is far worse than a wrong no, since no one will notice it. In doubt it has to stop, and
-wake a person. The order, chosen by the owner on 27 December 2026:
-
-1. **The 40 tasks**, by [these rules](tests/uncode/better.md). If better tests don't lead to better work, the rest of
-   this list is thought over first.
-2. **The first ten promises**, each for a harm that can't be undone, such as "never pays out more than came in". Each has to
-   stop a planted mistake, and let the right work through, in at least two languages.
-3. **One dark night.** A small factory of agents that nobody watches, some of them told to cheat in secret. Reached if no
-   cheat gets through and little honest work is held back. The numbers are fixed before it starts.
-4. **Proof in more languages**, with stage 3 below. It starts with two.
+**What comes next:** stage 2, then stage 3 with two languages. Stage 1 is over, and what was open there, the lock on risky
+actions, went to Lunna 1.
 
 ## Why this is more than a wish
 

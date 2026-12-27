@@ -6,6 +6,9 @@ proof, and says what it rests on: which of your assumptions, and which runs that
 answer becomes a record that can be replayed, also a refusal and a failed run with the end of its log.
 Only a run that is broken off leaves no record.
 
+**Lunna 1 is another tool, and not the next version of this one.** Lunna 0 says if something is right. Lunna 1 is to keep
+agents and factories in order, and asks Lunna 0. It has a folder of its own in the source.
+
 **The goal:** a foundation under any programming language. What Lean is for mathematics, Lunna 0 is to be
 for the work of agents: the one place that says if something is right, and why. For what was run, that works
 in [any language](usecases/any-language/README.md) today. For what is proved, it works in Lunna's own language, and
