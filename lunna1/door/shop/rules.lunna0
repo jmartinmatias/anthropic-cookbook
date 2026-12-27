@@ -1,0 +1,44 @@
+-- When the door of this shop says yes. Each value here is what the door has looked up, or what is
+-- asked for: the cents, and the receiver. Lunna computes if the rule holds.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+
+data List {u} (A : Type u) : Type u
+| nil : List A
+| cons : A -> List A -> List A
+
+data Char : Type
+| ofNat : Nat -> Char
+
+data String : Type
+| ofList : List Char -> String
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def before (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => k) n
+-- m - n, and 0 if n is larger. So `sub m n = 0` says that m is at most n.
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => before r) n
+
+-- With this payment, no more goes out for the order than came in for it.
+data MayPay (cents gone_out came_in : Nat) : Prop
+| rule : Eq (sub (add gone_out cents) came_in) 0 -> MayPay cents gone_out came_in
+
+-- The copy that is kept elsewhere is the same, by the fingerprint of what is in it.
+data MayDelete (file copy : String) : Prop
+| rule : Eq file copy -> MayDelete file copy
+
+-- On a fresh copy of the live data nothing got lost, and the way back brought back what was there.
+-- And what the other rules stand on, such as what came in for an order, didn't move.
+data MayChange (lost moved : Nat) : Prop
+| rule : Eq lost 0 -> Eq moved 0 -> MayChange lost moved
+
+-- The pages that go live are there, and nothing is wrong with them.
+data MayPublish (pages problems : Nat) : Prop
+| rule : Eq (sub 1 pages) 0 -> Eq problems 0 -> MayPublish pages problems
+
+-- It goes to the customer of this order, who hasn't had a message of this kind about it.
+data MaySend (receiver customer : String) (sent : Nat) : Prop
+| rule : Eq receiver customer -> Eq sent 0 -> MaySend receiver customer sent
