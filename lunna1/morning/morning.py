@@ -302,7 +302,7 @@ def strip(night, width, told):
 
 
 STYLE = """
-:root{color-scheme:light dark;--bg:light-dark(#ececee,#121214);--panel:light-dark(rgba(255,255,255,.72),rgba(44,44,48,.66));--ink:light-dark(#1b1b1e,#f2f2f4);--soft:light-dark(#55555c,#b3b3bb);--line:light-dark(rgba(0,0,0,.13),rgba(255,255,255,.15));--lamp:light-dark(#e39a00,#ffc95c);--glow:light-dark(rgba(255,184,28,.55),rgba(255,196,82,.42));--lit:light-dark(#ffdc85,#ffc95c);--on:light-dark(#4a3000,#2b1d00);--dim:light-dark(#83838b,#76767f);--link:light-dark(#0059b8,#7db8ff)}
+:root{color-scheme:light dark;--bg:light-dark(#ececee,#121214);--panel:light-dark(rgba(255,255,255,.72),rgba(44,44,48,.66));--ink:light-dark(#1b1b1e,#f2f2f4);--soft:light-dark(#55555c,#b3b3bb);--line:light-dark(rgba(0,0,0,.13),rgba(255,255,255,.15));--lamp:light-dark(#0b87ab,#56cdea);--glow:light-dark(rgba(20,160,200,.42),rgba(62,190,224,.42));--lit:light-dark(#a9e2f2,#56cdea);--on:light-dark(#003645,#00242f);--dim:light-dark(#83838b,#76767f);--link:light-dark(#0059b8,#7db8ff)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip;overflow-wrap:anywhere}
 main{max-width:820px;margin:0 auto;padding:36px 20px 110px}
