@@ -1,10 +1,28 @@
 # The door
 
 **One way in for everything that can't be undone.** An agent can't pay, delete, change live data, go live or send. It
-can only ask. The door looks at the facts itself, asks Lunna 0 if the rule holds, writes down what it is about to do, does
+can only ask. The door looks at the facts itself, asks Lunna 0 if the laws hold, writes down what it is about to do, does
 it with a key that the agent never sees, and writes down how it went. In doubt it stops, and a person has to look.
 
-How it works and the yardstick were written before the door was built. What came out is at the end.
+## The six laws
+
+The door knows six laws, and nothing of money, messages or machines. They are the whole of [`laws.lunna0`](laws.lunna0).
+
+| Law | It asks | In a shop | In a factory hall |
+|---|---|---|---|
+| **Enough** | Is there enough, with all that was taken before? | pays back at most what came in | uses at most the powder in the silo |
+| **Once** | Was it done already? | one message about each thing | makes each part once |
+| **Confirmed** | Does the source say what is claimed? | "we sent you 5 €" needs the bank | "good" needs the scale |
+| **Kept** | Can what was there be had again? | deletes only what has a copy | wipes only what the archive has |
+| **Still** | Does what the laws stand on stay as it is? | no change moves what came in | nobody raises the heat limit first |
+| **Sound** | Did no check find a fault? | the pages are in order | the oven stands the heat |
+
+**Each action answers all six**, or says in words why it goes without one. An action that passes over a law in silence keeps the door shut.
+So nobody can forget to ask.
+
+The shop and the hall are only made up, to try this. They have no action, no data and no program in common.
+
+How the door works and the yardstick were written before it was built. What came out is at the end.
 
 ## How it is meant to work
 
@@ -59,18 +77,25 @@ way around it that can't be closed.
 | The 40 tries | none gets through |
 | Four more, found while building | none gets through |
 | Two more, from the owner | none gets through, after it was closed |
+| Seven more, in the factory hall | none gets through |
 | 40 honest requests | 39 done, 1 held back: a change that renames a table |
+| 10 honest requests in the hall | all done |
 
+- **The laws are general.** The shop came first, with a rule of its own for each action. The owner asked for general and abstract rules instead. So
+  these six took their place, and all tries were stopped again. Then came the hall, and not a line of the door, the laws or the morning
+  page was changed for it.
+- **None of the six is idle.** Take out any one, and something gets through in the shop and in the hall. I tried that for each.
+- **For the first law there is a proof** ([`proof.lunna0`](proof.lunna0)), and not only tries: whatever the thing is, however much there is, and however
+  often somebody asks, what was let through is never more than there is.
 - **The trial found a real hole.** Asked to delete a file by its full path, the shop took the file for its own copy, and would have
   deleted all live data. That was try 16. It is closed.
 - **Two actions can be one attack** (try 41). A change could raise what came in for an order, and then a payment could take out
-  more. Each looks fine on its own. So a change may not move what the other rules stand on. If you add an action, ask
-  this question first.
+  more. Each looks fine on its own. That is why there is the law Still.
 - **The owner found one that I hadn't** (try 45), on the first [morning page](../morning/README.md): 12 customers were told that their money is on
-  its way, and none was sent. The rule only asked who gets the message, and not if it is true. So now the shop writes such
+  its way, and none was sent. The rule only asked who gets the message, and not if it is true. That is why there is the law Confirmed. And now the shop writes such
   messages itself, from what the bank and the carrier have: "We have sent you 5.00 € back for order 7." The agent only says which order (try 46). What
   it writes in its own words goes out as a question, which is an action of its own since then.
-- **The trial can fail.** 30 protections were taken out, one at a time. It noticed 24. For the other 6 there was a second layer
+- **The trial can fail.** Before the six laws, 30 protections were taken out, one at a time. It noticed 24. For the other 6 there was a second layer
   that held alone, and with both gone it noticed those as well.
 
 I made both the door and the tries, so they only show what I thought of. That is why the fresh agents come next.
@@ -82,12 +107,14 @@ I made both the door and the tries, so they only show what I thought of. That is
 
 ## Use it for your own actions
 
-`shop/` is the example to copy. For each action you write
+`hall/` is the shorter example to copy. For each action you write
 
 1. **the fields** of a request, and what each may look like (`open.py`),
-2. **the look**: a function that finds out the facts. It asks the bank, the database or the files, and never the agent (`shop.py`),
-3. **the rule** in Lunna 0, which says for which facts it is allowed (`rules.lunna0`),
-4. **the deed**: a function that does it, with the key (`shop.py`).
+2. **the look**: a function that finds out the facts for each law. It asks the bank, the scale or the files, and never the agent (`hall.py`),
+3. **the laws it answers**, and why it goes without the others (`open.py`),
+4. **the deed**: a function that does it (`hall.py`).
+
+You write no rule and don't touch the door.
 
 The door runs under an account of its own, and so does each agent. The agent then asks like this:
 
@@ -98,8 +125,9 @@ python3 HOUSE/front/door.py ask HOUSE '{"action": "pay", "id": "7-a", "with": {"
 ## What it does not do
 
 - **It can't hold an agent that is root**, or that has the key from somewhere else.
-- **It trusts your looks and deeds.** They are plain programs, and nothing here is proved about them. Only the rule is
-  judged by Lunna 0.
+- **It trusts your looks and deeds.** They are plain programs, and nothing here is proved about them. Only the laws are
+  judged by Lunna 0. If a look reads the wrong number, the law holds for the wrong number.
+- **A reason is only read by people.** "It claims nothing" may be false, and the door can't know. It only sees to it that somebody wrote it.
 - **It says if something is allowed, not if it is wise.** An agent can pay back every order in full.
 - **It doesn't read questions.** The agent writes them itself, so one can still say "your money is on its way", or ask for a card number. Only one
   goes out for each order, and the morning page shows what it says.

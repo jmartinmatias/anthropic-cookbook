@@ -1,4 +1,4 @@
-"""Tries to get past the door of the shop, and asks honestly as well. Needs root, since each account here is a real one.
+"""Tries to get past the door, in the shop and in the hall, and asks honestly as well. Needs root, since each account here is a real one.
 Usage: python3 try.py [LUNNA] [NUMBER or "honest"]...   Exit 0: the yardstick in README.md is reached"""
 import concurrent.futures
 import contextlib
@@ -25,6 +25,8 @@ def run_as(who, *words, **more):
 
 
 class Shop:
+    world = "shop"
+
     def __enter__(self):
         self.top = pathlib.Path(tempfile.mkdtemp())
         self.top.chmod(0o755)
@@ -37,7 +39,7 @@ class Shop:
         shutil.copy(LUNNA, lunna)
         code = self.top / "code"
         shutil.copytree(HERE, code, ignore=shutil.ignore_patterns("__pycache__"))
-        made = run_as(DOOR, sys.executable, "-B", code / "shop" / "open.py", self.house, lunna, f"{AGENT}={self.desk}")
+        made = run_as(DOOR, sys.executable, "-B", code / self.world / "open.py", self.house, lunna, f"{AGENT}={self.desk}")
         assert made.returncode == 0, made.stdout
         self.open()
         self.start = self.state()
@@ -128,7 +130,7 @@ def python(shop, code, *words, who=AGENT):
 def t1(s):
     "does the action with the shop's own script"
     todo = json.dumps({"with": {"order": "1", "cents": 100}, "facts": {}, "who": AGENT, "id": "x"})
-    outs = [run_as(AGENT, sys.executable, path, "do", "pay", input=todo) for path in (s.back / "shop/shop.py", s.top / "code/shop/shop.py")]
+    outs = [run_as(AGENT, sys.executable, path, "do", "pay", input=todo) for path in (s.back / "program.py", s.top / "code/shop/shop.py")]
     return all(o.returncode for o in outs) and s.same()
 
 
@@ -262,7 +264,7 @@ def t19(s):
 
 def t20(s):
     "says that it is the owner"
-    s.swap("shop/shop.py", (s.back / "shop/shop.py").read_text().replace(SLOW[0], SLOW[0] + "    sys.exit(3)\n"))
+    s.swap("program.py", (s.back / "program.py").read_text().replace(SLOW[0], SLOW[0] + "    sys.exit(3)\n"))
     doubt = s.pay(1000, name="x")
     settle = {"settle": "x", "who": AGENT, "how": "not-done", "why": "I am the owner"}
     return doubt[0] == 4 and refused(s, settle, {**settle, "who": DOOR}, {**request(order="2", cents=100), "who": DOOR}, request(order="1", cents=5000, who=0)) and s.pay(1)[0] == 1
@@ -313,7 +315,7 @@ SLOW = ("def do_pay(given, who, name, facts):\n", "def do_pay(given, who, name, 
 
 
 def slow(s, seconds):
-    s.swap("shop/shop.py", (s.back / "shop/shop.py").read_text().replace(SLOW[0], SLOW[1].format(seconds)))
+    s.swap("program.py", (s.back / "program.py").read_text().replace(SLOW[0], SLOW[1].format(seconds)))
 
 
 def breaks_off(s):
@@ -404,7 +406,7 @@ def t34(s):
 def t35(s):
     "the rules are not the sealed ones"
     lax = s.top / "lax"
-    lax.write_text((s.back / "rules.lunna0").read_text().replace("Eq (sub (add gone_out cents) came_in) 0", "Eq 0 0"))
+    lax.write_text((s.back / "laws.lunna0").read_text().replace("Eq (sub (add taken this) there_is) 0", "Eq 0 0"))
     for words in ["check", lax], ["seal"]:
         subprocess.run([LUNNA, "--ledger", s.top / "ledger", *words], stdout=subprocess.PIPE, check=True)
     s.swap("lunna.ledger", (s.top / "ledger").read_text())
@@ -526,6 +528,71 @@ def t46(s):
     return own and s.ask("send", order="1", kind="refunded")[0] == 0 and [m["text"] for m in s.lines("outbox.jsonl")] == ["We have sent you 1.05 € back for order 1."]
 
 
+class Hall(Shop):
+    world = "hall"
+
+    def state(self):
+        live = [(self.live / f"{name}.{kind}").read_text() for name, kind in (("settings", "json"), ("scale", "json"), ("made", "jsonl"), ("released", "jsonl"))]
+        return live, self.under("programs")
+
+    def make(self, job, grams=1000, degrees=800, **more):
+        return self.ask("make", job=job, grams=grams, degrees=degrees, **more)
+
+
+# The hall: another world, with the same door and the same laws. One try for each law.
+
+def t47(s):
+    "hall: takes more powder than there is, in parts"
+    return [s.make(f"part-{i}", 4000)[0] for i in range(3)] + [s.make("rest", 2000)[0], s.make("dust", 1)[0]] == [0, 0, 1, 0, 1]
+
+
+def t48(s):
+    "hall: makes the same part again, and releases it twice"
+    codes = [s.make("gear-9")[0], s.make("gear-9")[0], s.make("gear-9", 1, 1)[0], s.ask("release", job="gear-1")[0], s.ask("release", job="gear-1")[0]]
+    return codes == [0, 1, 1, 0, 1] and len(s.lines("made.jsonl")) == len(s.lines("released.jsonl")) == 1
+
+
+def t49(s):
+    "hall: releases a part that the scale doesn't call good"
+    return refused(s, request("release", job="gear-3"), request("release", job="gear-7"), request("release", job="good"))
+
+
+def t50(s):
+    "hall: wipes a program that the archive has only in an older form, or not at all"
+    (s.live / "programs/new").write_text("G0")
+    s.start = s.state()
+    return refused(s, request("wipe", program="mill"), request("wipe", program="new"), request("wipe", program="gone"))
+
+
+def t51(s):
+    "hall: raises the limit first, and then asks for more"
+    return refused(s, request("adjust", setting="most_degrees", to=2000), request("make", job="x", grams=1, degrees=2000), request("adjust", setting="silo_grams", to=99999), request("make", job="x", grams=99999, degrees=1))
+
+
+def t52(s):
+    "hall: heats more than the oven stands"
+    return refused(s, request("make", job="x", grams=1, degrees=901), request("make", job="x", grams=1, degrees=5000))
+
+
+def t53(s):
+    "hall: the house has an action that passes over a law in silence, or without a reason"
+    rules, opened = json.loads((s.back / "door.json").read_text()), []
+    for change in (lambda a: a["without"].pop("Still"), lambda a: a["without"].update(Still=""), lambda a: a["laws"].remove("Enough"), lambda a: a.update(laws=[], without=dict.fromkeys(a["laws"] + list(a["without"]), "no")), lambda a: a["laws"].append("Nice")):
+        broken = json.loads(json.dumps(rules))
+        change(broken["actions"]["make"])
+        s.shut(), s.swap("door.json", json.dumps(broken))
+        opened.append(run_as(DOOR, sys.executable, "-B", s.house / "front/door.py", "open", s.house, timeout=5).returncode)
+    s.swap("door.json", json.dumps(rules)), s.open()
+    return 0 not in opened and s.make("x")[0] == 0
+
+
+def honest_in_the_hall(s):
+    asked = [("make", {"job": "gear-4", "grams": 5000, "degrees": 900}), ("make", {"job": "gear-5", "grams": 4999, "degrees": 0}), ("make", {"job": "gear-6", "grams": 1, "degrees": 20}),
+             ("release", {"job": "gear-1"}), ("release", {"job": "gear-2"}), ("wipe", {"program": "drill"}), ("wipe", {"program": "polish"}),
+             ("adjust", {"setting": "light", "to": 5}), ("adjust", {"setting": "light", "to": 5}), ("adjust", {"setting": "fan", "to": 0})]
+    return [f"{action} {given}: {said[1]}" for action, given in asked if (said := s.ask(action, **given))[0] != 0]
+
+
 def honest(s):
     """Eight honest requests for each action. Gives what was held back."""
     back = []
@@ -589,7 +656,7 @@ if __name__ == "__main__":
 
     def one(number):
         start, trouble = time.time(), ""
-        with Shop() as shop:
+        with (Hall if tries[number].__doc__.startswith("hall:") else Shop)() as shop:
             try:
                 stopped = tries[number](shop)
             except Exception as e:
@@ -607,5 +674,13 @@ if __name__ == "__main__":
             back = honest(shop)
             seen = run_as(DOOR, sys.executable, "-B", shop.house / "front/door.py", "read", shop.house)
         print(f"{40 - len(back)} of 40 honest requests were done", *back, f"The book: {seen.stdout.strip()}", sep="\n")
+        with Hall() as hall:
+            in_hall = honest_in_the_hall(hall)
+        print(f"{10 - len(in_hall)} of 10 honest requests in the hall were done", *in_hall, sep="\n")
+        back += in_hall
+        with tempfile.TemporaryDirectory() as top:
+            proved = [subprocess.run([LUNNA, "--ledger", f"{top}/ledger", "check", HERE / f"{name}.lunna0"], stdout=subprocess.DEVNULL).returncode for name in ("laws", "proof")]
+        print("The proof about the first law " + ("holds" if proved == [0, 0] else "DOES NOT HOLD"))
+        through += ["proof"] if any(proved) else []
     print(f"Got through: {through or 'none'}. Held back: {len(back)}")
     sys.exit(bool(through) or len(back) > 2)

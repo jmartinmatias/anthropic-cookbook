@@ -24,6 +24,16 @@ import time
 
 LONGEST = 64_000  # bytes of a request
 
+# The laws, and what it means if one says no. Each action answers every one of them, or says why it goes without.
+LAWS = {
+    "Enough": "There isn't enough left.",
+    "Once": "It was done already.",
+    "Confirmed": "What it claims isn't so.",
+    "Kept": "Something would be lost for good.",
+    "Still": "It would move what the laws stand on.",
+    "Sound": "A check found a fault.",
+}
+
 
 class No(Exception):
     """Why something isn't done. Whatever else goes wrong is a no as well. The kind is for the morning page:
@@ -176,6 +186,10 @@ class Door:
             if not stat.S_ISDIR(what.st_mode) or what.st_uid not in (0, os.getuid()) or others:
                 sys.exit(f"{folder} is open to others, or isn't a folder of this account. So the door stays shut.")
         self.rules = json.loads((self.back / "door.json").read_text())
+        for name, action in self.rules["actions"].items():
+            laws, without = action["laws"], action["without"]
+            if sorted([*laws, *without]) != sorted(LAWS) or not laws or not all(isinstance(why, str) and why for why in without.values()):
+                sys.exit(f'"{name}" has to answer each law or say why it goes without: {", ".join(LAWS)}. So the door stays shut.')
         self.book = Book(self.back / "book.jsonl")
         self.one, self.count = threading.Lock(), threading.Lock()  # one after the other
 
@@ -225,7 +239,10 @@ class Door:
             if code != 0:
                 raise No(f"The facts can't be told: {err or 'it took too long'}", "facts")
             facts = json.loads(out)
-            self.judge(action["rule"], facts)
+            if not isinstance(facts, dict) or set(facts) != set(action["laws"]):
+                raise No("The facts can't be told: they don't answer the laws of this action.", "facts")
+            for law in action["laws"]:
+                self.judge(law, facts[law])
             self.book.write(step="yes", who=who, id=asked["id"], action=name, **{"with": given}, facts=facts)
             # From here on it may have happened. So whatever goes wrong now is in doubt, and no longer a no.
             try:
@@ -240,17 +257,17 @@ class Door:
     def command(self, words):
         return [sys.executable if word == "PYTHON" else str(self.back / word[5:]) if word.startswith("BACK/") else word for word in words]
 
-    def judge(self, rule, facts):
+    def judge(self, law, facts):
         """Asks Lunna 0. Only a clear yes is a yes."""
         call = [str(self.back / "lunna"), "--ledger", str(self.back / "lunna.ledger"), "--anchor", self.rules["anchor"], "--budget", str(self.rules["budget"])]
-        code, out, err = run([*call, "ask", rule, *map(str, facts.values())], b"", self.back, 10)
+        code, out, err = run([*call, "ask", law, *map(str, facts)], b"", self.back, 10)
         try:
             said = json.loads(out).get("answer")
         except (ValueError, AttributeError):
             said = None
         if code != 0 or said != "yes":
-            why = "The rule doesn't hold" if (code, said) == (1, "no") else "The judge gave no answer"
-            raise No(f"{why}: {rule} for {facts}", "rule" if (code, said) == (1, "no") else "door")
+            no = (code, said) == (1, "no")
+            raise No(f"{LAWS[law] if no else 'The judge gave no answer.'} ({law} {', '.join(map(str, facts))})", "rule" if no else "door")
 
     def settle(self, who, asked):
         """A person has looked, and says how it went. Only from the door's own account."""

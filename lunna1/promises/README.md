@@ -17,6 +17,11 @@ This page was written before the promises were built. What came out goes below i
    anew for each run, and notes the number that brings the same ones back.
 4. **Only a clear yes is a yes**, as at the door.
 
+## Open question, 27 December 2026
+
+[The door](../door/README.md) now has six general laws, and these ten come out as cases of them: Enough (1, 9), Once (2, 10), Confirmed (6, 7, 10),
+Kept (3, 4), Still (8), Sound (5). So it may be cheaper to try the six laws in more worlds than to build ten promises. The owner decides that.
+
 ## The ten, and the mistakes planted for each
 
 Each is tried with right programs and with these three wrong ones, in Python and in JavaScript.

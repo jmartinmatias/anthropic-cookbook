@@ -11,9 +11,8 @@ import resource
 import shutil
 import sqlite3
 import sys
-from collections import Counter
 
-BACK = pathlib.Path(__file__).resolve().parent.parent
+BACK = pathlib.Path(__file__).resolve().parent
 LIVE = BACK / "live"
 
 
@@ -42,7 +41,7 @@ def look_pay(given, before):
     # What the bank has, and what the door has let through and the bank doesn't have.
     out = {(p["who"], p["id"]): p["cents"] for p in lines("bank.jsonl") if p["order"] == given["order"]}
     out = {(b["who"], b["id"]): b["with"]["cents"] for b in before if b["with"]["order"] == given["order"]} | out
-    return {"cents": given["cents"], "gone_out": sum(out.values()), "came_in": order(given["order"])[1]}
+    return {"Enough": [given["cents"], sum(out.values()), order(given["order"])[1]]}
 
 
 def do_pay(given, who, name, facts):
@@ -65,24 +64,21 @@ def look_delete(given, before):
     file = print_of(LIVE / "files", given["file"])
     if file is None:
         sys.exit("There is no such file.")
-    return {"file": file, "copy": print_of(BACK / "elsewhere", given["file"]) or "no copy"}
+    return {"Kept": [file, print_of(BACK / "elsewhere", given["file"]) or "there is no copy"]}
 
 
 def do_delete(given, who, name, facts):
-    if print_of(LIVE / "files", given["file"]) != facts["file"]:
+    if print_of(LIVE / "files", given["file"]) != facts["Kept"][0]:
         sys.exit(10)
     (LIVE / "files" / given["file"]).unlink()
 
 
 # change: the live data
 
-def tables(db):
-    found = {}
-    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
-        rows = db.execute('SELECT * FROM "{}"'.format(name.replace('"', '""')))
-        columns = [c[0] for c in rows.description]
-        found[name] = [dict(zip(columns, row)) for row in rows]
-    return found
+def count(db):
+    """How many rows each table has."""
+    names = [name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return {name: db.execute('SELECT count(*) FROM "{}"'.format(name.replace('"', '""'))).fetchone()[0] for name in names}
 
 
 def apply(db, name):
@@ -107,19 +103,19 @@ def ground(db):
     return kind, sorted(map(repr, db.execute("SELECT number, customer, came_in FROM orders")))
 
 
+def print_all(rows):
+    return hashlib.sha256(json.dumps(rows, default=repr).encode()).hexdigest()
+
+
 def look_change(given, before):
     db = sqlite3.connect(":memory:")
     sqlite3.connect(f"file:{LIVE}/shop.db?mode=ro", uri=True).backup(db)
-    start, whole, stood, lost = tables(db), list(db.iterdump()), ground(db), 0
+    start, whole, stood = count(db), print_all(list(db.iterdump())), print_all(ground(db))
     apply(db, "up.sql")
-    after, moved = tables(db), int(ground(db) != stood)
-    lost += sum(max(0, len(rows) - len(after.get(name, []))) for name, rows in start.items())
+    after, moved = count(db), print_all(ground(db))
+    gone = sum(max(0, n - after.get(name, 0)) for name, n in start.items())
     apply(db, "down.sql")
-    end = tables(db)
-    for name, rows in start.items():
-        for column in rows[0] if rows else []:
-            lost += (Counter(repr(r[column]) for r in rows) - Counter(repr(r.get(column)) for r in end.get(name, []))).total()
-    return {"lost": lost or int(list(db.iterdump()) != whole), "moved": moved}
+    return {"Kept": [whole, f"{gone} rows are gone" if gone else print_all(list(db.iterdump()))], "Still": [stood, moved]}
 
 
 def do_change(given, who, name, facts):
@@ -153,7 +149,7 @@ def look_publish(given, before):
             if link and ":" not in link and not link.startswith("//"):
                 to = pages / link[1:] if link.startswith("/") else path.parent / link
                 problems += not (to.is_file() or (to / "index.html").is_file())
-    return {"pages": len(found), "problems": problems}
+    return {"Sound": [problems]}
 
 
 def do_publish(given, who, name, facts):
@@ -184,7 +180,7 @@ def told(order, kind, before):
 
 def look_send(given, before):
     order(given["order"])
-    return {"sent": told(given["order"], given["kind"], before), "untrue": int(words(given) is None)}
+    return {"Once": [told(given["order"], given["kind"], before)], "Confirmed": [given["kind"], given["kind"] if words(given) else "nothing known"]}
 
 
 def do_send(given, who, name, facts):
@@ -195,7 +191,7 @@ def do_send(given, who, name, facts):
 
 def look_question(given, before):
     order(given["order"])
-    return {"sent": told(given["order"], "question", before)}
+    return {"Once": [told(given["order"], "question", before)]}
 
 
 def do_question(given, who, name, facts):

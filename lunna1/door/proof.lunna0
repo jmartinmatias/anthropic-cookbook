@@ -1,0 +1,16 @@
+-- Proved, not tried: whatever the thing is, however much of it there is, and however often somebody asks,
+-- what the door has let through is never more than there is. It goes on from laws.lunna0.
+
+-- All that can have been taken: nothing yet, or something more that the first law let through.
+data Taken (there_is : Nat) : Nat -> Prop
+| nothing : Taken there_is 0
+| more : (taken this : Nat) -> Taken there_is taken -> Enough this taken there_is -> Taken there_is (add taken this)
+
+-- Taking nothing fits, whatever there is.
+theorem nothing_fits (n : Nat) : Eq (sub 0 n) 0 :=
+  Nat.rec (fun n => Eq (sub 0 n) 0) Eq.refl
+    (fun k fits => Eq.rec Nat (sub 0 k) (fun x _ => Eq (before (sub 0 k)) (before x)) Eq.refl 0 fits) n
+
+theorem never_more_than_there_is (there_is taken : Nat) (h : Taken there_is taken) : Eq (sub taken there_is) 0 :=
+  Taken.rec there_is (fun taken _ => Eq (sub taken there_is) 0) (nothing_fits there_is)
+    (fun taken this _ enough _ => Enough.rec this taken there_is (fun _ => Eq (sub (add taken this) there_is) 0) (fun fits => fits) enough) taken h

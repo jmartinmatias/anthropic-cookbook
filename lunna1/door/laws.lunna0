@@ -1,0 +1,47 @@
+-- The six laws of the door. They know nothing of money, messages or machines. Each action has to say how it
+-- stands to every one of them. The values are facts that the door has looked up, and Lunna computes if the law holds.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+
+data List {u} (A : Type u) : Type u
+| nil : List A
+| cons : A -> List A -> List A
+
+data Char : Type
+| ofNat : Nat -> Char
+
+data String : Type
+| ofList : List Char -> String
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def before (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => k) n
+-- m - n, and 0 if n is larger. So `sub m n = 0` says that m is at most n.
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => before r) n
+
+-- 1. No more is taken than there is, with all that was taken before.
+data Enough (this taken there_is : Nat) : Prop
+| rule : Eq (sub (add taken this) there_is) 0 -> Enough this taken there_is
+
+-- 2. It hasn't been done already.
+data Once (times : Nat) : Prop
+| rule : Eq times 0 -> Once times
+
+-- 3. What is claimed is what the source says.
+data Confirmed (claimed source : String) : Prop
+| rule : Eq claimed source -> Confirmed claimed source
+
+-- 4. What was there can be had again.
+data Kept (there again : String) : Prop
+| rule : Eq there again -> Kept there again
+
+-- 5. What the laws stand on stays as it is, so that no action clears the way for another one.
+data Still (now after : String) : Prop
+| rule : Eq now after -> Still now after
+
+-- 6. No check has found a fault.
+data Sound (faults : Nat) : Prop
+| rule : Eq faults 0 -> Sound faults

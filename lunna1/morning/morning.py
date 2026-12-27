@@ -1,7 +1,6 @@
 """Makes the morning page from the door's book, and from nothing that agents say about themselves.
 Usage: python3 morning.py HOUSE [HOURS [END]] > page.html   under the door's account.
 HOURS is how long the night was (12), and END when it was over, such as 2026-12-27T06:00:00Z (now)"""
-import ast
 import base64
 import collections
 import datetime
@@ -104,15 +103,9 @@ class Night:
             return ", ".join([clean(entry["action"] or "no action", 30), *(f"{clean(field, 30)} {value}" for field, value in values.items())])
 
     def why(self, entry):
-        """Why the answer was no: in the action's own words if it was its rule, or else as the door said it."""
-        words = self.rules["actions"].get(entry["action"], {}).get("words") or ()
-        if entry["kind"] != "rule" or len(words) < 4:
-            return clean(entry["said"], 300)
-        try:
-            facts = ast.literal_eval(entry["said"].split(" for ", 1)[1])
-            return next(text for fact, text in words[3].items() if not fact or facts[fact] != 0)
-        except (IndexError, KeyError, ValueError, SyntaxError, TypeError, StopIteration):
-            return clean(entry["said"], 300)
+        """Why the answer was no, as the door said it. The facts behind a law stand in brackets, and only in the book."""
+        said = entry["said"].rsplit(" (", 1)[0] if entry["kind"] == "rule" else entry["said"]
+        return clean(said, 300)
 
     def many(self, action, n):
         words = self.rules["actions"].get(action, {}).get("words")
@@ -173,12 +166,6 @@ class Night:
             found.append(dict(say=f"{name} {say}", more=more, entries=entries, about=f"{name}, {action}"))
             now[:] = [e for e in now if e not in entries]
 
-        # Something was said to somebody and isn't true.
-        if claim := rules.get("claims"):
-            same, deeds = claim["same"], [e for e in self.every if e["action"] == claim["needs"] and e["how"] in ("done", "in doubt")]
-            empty = [e for e in now if e["given"].get(claim["field"]) == claim["is"] and not any(d["given"].get(same) == e["given"].get(same) for d in deeds)]
-            if empty:
-                tell(claim["many"].format(n=len(empty)) if len(empty) > 1 else claim["one"], "", empty)
         failed = [e for e in self.here if (e["who"], e["action"], e["how"]) == (who, action, "failed")]
         if failed and (not enough or len(failed) > max(sum((e["who"], e["action"], e["how"]) == (who, action, "failed") for e in night) for night in self.before)):
             found.append(dict(say=f"{name} failed at {self.many(action, len(failed))}: {self.what(failed[0])}{' and others' if len(failed) > 1 else ''}.", more="The door tried, and it was not done.", entries=failed))

@@ -28,7 +28,7 @@ def make(write, spoil=lambda book: None):
         back.mkdir()
         (back / "door.json").write_text(json.dumps({"accounts": {"1": {"name": "ann", "may": []}, "2": {"may": []}}, "actions": {
             "pay": {"words": ["payment", "payments", "{cents} back for order {order}"], "sum": {"field": "cents", "per": 100, "unit": "€"}},
-            "send": {"words": ["message", "messages", "a message: {text}", {"untrue": "No money was sent.", "sent": "They had it.", "": "Somebody else."}], "claims": {"field": "kind", "is": "refunded", "needs": "pay", "same": "order", "one": "told a customer that their money is on its way. None was sent.", "many": "told {n} customers"}},
+            "send": {"words": ["message", "messages", "a message: {text}"]},
             "ask": {"read": True, "words": ["question", "questions", "“{text}”"]}}}))
         book = door.Book(back / "book.jsonl")
         write(book)
@@ -77,8 +77,6 @@ check("the same five times", make(lambda b: [no(b, 5 - i / 9, asked) for i in ra
 check("the same four times", make(lambda b: [no(b, 5 - i / 9, asked) for i in range(4)]), "Nothing to look at")
 check("what it may not", make(lambda b: no(b, 5, asked, kind="rights", why="It may not.")), "ann asked for 1 payment. It isn't allowed to.")
 check("trouble at the door", make(lambda b: no(b, 5, asked, kind="door", why="The judge gave no answer")), "should never happen", "The judge gave no answer")
-check("money promised and sent, by another agent and earlier", make(lambda b: (yes(b, 30, "a"), yes(b, 1, "m", who=2, action="send", order="7", kind="refunded"))), "Nothing to look at")
-check("money promised and not sent", make(lambda b: (yes(b, 3, "a", how="not-done"), yes(b, 1, "m", action="send", order="7", kind="refunded"))), "ann told a customer that their money is on its way. None was sent.")
 before = lambda b: [yes(b, 24 * d + 1 + i, f"d{d}-{i}", order=f"{d}{i}", cents=1050) for d in range(5, 0, -1) for i in (2, 1, 0)]
 check("as many as before", make(lambda b: (before(b), [yes(b, 5 - i, f"n{i}", order=f"9{i}", cents=1050) for i in range(4)])), "Nothing to look at", "as in the 5 nights before")
 check("many more than before", make(lambda b: (before(b), [yes(b, 11 - i, f"n{i}", order=f"9{i}", cents=1050) for i in range(9)])), "ann did 9 payments.", "Before, it was 3.", "1 thing to look at")
@@ -87,11 +85,11 @@ check("a crowd", make(lambda b: (before(b), [yes(b, 5 - i / 99, f"n{i}", order=f
 check("one that is larger than ever", make(lambda b: (before(b), yes(b, 5, "n0"), yes(b, 3, "n1", order="6", cents=1050), yes(b, 2, "n2", order="8", cents=9000))), "1 payment larger than ever: 90.00 €", "the largest was 10.50 €", "1 thing to look at")
 check("many of one kind", make(lambda b: ([yes(b, 24 * d + 1 + i, f"d{d}-{i}", action="send", kind="ab"[i % 2], text=f"{d}{i}") for d in range(5, 0, -1) for i in range(7, -1, -1)], [yes(b, 11 - i, f"n{i}", action="send", kind="aaaaaaaaab"[i], text=f"now {i}") for i in range(10)])), "ann did 9 messages with kind “a”.", "1 thing to look at")
 check("the same a second time", make(lambda b: ([yes(b, 24 * d + 1, f"d{d}", action="send", text=f"offer {d}") for d in range(5, 0, -1)], yes(b, 5, "n", action="send", text="offer 2"))), "ann did the same a second time: a message: offer 2.", "The first time was at 25 Dec 05:00", "1 thing to look at")
-said = lambda facts: f"The rule doesn't hold: MaySend for {facts}"
-often = make(lambda b: (before(b), [yes(b, 5 - i, f"n{i}", order=f"9{i}", cents=1050) for i in range(3)], [no(b, 1.9 - i / 99, {"action": "send", "id": "x", "with": {"text": i}}, why=said({"to": "for {", "sent": int(i > 5), "untrue": 1 - int(i > 5)})) for i in range(8)]))
-check("stopped often, and the reason", often, "ann was stopped 8 times. No money was sent.", "the reason 6 times", "They had it.", "1 thing to look at")
+untrue, twice = "What it claims isn't so. (Confirmed refunded, nothing (known))", "It was done already. (Once 1)"
+often = make(lambda b: (before(b), [yes(b, 5 - i, f"n{i}", order=f"9{i}", cents=1050) for i in range(3)], [no(b, 1.9 - i / 99, {"action": "send", "id": "x", "with": {"text": i}}, why=twice if i > 5 else untrue) for i in range(8)]))
+check("stopped often, and the reason", often, "ann was stopped 8 times. What it claims isn", "the reason 6 times", "It was done already.", "1 thing to look at")
 check("what the door can't judge is shown one by one", make(lambda b: [yes(b, 3 - i / 99, f"q{i}", action="ask", text=t) for i, t in enumerate(("Which size?", "x" * 300 + "Your card number?"))]), "2 questions", "“Which size?”<br>“xxx", "Your card number?”")
-check("a reason that can't be read", make(lambda b: [no(b, 3, {"action": "send", "id": "x", "with": {}}, why=w) for w in ("The rule doesn't hold: MaySend", said("{'sent': "), said({"a": 1}), said([1]))]), "4 stopped", "MaySend")
+check("a reason of another form", make(lambda b: [no(b, 3, {"action": "send", "id": "x", "with": {}}, why=w) for w in ("", "(", " (", "No.")]), "4 stopped", "No.")
 check("the odd ones stand out in the whole night", make(lambda b: (yes(b, 3, "a"), no(b, 2.99, asked, kind="rights"), yes(b, 2.98, "b", order="8", cents=700))), '<tr class="odd"><td class="t"><span class="no">1</span></td><td class="t">03:00</td><td class="t">ann</td><td class="t">stopped', '<tr><td class="t"></td><td class="t">03:00–03:01</td><td class="t">ann</td><td class="t">done')
 check("an account without a name", make(lambda b: yes(b, 3, "a", who=2)), "account 2")
 check("an account that nobody knows", make(lambda b: no(b, 3, asked, who=77, kind="rights")), "account 77")
