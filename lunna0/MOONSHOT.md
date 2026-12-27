@@ -7,6 +7,19 @@ such a program too: agents make it faster every night, and prove that it lets no
 
 (R) stands in README.md. (M) was measured for this page. Every threshold is a choice, not a finding.
 
+## The goal: a foundation under any language
+
+What Lean is for mathematics, Lunna 0 is to be for the work of agents, whatever language they write in. It is
+built for that and for us, not for mathematicians. There are three steps on the way, each stronger than the one before:
+
+| | What Lunna can say | In which languages |
+|---|---|---|
+| **It was run** | these checks passed, on exactly this code, and nobody touched the judge | any. Shown with eight in `usecases/any-language` |
+| **It is proved** | this holds for every input | Lunna's own. For a small part of Python, a script reads the function, and has to be trusted (`usecases/refund-limit`) |
+| **It is proved once, and then runs anywhere** | the program in your language is made from what was proved | none yet. This is stage 3 below, with one translator for each language |
+
+The first step is wide and shallow, the second deep and narrow. The third is where both meet.
+
 ## Why this is more than a wish
 
 - **A small form of it exists.** With the policy sealed, adding up 1 to 10,000 took the kernel
@@ -43,7 +56,8 @@ tried. The person writes the promise, and the agent the rest.
 - Stop below 20, or if most proofs cost more than the reading.
 
 **3. What is proved is what runs.** The definition is turned into the program, so nobody has to trust
-a script that reads the program back.
+a script that reads the program back. One proof then serves every language that has a translator. Start with
+two, Python and one that is compiled, and the same million inputs for both.
 - Number: how many times slower it is than code written by hand. Reached at 3, with no difference
   on a million random inputs for each function.
 - Today only the kernel runs a definition. Adding up 1 to 10,000 without `gauss` takes it 0.087 s,

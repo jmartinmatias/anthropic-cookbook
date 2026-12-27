@@ -1,0 +1,32 @@
+-- One page for a program in many languages. A person writes this, and seals it before the agent starts.
+-- A new language needs one line in each of the three lists, and one in judge.sh.
+axiom Shop_right : Prop
+axiom Python_right : Prop
+axiom Javascript_right : Prop
+axiom Typescript_right : Prop
+axiom Go_right : Prop
+axiom Rust_right : Prop
+axiom C_right : Prop
+axiom Java_right : Prop
+axiom Ruby_right : Prop
+axiom rule :
+  Python_right ->
+  Javascript_right ->
+  Typescript_right ->
+  Go_right ->
+  Rust_right ->
+  C_right ->
+  Java_right ->
+  Ruby_right ->
+  Shop_right
+
+evidence python : Python_right by "sh judge.sh python" using "judge.sh" "cases.txt" about "python"
+evidence javascript : Javascript_right by "sh judge.sh javascript" using "judge.sh" "cases.txt" about "javascript"
+evidence typescript : Typescript_right by "sh judge.sh typescript" using "judge.sh" "cases.txt" about "typescript"
+evidence go : Go_right by "sh judge.sh go" using "judge.sh" "cases.txt" about "go"
+evidence rust : Rust_right by "sh judge.sh rust" using "judge.sh" "cases.txt" about "rust"
+evidence c : C_right by "sh judge.sh c" using "judge.sh" "cases.txt" about "c"
+evidence java : Java_right by "sh judge.sh java" using "judge.sh" "cases.txt" about "java"
+evidence ruby : Ruby_right by "sh judge.sh ruby" using "judge.sh" "cases.txt" about "ruby"
+
+goal shop_is_right : Shop_right

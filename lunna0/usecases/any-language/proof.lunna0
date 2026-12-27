@@ -1,0 +1,10 @@
+theorem shop_is_right : Shop_right :=
+  rule
+    python
+    javascript
+    typescript
+    go
+    rust
+    c
+    java
+    ruby

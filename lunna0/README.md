@@ -6,6 +6,11 @@ proof, and says what it rests on: which of your assumptions, and which runs that
 answer becomes a record that can be replayed, also a refusal and a failed run with the end of its log.
 Only a run that is broken off leaves no record.
 
+**The goal:** a foundation under any programming language. What Lean is for mathematics, Lunna 0 is to be
+for the work of agents: the one place that says if something is right, and why. For what was run, that works
+in [any language](usecases/any-language/README.md) today. For what is proved, it works in Lunna's own language, and
+for a small part of Python. The way from there is in `MOONSHOT.md`, which comes with the source.
+
 Under it is a small proof language, with a kernel that checks each proof. It is written from
 scratch in Rust with no dependencies. The one outside tool it calls is OpenSSH's `ssh-keygen`, for
 signatures. It is version 0, an experiment. Before you rely on it, read
@@ -117,6 +122,7 @@ lines that make Claude Code, a CI job or any script ask first, and what to tell 
 | [fixed-bug](usecases/fixed-bug/README.md) | An agent says the bug is fixed. Its own test has to fail on the old code and pass on the new. |
 | [database-change](usecases/database-change/README.md) | An agent wants to change a live database. Only the change that was rehearsed and signed can run. |
 | [refund-limit](usecases/refund-limit/README.md) | An agent writes the refund code. It is proved that it never gives back more than was paid. |
+| [any-language](usecases/any-language/README.md) | An agent writes one program in eight languages, each time with a typical mistake. One page of rules judges all of them. |
 | [fourth-try](usecases/fourth-try/README.md) | An agent repeats a shaky test until it passes. The history shows the runs that failed. |
 
 ## More to run
