@@ -26,7 +26,12 @@ LONGEST = 64_000  # bytes of a request
 
 
 class No(Exception):
-    """Why something isn't done. Whatever else goes wrong is a no as well."""
+    """Why something isn't done. Whatever else goes wrong is a no as well. The kind is for the morning page:
+    form (not a proper request), rights (may not), facts (can't be told), rule (says no), shut (in doubt), door (trouble here)."""
+
+    def __init__(self, why, kind="form"):
+        super().__init__(why)
+        self.kind = kind
 
 
 def strict(text):
@@ -110,11 +115,11 @@ def fetch(desk, name, owner, into, limit, deep=20):
         try:
             here = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=at)
         except OSError as e:
-            raise No(f"{name!r} can't be read, or is a link: {e.strerror}") from None
+            raise No(f"{name!r} can't be read, or is a link: {e.strerror}", "rights") from None
         try:
             what = os.fstat(here)
             if what.st_uid != owner:
-                raise No(f"{name!r} doesn't belong to the account that asks.")
+                raise No(f"{name!r} doesn't belong to the account that asks.", "rights")
             if stat.S_ISDIR(what.st_mode):
                 into.mkdir()
                 for inner in sorted(os.listdir(here)):
@@ -180,7 +185,7 @@ class Door:
             raise No('A request has exactly "action", "id" and "with".')
         name, given = asked["action"], asked["with"]
         if not isinstance(name, str) or name not in self.rules["accounts"].get(str(who), {}).get("may", []):
-            raise No("This account may not ask for that, or there is no such action.")
+            raise No("This account may not ask for that, or there is no such action.", "rights")
         if not isinstance(asked["id"], str) or not re.fullmatch(r"[A-Za-z0-9-]{1,40}", asked["id"]):
             raise No('"id" is a name of your own for this request: up to 40 letters, digits and "-".')
         action = self.rules["actions"][name]
@@ -209,7 +214,7 @@ class Door:
                     raise No("This id stands for another request already. Take a new one.")
                 return {"answer": "yes", "how": old["how"], "again": True}
         if any(old["action"] == name and old["how"] == "in-doubt" for old in before):
-            raise No(f'Nobody knows how the last "{name}" went. Until a person has settled that, this action is shut.')
+            raise No(f'Nobody knows how the last "{name}" went. Until a person has settled that, this action is shut.', "shut")
         with tempfile.TemporaryDirectory(dir=self.back) as work:
             work = pathlib.Path(work)
             for field, kind in action["fields"].items():
@@ -218,7 +223,7 @@ class Door:
             facts = json.dumps({"with": given, "before": [old for old in before if old["action"] == name and old["how"] != "not-done"]})
             code, out, err = run([*self.command(action["look"])], facts.encode(), work, action["seconds"])
             if code != 0:
-                raise No(f"The facts can't be told: {err or 'it took too long'}")
+                raise No(f"The facts can't be told: {err or 'it took too long'}", "facts")
             facts = json.loads(out)
             self.judge(action["rule"], facts)
             self.book.write(step="yes", who=who, id=asked["id"], action=name, **{"with": given}, facts=facts)
@@ -245,12 +250,12 @@ class Door:
             said = None
         if code != 0 or said != "yes":
             why = "The rule doesn't hold" if (code, said) == (1, "no") else "The judge gave no answer"
-            raise No(f"{why}: {rule} for {facts}")
+            raise No(f"{why}: {rule} for {facts}", "rule" if (code, said) == (1, "no") else "door")
 
     def settle(self, who, asked):
         """A person has looked, and says how it went. Only from the door's own account."""
         if who != os.getuid():
-            raise No("Only a person at the door's own account can settle what is in doubt.")
+            raise No("Only a person at the door's own account can settle what is in doubt.", "rights")
         key = (asked["who"], asked["settle"])
         if asked["how"] not in ("done", "not-done") or not any((old["who"], old["id"]) == key and old["how"] == "in-doubt" for old in self.book.allowed()):
             raise No("Nothing with this account and id is in doubt.")
@@ -274,7 +279,7 @@ class Door:
                     except Exception as e:  # whatever goes wrong here is no yes
                         why = str(e) if isinstance(e, No) else f"Something went wrong at the door: {type(e).__name__}"
                         answer = {"answer": "no", "why": why}
-                        self.book.write(step="no", who=who, asked=text.decode(errors="replace")[:1000], why=why[:1000])
+                        self.book.write(step="no", who=who, kind=getattr(e, "kind", "door"), asked=text.decode(errors="replace")[:1000], why=why[:1000])
             except (No, OSError) as e:
                 answer = {"answer": "no", "why": str(e)}
             try:

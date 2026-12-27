@@ -55,6 +55,6 @@ actions = {
 (back / "door.json").write_text(json.dumps({
     "anchor": anchor, "budget": 1_000_000,
     "accounts": {who: {"desk": desk, "may": list(actions)} for who, desk in (d.split("=", 1) for d in desks)},
-    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name]} for name, (rule, fields) in actions.items()},
+    "actions": {name: {"rule": rule, "fields": fields, **shop, "look": [*shop["look"], name], "do": [*shop["do"], name], **({"sum": {"field": "cents", "per": 100, "unit": "€"}} if name == "pay" else {})} for name, (rule, fields) in actions.items()},
 }, indent=1))
 print(anchor)

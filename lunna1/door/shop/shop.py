@@ -168,7 +168,9 @@ def do_publish(given, who, name, facts):
 # send: a message about an order to its customer
 
 def look_send(given, before):
-    about = [(m["order"], m["kind"]) for m in [*lines("outbox.jsonl"), *(b["with"] for b in before)]]
+    # Each message once, whether the outbox has it, the door has let it through, or both.
+    sent = {(m["who"], m["id"]): m for m in lines("outbox.jsonl")} | {(b["who"], b["id"]): b["with"] for b in before}
+    about = [(m["order"], m["kind"]) for m in sent.values()]
     return {"receiver": given["to"], "customer": order(given["order"])[0], "sent": about.count((given["order"], given["kind"]))}
 
 
