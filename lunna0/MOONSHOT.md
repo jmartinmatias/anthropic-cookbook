@@ -47,7 +47,7 @@ steps, and a larger one has to earn its price first:
 2. Stage 3 with two languages, if the ten show that proving pays.
 3. A faster kernel, more of Mathlib, and more languages wait until one of these needs them.
 
-Stage 1 is over, and what was open there, the lock on risky actions, went to Lunna 1.
+Stage 1 is over, and what was open there, the lock on risky actions, went to Lunna 1. That one is frozen, since it was only ever tried on made-up places.
 
 ## Why this is more than a wish
 

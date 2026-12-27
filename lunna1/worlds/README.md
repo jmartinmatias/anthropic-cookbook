@@ -5,6 +5,9 @@ finds out if they fit worlds that somebody else thinks up.
 
 This page was written before the first of these worlds existed. What came out goes below it.
 
+**Stopped before there was a result.** The ten worlds are in `worlds.json`, and nobody has judged yet which law would stop which harm.
+See [why Lunna 1 is frozen](../README.md).
+
 ## How it is meant to work
 
 1. **Ten worlds from somebody else.** A fresh agent that has seen nothing of ours names ten places where agents work and nobody

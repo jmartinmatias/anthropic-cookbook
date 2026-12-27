@@ -3,6 +3,10 @@
 **Lunna 1 is to make sure that agents, and factories where nobody watches, run properly.** It is a second tool, and not
 the next version of [Lunna 0](../lunna0/README.md). So far there are this plan, a first [door](door/README.md) and a [morning page](morning/README.md).
 
+> **Frozen since 27 December 2026.** Everything here was only tried on made-up places: a shop, a factory hall, a few nights. No real agent and no
+> real system uses it. The six laws are plain comparisons that a normal program can do without Lunna 0. So nothing more is built here until
+> there is real work to try it on. The steps below are what was planned, and not what is going on.
+
 ## Who does what
 
 | | Lunna 0 | Lunna 1 |
