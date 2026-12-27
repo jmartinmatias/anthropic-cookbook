@@ -159,7 +159,7 @@ The question that counts was another one: does an agent hand in better work if t
 agents, and a judge who doesn't know which is which. **16 of 40 works had a fault without the attack, and 16 of 40 with it.** So it isn't
 recommended any more. [Rules and result](tests/uncode/better.md).
 
-What the trial did show: in about 50 of 57 faults, something that worked before was lost, and nobody had asked for that.
+What the trial did show: in 49 of 57 faults, something that worked before was lost, and nobody had asked for that.
 
 ## Agents prove ten real functions: reached
 
