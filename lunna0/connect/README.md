@@ -1,10 +1,12 @@
 # Connect an agent
 
 These lines ask lunna before an agent's "done" counts: in any script, in Claude Code, in a CI job.
+Others ask it [which files an agent may change](#which-files-an-agent-may-change).
 
-**What was tried:** `sh connect/test.sh` runs the lines of `settings.json` and `ci.yml` with made-up
-input in the documented form. They were not tried in a running Claude Code session, and not on
-a CI server.
+**What was tried:** `sh connect/test.sh` runs all of them with made-up input in the documented form.
+In Claude Code 2.1.358, each hook ran in one or two real sessions. An agent said "done" too early and
+was sent back, and then finished the work. Another pushed only after its proof. One was kept from writing a file,
+and one that had written it with the shell took it away again. Nothing was tried on a CI server.
 
 ## What you need first
 
@@ -66,6 +68,38 @@ variable.
 - An approval needs its files `NAME.request` and `NAME.request.sig` in the repository, and the line
   `lunna approve NAME --ledger ci.ledger` after the seal. The empty ledger doesn't know which
   signatures were used up, so one that you gave earlier for exactly the same files counts here again.
+
+## Which files an agent may change
+
+The rule is a part of your policy. Put the lines of `examples/paths.lunna0` up to `contains` into
+`policy.lunna0`, and after them your own rule, with a line for each place:
+
+```
+data MayWrite (path : String) : Prop
+| docs : Eq (startsWith "docs/" path) Bool.yes -> Eq (contains ".." path) Bool.no -> MayWrite path
+| proof : Eq path "proof.lunna0" -> MayWrite path
+```
+
+Check and seal it, and put `*.ledger` into `.gitignore`. `lunna ask MayWrite docs/plan.md` tries it.
+
+**In Claude Code**, copy `guard.py` into `.claude/`, and add the hooks of `files.json` to your settings. Put
+your anchor in place of `ANCHOR`, and in place of `BASE` the branch that the work goes into, such as
+`origin/main`. Each stands there twice.
+
+- **PreToolUse** asks before a tool writes a file. It follows links first.
+- **Stop** asks about every file that git says is not as in `BASE`, so also about those that a shell
+  command wrote. It asks after the fact, and doesn't see files that git ignores or that lie outside
+  the repository. To rule these out too, the agent needs a sandbox, or an account that can't write there.
+
+**In a CI job**, these lines go before the first `lunna run`, so that no code of the agent has run yet:
+
+```sh
+git diff --name-only --no-renames -z "origin/$GITHUB_BASE_REF...HEAD" > changed
+xargs -0 -r -n 1 lunna --ledger ci.ledger ask MayWrite < changed
+```
+
+They need the whole history: `actions/checkout` takes `fetch-depth: 0` under `with:`. This is the check
+that counts, since the agent can't change what git compares here.
 
 ## What to tell the agent
 

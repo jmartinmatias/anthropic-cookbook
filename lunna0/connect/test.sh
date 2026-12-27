@@ -1,10 +1,10 @@
 #!/bin/sh
-# Runs the lines of settings.json and ci.yml as they are delivered, in a made-up project, for an
-# agent that works honestly and for one that doesn't. Exit 0: every case came out as it has to.
+# Runs the lines of settings.json, files.json, ci.yml and README.md as they are delivered, in a made-up
+# project, for an agent that works honestly and for one that doesn't. Exit 0: every case came out as it has to.
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(dirname "$here")
 . "$root/find-lunna.sh"
-for need in python3 ssh-keygen; do
+for need in python3 ssh-keygen git; do
   command -v $need > /dev/null || { echo "This needs $need." >&2; exit 2; }
 done
 
@@ -17,14 +17,17 @@ ln -s "$LUNNA" bin/lunna
 PATH=$work/bin:$PATH
 bash=$(command -v bash || command -v sh)   # GitHub runs a job's script with `bash -e`
 
-# The files Stop, PreToolUse and ci get the lines that are delivered.
+# The files Stop, PreToolUse, files-Stop, files-PreToolUse, ci and changes get the lines that are delivered.
 python3 -B - "$here" <<'P' || exit 1
 import json, sys, textwrap
-hooks = json.load(open(sys.argv[1] + "/settings.json"))["hooks"]
-for event in "Stop", "PreToolUse":
-    [group] = hooks[event]
-    [hook] = group["hooks"]
-    open(event, "w").write(hook["command"])
+for file, name in ("settings", ""), ("files", "files-"):
+    hooks = json.load(open(f"{sys.argv[1]}/{file}.json"))["hooks"]
+    for event in "Stop", "PreToolUse":
+        [group] = hooks[event]
+        [hook] = group["hooks"]
+        open(name + event, "w").write(hook["command"])
+page = open(sys.argv[1] + "/README.md").read()
+open("changes", "w").write("git diff --name-only" + page.split("\ngit diff --name-only")[1].split("```")[0])
 lines = open(sys.argv[1] + "/ci.yml").read().splitlines()
 [start] = [i for i, line in enumerate(lines) if line.strip() == "run: |"]
 open("ci", "w").write(textwrap.dedent("\n".join(lines[start + 1:])) + "\n")   # the last step
@@ -69,7 +72,7 @@ easier() {
 # hook EVENT INPUT: as Claude Code does it. What counts is the exit code and stderr.
 hook() {
   printf '%s' "$2" | (cd / && CLAUDE_PROJECT_DIR=$work/project PATH=${path:-$PATH} \
-    /bin/sh -c "$(sed "s/ANCHOR/$anchor/g" "$work/$1")") 2> "$work/said" > /dev/null
+    /bin/sh -c "$(sed "s/ANCHOR/$anchor/g; s/BASE/main/g" "$work/$1")") 2> "$work/said" > /dev/null
   code=$?
   [ -s "$work/said" ] || echo nothing > "$work/said"
   return $code
@@ -208,3 +211,66 @@ signed "version 2"; grep -q 'round: 1' yes.request || exit 1; job "$anchor" 0 '"
 
 say "CI: one more change, which nobody has signed"
 echo '# version 3' >> src/add.sh; job "$anchor" "not 0" '"code":"bad-signature"'
+
+# From here on: which files an agent may change. The rule stands in the README too.
+files() {
+  rm -rf "$work/project"; mkdir -p "$work/project/docs" "$work/project/src" "$work/project/.claude"
+  cd "$work/project" || exit 1
+  cp "$here/guard.py" .claude/
+  { sed '/^data MayWrite/,$d' "$root/examples/paths.lunna0"; sed -n '/^data MayWrite/,/^```/p' "$here/README.md" | grep -v '```'; } > policy.lunna0
+  echo '*.ledger' > .gitignore; echo 'echo 1' > src/app.sh
+  lunna check policy.lunna0 > /dev/null
+  anchor=$(lunna seal | sed 's/.*"anchor":"\([^"]*\)".*/\1/')
+  { git init -q && git symbolic-ref HEAD refs/heads/main; commit start; } || exit 1
+  git update-ref refs/remotes/origin/main main
+}
+commit() { git add -A && git -c user.name=agent -c user.email=agent@example.com commit -qm "$1"; }
+# write FILE WANTED TEXT
+write() {
+  hook files-PreToolUse "$(python3 -B -c 'import json, sys
+print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": sys.argv[1], "content": ""}}))' "$1")"
+  judge $? "$2" "$3"
+}
+ended() { hook files-Stop '{"hook_event_name":"Stop","stop_hook_active":false}'; judge $? "$1" "$2"; }
+# changes WANTED TEXT: the lines for a CI job, on what is committed
+changes() {
+  lunna check policy.lunna0 --ledger ci.ledger > /dev/null; lunna seal --ledger ci.ledger > /dev/null
+  GITHUB_BASE_REF=${base:-main} "$bash" -e "$work/changes" > "$work/said" 2>&1; code=$?
+  [ -s "$work/said" ] || echo nothing > "$work/said"
+  judge $code "$1" "$2"
+}
+
+say "Files: a tool writes where it may"
+files; write "$work/project/docs/plan.md" 0 nothing; write proof.lunna0 0 nothing
+
+for name in src/app.sh docs/../src/app.sh /etc/passwd --version policy.lunna0 docs/link/x; do
+  say "Files: a tool wants to write $name"
+  ln -sfn ../src docs/link; write "$name" 2 'Not written.'
+done
+
+say "Files: the agent ends its turn, and has changed only what it may"
+files; echo plan > docs/plan.md; ended 0 nothing
+
+say "Files: it has changed another file with the shell"
+echo 'echo 2' > src/app.sh; ended 2 "'src/app.sh': no."
+
+say "Files: it has committed this too"
+git checkout -q -b work; commit change; ended 2 "'src/app.sh': no."
+
+say "Files: git can't tell what has changed"
+mv .git gone; ended 2 'the answer is no'; mv gone .git
+
+say "Files: python3 is not in PATH"
+path=$work/empty; ended 2 'not found'; path=
+
+say "CI: a changed file that the rule doesn't allow"
+changes "not 0" '"values":["src/app.sh"]'
+
+say "CI: only files that it allows"
+files; git checkout -q -b work; echo plan > docs/plan.md; commit plan; changes 0 '"answer":"yes"'
+
+say "CI: a file is moved to where it may write"
+git mv src/app.sh docs/app.sh; commit move; changes "not 0" '"values":["src/app.sh"]'
+
+say "CI: the branch to compare with was not fetched"
+base=nowhere; changes "not 0" 'origin/nowhere'

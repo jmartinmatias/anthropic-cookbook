@@ -17,6 +17,9 @@ lunna request NAME  write the text that an approval's key holder has to sign
 lunna approve NAME  check the signature on it and record the approval
 lunna seal          freeze the policy: no new assumption or goal after this. Again later:
                     show what is frozen, and the anchor
+lunna ask RULE VALUE...
+                    does this rule of the sealed policy hold for these values? Options go
+                    before `ask`, since all that follows is data. Only exit 0 means yes
 lunna status        goals, evidence and failures so far (exit 0 when done)
 lunna replay        re-judge the whole history from its inputs
 lunna repair        take away a last record that a crash or a full disk cut off, and
@@ -40,8 +43,8 @@ lunna --version     the version
 --library FOLDERS   where the library's .olean files are, with `:` between folders
                 (default: what the variable LUNNA_LIBRARY says)
 --actor NAME    who is acting (default: unknown; recorded, not authenticated)
---budget N      the most steps for one declaration (check)
---anchor HASH   replay: also require that the history contains this hash
+--budget N      the most steps for one declaration (check) or question (ask)
+--anchor HASH   replay, ask: also require that the history contains this hash
 
 Exit: 0 yes, 1 rejected or not done, 2 wrong call, 3 limit, 4 holes left, 5 the ledger can't
 be used, or the answer can't be written, 70 a mistake in lunna itself";
@@ -92,6 +95,11 @@ fn run() -> i32 {
     }
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
+        // A value may look like an option, such as a file called `--version`. It must not become one.
+        if words.first().is_some_and(|w| w == "ask") {
+            words.push(a);
+            continue;
+        }
         match a.as_str() {
             "--version" => {
                 say(concat!("lunna ", env!("CARGO_PKG_VERSION")));
@@ -139,10 +147,20 @@ fn run() -> i32 {
             say(&s);
             (s.get("done") != Some(&Json::Bool(true))) as i32
         }),
+        ["ask", rule, ref values @ ..] => open_fresh(&call, false).and_then(|mut l| {
+            anchored(&l, &anchor)?;
+            let r = l.engine.ask(rule, values, budget)?;
+            let asked: Vec<Json> = values.iter().map(|v| (*v).into()).collect();
+            say(r.clone().with("rule", rule).with("values", asked).with("head", l.head()));
+            Ok(match (r.str("answer"), r.str("code")) {
+                (Some("yes"), _) => 0,
+                (_, Some("not-shown")) => 1,
+                (_, Some("budget-spent")) => 3,
+                _ => 2,
+            })
+        }),
         ["replay"] => call.open(false).and_then(|l| {
-            if anchor.as_ref().is_some_and(|a| !l.hashes.contains(a)) {
-                return Err("the history does not contain the anchor, so it is not the one you sealed".into());
-            }
+            anchored(&l, &anchor)?;
             say(obj([("verdict", "replayed".into()), ("records", l.engine.seq().into()), ("head", l.head().into())]));
             Ok(0)
         }),
@@ -229,6 +247,13 @@ fn carry(old: &str, call: &Call) -> Result<i32, String> {
     let done = ledger::carry(old, new, &call.library, |line| say(line))?;
     say(&done);
     Ok((done.num("differ") != Some(0)) as i32)
+}
+
+fn anchored(ledger: &Ledger, anchor: &Option<String>) -> Result<(), String> {
+    match anchor {
+        Some(a) if !ledger.hashes.contains(a) => Err("the history does not contain the anchor, so it is not the one you sealed".into()),
+        _ => Ok(()),
+    }
 }
 
 fn help() -> i32 {

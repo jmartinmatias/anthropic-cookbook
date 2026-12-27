@@ -21,6 +21,8 @@ pub struct Engine {
     /// What was read from a library.
     pub shelf: Shelf,
     pub(crate) sealed: bool,
+    /// The record of the first seal.
+    pub(crate) sealed_at: Option<u64>,
     /// The hash of the seal's record, set by the ledger. Signatures name it, so
     /// they count under this policy only.
     pub(crate) policy: String,
@@ -260,6 +262,7 @@ impl Engine {
             "expire" => Ok(self.expire(need("name")?, &hashes(input, "about"))),
             "seal" => {
                 self.sealed = true;
+                self.sealed_at = self.sealed_at.or(Some(self.seq));
                 Ok(obj([("verdict", "sealed".into())]))
             }
             op => Err(format!("unknown op `{op}`")),
@@ -425,6 +428,12 @@ impl Engine {
             n.last_failure = Some((self.seq, result.str("code").unwrap_or(&v).into()));
         }
         Ok(result)
+    }
+
+    /// The record that brought this name, if it is in force.
+    pub(crate) fn admitted_at(&self, name: &str) -> Option<u64> {
+        let first = self.first.get(name).map_or(name, String::as_str);
+        Some(self.names.get(first)?.admitted.as_ref()?.0)
     }
 
     /// Something in force has this name, or something declared.

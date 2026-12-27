@@ -20,6 +20,7 @@ how to use it.
 | `src/kernel/steps.rs`, `steps/` | writes a proof from steps; `auto.rs` searches, `simpler.rs` makes goals readable | nothing: the same |
 | `src/syntax.rs` | text to terms and back | what a statement says |
 | `src/engine.rs` | goals, evidence, the seal, explanations | the policy |
+| `src/ask.rs` | asks a rule of the sealed policy about values from outside, and writes them down so that they stay values | the answers of `lunna ask` |
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
 | `src/ledger.rs` | the history on disk, where each record names the hash of the one before; replays it on each opening, repairs it, and carries it over to a new version | the history |
 | `src/export.rs` | writes what is in force for another checker | nothing |

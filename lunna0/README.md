@@ -308,7 +308,7 @@ Give each one a new ledger, since a name can be declared only once in one:
 |---|---|
 | `examples/logic.lunna0` | logic without data types |
 | `examples/steps.lunna0` | arithmetic, proved by steps |
-| `examples/paths.lunna0` | a rule about texts: where an agent may write |
+| `examples/paths.lunna0` | a rule about texts: where an agent may write. See [Ask a rule](#ask-a-rule) |
 | `examples/division.lunna0` | division, a proof that it is right, and a bill split fairly |
 | `examples/shortcuts.lunna0` | "at most", the sum from 1 to n, and powers, each with a quicker way. It goes into the ledger of `division.lunna0`, after that one |
 | `examples/library.lunna0` | facts of Lean's library, used to show that no list of payments goes over a limit. It needs [Lean's files](#leans-libraries) |
@@ -334,6 +334,27 @@ means that the same text has failed before and nothing was admitted since. `line
 
 `lunna status` exits with 0 only when the policy is sealed and every goal is proved, so
 it can serve as an agent's finish condition.
+
+## Ask a rule
+
+A rule of the policy can answer for a value from outside, such as the name of a file that an agent
+wants to change. With `examples/paths.lunna0` as the policy, checked and sealed:
+
+```sh
+lunna ask MayWrite docs/plan.md    # "answer":"yes", exit code 0
+lunna ask MayWrite src/app.sh      # "answer":"no", exit code 1
+```
+
+- **Only exit code 0 means yes.** 1 says that Lunna can't show that the rule holds, which doesn't prove
+  that it is broken. 2 is a wrong call, such as a rule that isn't in the policy, 3 is out of steps, and 5
+  is a ledger that can't be used.
+- **Only the sealed policy answers.** What an agent declares after the seal is no rule.
+- **A value is data**: a text or a whole number. No name of a file can become part of the question or
+  an option of the command. So options go before `ask`: `lunna --anchor ANCHOR ask MayWrite docs/plan.md`.
+- **An answer isn't recorded.** It takes about 6 ms here with a small policy, however often you ask.
+- **The rule sees only the text.** `docs/plan.md` can be a link to another place. Whoever asks has to
+  follow links first, as `connect/guard.py` does. It puts such a rule
+  [before an agent's changes](connect/README.md#which-files-an-agent-may-change).
 
 ## Lean's libraries
 

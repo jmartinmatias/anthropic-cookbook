@@ -192,6 +192,11 @@ fn quoted(cs: &[char], (line, column): Pos) -> Result<(String, usize), SyntaxErr
     }
 }
 
+/// Any text, written so that it is read as this text and nothing else.
+pub(crate) fn quote(text: &str) -> String {
+    format!("\"{}\"", text.chars().map(escaped).collect::<String>())
+}
+
 /// How a character is written in quotes.
 fn escaped(c: char) -> String {
     match c {
@@ -1562,4 +1567,23 @@ fn uses(t: &Term, i: u32, room: &mut usize) -> bool {
     }
     *room -= 1;
     matches!(t.node(), Node::Var(j) if *j == i) || t.node().parts().any(|(part, under)| uses(part, i + under, room))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever stands around it, each character is read as itself.
+    #[test]
+    fn any_text_in_quotes_is_read_as_it_was() {
+        let all: Vec<char> = (0..=0x10ffff).filter_map(char::from_u32).collect();
+        let odd = ['"', '\\', 'n', 'u', '{', '}', '\n', '\'', '-'];
+        let pairs = odd.iter().flat_map(|a| odd.iter().flat_map(move |b| [*a, *b, 'x']));
+        for part in all.chunks(5000).map(|c| c.to_vec()).chain([pairs.collect()]) {
+            let text: String = part.iter().collect();
+            let written: Vec<char> = quote(&text).chars().chain("\" rest".chars()).collect();
+            let (read, len) = quoted(&written, (1, 1)).ok().unwrap();
+            assert!(read == text && len == written.len() - 6);
+        }
+    }
 }
