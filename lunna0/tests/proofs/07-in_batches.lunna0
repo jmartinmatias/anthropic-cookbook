@@ -1,0 +1,20 @@
+-- batch, level-2/transformer line 56. The function for a batch gives back a list, or one single thing.
+data Out (B : Type) : Type
+| list : List B -> Out B
+| single : B -> Out B
+def in_batches {A B : Type} (data_list : List A) (size : Nat) (batch_fn : List A -> Out B) : Result (List B) :=
+  if (at_most size 0) Result.error
+    (Result.value (loop (fun results i =>
+      Out.rec B (fun _ => List B) (fun result => append results result) (fun result => push results result) (batch_fn (slice data_list i (add i size))))
+      List.nil (range 0 (len data_list) size)))
+
+-- If the function does the same to each item of a batch, the size of the batches makes no difference.
+goal size_makes_no_difference : (A B : Type) -> (each : A -> B) -> (batch_fn : List A -> Out B) ->
+  ((xs : List A) -> Eq (batch_fn xs) (Out.list (map each xs))) -> (items : List A) -> (k : Nat) ->
+  Eq (in_batches items (Nat.succ k) batch_fn) (Result.value (map each items))
+-- If it gives one single thing for a batch, there is one for each batch, and the batches are all the items.
+goal one_for_each_batch : (A B : Type) -> (each : List A -> B) -> (batch_fn : List A -> Out B) ->
+  ((xs : List A) -> Eq (batch_fn xs) (Out.single (each xs))) -> (items : List A) -> (k : Nat) ->
+  Exists (fun (batches : List (List A)) => And (Eq (in_batches items (Nat.succ k) batch_fn) (Result.value (map each batches)))
+    (And (Eq (join batches) items) (Eq (at_most (mul (len batches) (Nat.succ k)) (add (len items) k)) Bool.yes)))
+goal in_batches_refuses_0 : (A B : Type) -> (items : List A) -> (batch_fn : List A -> Out B) -> Eq (in_batches items 0 batch_fn) Result.error

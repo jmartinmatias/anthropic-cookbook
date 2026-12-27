@@ -1,0 +1,6 @@
+-- skip, level-2/batch line 190. `n < 0` can't happen here, since a Nat starts at 0.
+def skip {A : Type} (items : List A) (n : Nat) : List A := drop n items
+
+-- What is left out stood in front, and it was n items, or all if there are fewer.
+goal skip_is_right : (A : Type) -> (items : List A) -> (n : Nat) ->
+  Exists (fun (front : List A) => And (Eq (append front (skip items n)) items) (Eq (len front) (if (at_most n (len items)) n (len items))))

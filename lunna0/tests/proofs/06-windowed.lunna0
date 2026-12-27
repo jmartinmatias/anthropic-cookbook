@@ -1,0 +1,12 @@
+-- windowed, level-2/batch line 251
+def windowed {A : Type} (items : List A) (window_size step : Nat) : Result (List (List A)) :=
+  if (at_most window_size 0) Result.error (if (at_most step 0) Result.error
+    (if (less (len items) window_size) (Result.value List.nil)
+      (Result.value (map (fun i => slice items i (add i window_size)) (range 0 (add (sub (len items) window_size) 1) step)))))
+
+-- Window number i starts at i * step, and it is there exactly if it fits in.
+goal windowed_is_right : (A : Type) -> (items : List A) -> (w s : Nat) ->
+  Exists (fun (windows : List (List A)) => And (Eq (windowed items (Nat.succ w) (Nat.succ s)) (Result.value windows))
+    ((i : Nat) -> Eq (nth windows i)
+      (if (at_most (add (mul i (Nat.succ s)) (Nat.succ w)) (len items)) (Option.some (take (Nat.succ w) (drop (mul i (Nat.succ s)) items))) Option.none)))
+goal windowed_refuses_0 : (A : Type) -> (items : List A) -> (n : Nat) -> And (Eq (windowed items 0 n) Result.error) (Eq (windowed items n 0) Result.error)

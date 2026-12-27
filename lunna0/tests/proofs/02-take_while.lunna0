@@ -1,0 +1,10 @@
+-- take_while, level-2/batch line 168. The loop ends at the first item that the predicate refuses.
+def take_while {A : Type} (items : List A) (predicate : A -> Bool) : List A :=
+  List.rec A (fun _ => List A -> List A) (fun result => result)
+    (fun item _ later result => if (predicate item) (later (push result item)) result) items List.nil
+
+-- It is the front of the items, all of it is wanted, and right after it nothing comes, or something unwanted.
+goal take_while_is_right : (A : Type) -> (items : List A) -> (predicate : A -> Bool) ->
+  Exists (fun (rest : List A) => And (Eq (append (take_while items predicate) rest) items)
+    (And (All (fun x => Eq (predicate x) Bool.yes) (take_while items predicate))
+      (Or (Eq rest List.nil) (Exists (fun (x : A) => Exists (fun (more : List A) => And (Eq rest (List.cons x more)) (Eq (predicate x) Bool.no)))))))

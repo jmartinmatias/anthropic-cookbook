@@ -1,0 +1,17 @@
+-- batch, level-2/batch line 24
+def batch {A : Type} (items : List A) (batch_size : Nat) : Result (List (List A)) :=
+  if (at_most batch_size 0) Result.error
+    (if (is_zero (len items)) (Result.value List.nil)
+      (Result.value (map (fun i => slice items i (add i batch_size)) (range 0 (len items) batch_size))))
+
+-- Full batches, and at the end perhaps one with fewer items, but never an empty one.
+data Cut {A : Type} (size : Nat) : List (List A) -> Prop
+| nothing : @Cut A size List.nil
+| last : (b : List A) -> Eq (less 0 (len b)) Bool.yes -> Eq (at_most (len b) size) Bool.yes -> Cut size (List.cons b List.nil)
+| full : (b : List A) -> (rest : List (List A)) -> Eq (len b) size -> Cut size rest -> Cut size (List.cons b rest)
+
+-- For every size from 1 up: no item gets lost, comes twice or moves, and the batches have the right size.
+goal batch_is_right : (A : Type) -> (items : List A) -> (k : Nat) ->
+  Exists (fun (batches : List (List A)) => And (Eq (batch items (Nat.succ k)) (Result.value batches))
+    (And (Eq (join batches) items) (Cut (Nat.succ k) batches)))
+goal batch_refuses_0 : (A : Type) -> (items : List A) -> Eq (batch items 0) Result.error

@@ -1,0 +1,15 @@
+-- _tally, level-10/empathy line 226. A dict is the list of its entries. A new key goes to the end, and a known one stays where it is.
+def get {A : Type} (same : A -> A -> Bool) (d : List (Pair A Nat)) (x : A) (otherwise : Nat) : Nat :=
+  List.rec (Pair A Nat) (fun _ => Nat) otherwise (fun e _ r => if (same (Pair.1 e) x) (Pair.2 e) r) d
+def put {A : Type} (same : A -> A -> Bool) (d : List (Pair A Nat)) (x : A) (n : Nat) : List (Pair A Nat) :=
+  List.rec (Pair A Nat) (fun _ => List (Pair A Nat)) (List.cons (Pair.pair x n) List.nil)
+    (fun e rest r => if (same (Pair.1 e) x) (List.cons (Pair.pair (Pair.1 e) n) rest) (List.cons e r)) d
+def tally {A : Type} (same : A -> A -> Bool) (xs : List A) : List (Pair A Nat) :=
+  loop (fun counts x => put same counts x (add (get same counts x 0) 1)) List.nil xs
+
+-- The number at each text is how often it comes.
+goal tally_counts_each : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (xs : List A) -> (x : A) ->
+  Eq (get same (tally same xs) x 0) (count same xs x)
+-- All numbers together are the length of the list. So nothing is counted twice, and nothing left out.
+goal tally_counts_all : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (xs : List A) ->
+  Eq (loop (fun sum e => add sum (Pair.2 e)) 0 (tally same xs)) (len xs)

@@ -1,0 +1,33 @@
+-- _match_parts, level-4/event-bus line 82. It only asks if texts are equal, so a number stands for each text:
+-- 0 for '', 1 for '*', 2 for '**', and any other number for any other text.
+def at (row : List Bool) (j : Nat) : Bool := Option.rec Bool (fun _ => Bool) Bool.no (fun b => b) (nth row j)
+-- row[j] = b
+def set (row : List Bool) (j : Nat) (b : Bool) : List Bool := append (take j row) (List.cons b (drop (Nat.succ j) row))
+def repeat {A : Type} (x : A) (n : Nat) : List A := Nat.rec (fun _ => List A) List.nil (fun _ r => List.cons x r) n
+def part (ts : List Nat) (j : Nat) : Nat := Option.rec Nat (fun _ => Nat) 0 (fun t => t) (nth ts j)
+def reversed {A : Type} (xs : List A) : List A := List.rec A (fun _ => List A) List.nil (fun x _ r => push r x) xs
+-- `for j in range(m - 1, -1, -1): row = step(j, row)`
+def downward (m : Nat) (step : Nat -> List Bool -> List Bool) (row : List Bool) : List Bool :=
+  Nat.rec (fun _ => List Bool -> List Bool) (fun row => row) (fun j later row => later (step j row)) m row
+def match_parts (ps ts : List Nat) : Bool :=
+  let m := len ts;
+  at (loop (fun above p => downward m (fun j row =>
+      let x := part ts j;
+      set row j
+        (if (equal p 2) (and (not (equal x 0)) (or (at above (add j 1)) (at row (add j 1))))
+          (if (equal p 1) (and (not (equal x 0)) (at above (add j 1)))
+            (and (equal p x) (at above (add j 1))))))
+      (repeat Bool.no (add m 1)))
+    (append (repeat Bool.no m) (List.cons Bool.yes List.nil)) (reversed ps)) 0
+
+-- What a match is, said without any table: '*' stands for one part that isn't empty, '**' for one or more of them,
+-- and any other part for itself.
+data Matches : List Nat -> List Nat -> Prop
+| end : Matches List.nil List.nil
+| one : (x : Nat) -> (ps ts : List Nat) -> Not (Eq x 0) -> Matches ps ts -> Matches (List.cons 1 ps) (List.cons x ts)
+| last_of_many : (x : Nat) -> (ps ts : List Nat) -> Not (Eq x 0) -> Matches ps ts -> Matches (List.cons 2 ps) (List.cons x ts)
+| one_of_many : (x : Nat) -> (ps ts : List Nat) -> Not (Eq x 0) -> Matches (List.cons 2 ps) ts -> Matches (List.cons 2 ps) (List.cons x ts)
+| itself : (p : Nat) -> (ps ts : List Nat) -> Not (Eq p 1) -> Not (Eq p 2) -> Matches ps ts -> Matches (List.cons p ps) (List.cons p ts)
+
+goal yes_only_for_a_match : (ps ts : List Nat) -> Eq (match_parts ps ts) Bool.yes -> Matches ps ts
+goal yes_for_every_match : (ps ts : List Nat) -> Matches ps ts -> Eq (match_parts ps ts) Bool.yes

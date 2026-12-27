@@ -1,0 +1,22 @@
+-- chunk_by, level-2/batch line 216. What the loop carries along: the chunks, the current chunk, and its key.
+def chunk_by {A K : Type} (same : K -> K -> Bool) (items : List A) (key_fn : A -> K) : List (List A) :=
+  List.rec A (fun _ => List (List A)) List.nil (fun first others _ =>
+    let end := loop (fun (s : Pair (List (List A)) (Pair (List A) K)) item =>
+        if (same (key_fn item) (Pair.2 (Pair.2 s)))
+          (Pair.pair (Pair.1 s) (Pair.pair (push (Pair.1 (Pair.2 s)) item) (Pair.2 (Pair.2 s))))
+          (Pair.pair (push (Pair.1 s) (Pair.1 (Pair.2 s))) (Pair.pair (List.cons item List.nil) (key_fn item))))
+      (Pair.pair List.nil (Pair.pair (List.cons first List.nil) (key_fn first))) others;
+    push (Pair.1 end) (Pair.1 (Pair.2 end))) items
+
+-- Each chunk has one key and at least one item, and the next chunk has another key.
+data Grouped {A K : Type} (key_fn : A -> K) : List (List A) -> Prop
+| nothing : Grouped key_fn List.nil
+| last : (x : A) -> (xs : List A) -> All (fun y => Eq (key_fn y) (key_fn x)) xs -> Grouped key_fn (List.cons (List.cons x xs) List.nil)
+| more : (x : A) -> (xs : List A) -> All (fun y => Eq (key_fn y) (key_fn x)) xs -> (z : A) -> (zs : List A) -> (rest : List (List A)) ->
+    Not (Eq (key_fn x) (key_fn z)) -> Grouped key_fn (List.cons (List.cons z zs) rest) ->
+    Grouped key_fn (List.cons (List.cons x xs) (List.cons (List.cons z zs) rest))
+
+goal chunk_by_loses_nothing : (A K : Type) -> (same : K -> K -> Bool) -> Tells same -> (items : List A) -> (key_fn : A -> K) ->
+  Eq (join (chunk_by same items key_fn)) items
+goal chunk_by_groups : (A K : Type) -> (same : K -> K -> Bool) -> Tells same -> (items : List A) -> (key_fn : A -> K) ->
+  Grouped key_fn (chunk_by same items key_fn)

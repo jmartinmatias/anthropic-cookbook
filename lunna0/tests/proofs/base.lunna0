@@ -1,0 +1,79 @@
+-- What the ten functions are made of. Definitions only, and not one fact about them.
+data Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+data Eq {u} {A : Sort u} (a : A) : A -> Prop
+| refl : Eq a a
+data Bool : Type
+| no : Bool
+| yes : Bool
+data List (A : Type) : Type
+| nil : List A
+| cons : A -> List A -> List A
+data Pair (A B : Type) : Type
+| pair : A -> B -> Pair A B
+data False : Prop
+data And (P Q : Prop) : Prop
+| intro : P -> Q -> And P Q
+data Or (P Q : Prop) : Prop
+| left : P -> Or P Q
+| right : Q -> Or P Q
+data Exists {A : Type} (P : A -> Prop) : Prop
+| intro : (x : A) -> P x -> Exists P
+def Not (P : Prop) : Prop := P -> False
+
+-- What a function gives back, where it can also raise an error.
+data Result (A : Type) : Type
+| error : Result A
+| value : A -> Result A
+data Option (A : Type) : Type
+| none : Option A
+| some : A -> Option A
+
+def add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def mul (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ r => add r m) n
+def before (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => k) n
+-- m - n, and 0 if n is larger
+def sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => before r) n
+
+-- `if c then a else b`, and what conditions are made of
+def if {A : Type} (c : Bool) (a b : A) : A := Bool.rec (fun _ => A) b a c
+def and (a b : Bool) : Bool := if a b Bool.no
+def or (a b : Bool) : Bool := if a Bool.yes b
+def not (a : Bool) : Bool := if a Bool.no Bool.yes
+def is_zero (n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.yes (fun _ _ => Bool.no) n
+def at_most (m n : Nat) : Bool := is_zero (sub m n)
+def less (m n : Nat) : Bool := at_most (Nat.succ m) n
+def equal (m n : Nat) : Bool := and (at_most m n) (at_most n m)
+
+def len {A : Type} (xs : List A) : Nat := List.rec A (fun _ => Nat) 0 (fun _ _ n => Nat.succ n) xs
+def append {A : Type} (xs ys : List A) : List A := List.rec A (fun _ => List A) ys (fun x _ r => List.cons x r) xs
+-- xs.append(x) in Python: x goes to the end
+def push {A : Type} (xs : List A) (x : A) : List A := append xs (List.cons x List.nil)
+def map {A B : Type} (f : A -> B) (xs : List A) : List B := List.rec A (fun _ => List B) List.nil (fun x _ r => List.cons (f x) r) xs
+-- all lists of a list, one after the other
+def join {A : Type} (xss : List (List A)) : List A := List.rec (List A) (fun _ => List A) List.nil (fun xs _ r => append xs r) xss
+def take {A : Type} (n : Nat) (xs : List A) : List A :=
+  Nat.rec (fun _ => List A -> List A) (fun _ => List.nil) (fun _ fewer xs => List.rec A (fun _ => List A) List.nil (fun x rest _ => List.cons x (fewer rest)) xs) n xs
+def drop {A : Type} (n : Nat) (xs : List A) : List A :=
+  Nat.rec (fun _ => List A -> List A) (fun xs => xs) (fun _ fewer xs => List.rec A (fun _ => List A) List.nil (fun _ rest _ => fewer rest) xs) n xs
+-- xs[i:j], for i up to j
+def slice {A : Type} (xs : List A) (i j : Nat) : List A := take (sub j i) (drop i xs)
+-- xs[i], if it is there
+def nth {A : Type} (xs : List A) (i : Nat) : Option A := List.rec A (fun _ => Option A) Option.none (fun x _ _ => Option.some x) (drop i xs)
+-- `for x in xs: state = step(state, x)`
+def loop {A S : Type} (step : S -> A -> S) (start : S) (xs : List A) : S :=
+  List.rec A (fun _ => S -> S) (fun s => s) (fun x _ later s => later (step s x)) xs start
+-- range(i, end, by), with `by` from 1 up. No more than `rounds` numbers, and `end` rounds are always enough
+def range_in (rounds i end by_ : Nat) : List Nat :=
+  Nat.rec (fun _ => Nat -> List Nat) (fun _ => List.nil) (fun _ later i => if (less i end) (List.cons i (later (add i by_))) List.nil) rounds i
+def range (i end by_ : Nat) : List Nat := range_in end i end by_
+
+-- Every x in xs has P
+def All {A : Type} (P : A -> Prop) (xs : List A) : Prop := List.rec A (fun _ => Prop) (Eq 0 0) (fun x _ r => And (P x) r) xs
+-- `same` is what == says in Python, for texts and the like: yes for equal ones, and only for them
+def Tells {A : Type} (same : A -> A -> Bool) : Prop :=
+  (a b : A) -> And (Eq (same a b) Bool.yes -> Eq a b) (Eq a b -> Eq (same a b) Bool.yes)
+-- how often x is in xs
+def count {A : Type} (same : A -> A -> Bool) (xs : List A) (x : A) : Nat :=
+  List.rec A (fun _ => Nat) 0 (fun y _ n => if (same y x) (Nat.succ n) n) xs

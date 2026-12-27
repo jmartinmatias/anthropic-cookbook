@@ -1,0 +1,11 @@
+-- _distinct, level-9/philosopher line 213
+def has {A : Type} (same : A -> A -> Bool) (xs : List A) (x : A) : Bool := List.rec A (fun _ => Bool) Bool.no (fun y _ r => or (same y x) r) xs
+def distinct {A : Type} (same : A -> A -> Bool) (names : List A) : List A :=
+  loop (fun out n => if (has same out n) out (push out n)) List.nil names
+
+-- Each name that comes at all is there exactly once.
+goal distinct_has_each_once : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (names : List A) -> (x : A) ->
+  Eq (count same (distinct same names) x) (if (has same names x) 1 0)
+-- They stand in the order in which they first come: what comes later never changes what stands there already.
+goal distinct_keeps_the_order : (A : Type) -> (same : A -> A -> Bool) -> Tells same -> (first later : List A) ->
+  Exists (fun (more : List A) => Eq (distinct same (append first later)) (append (distinct same first) more))

@@ -1,0 +1,24 @@
+-- joined, scripts/valid_text_diff.py line 74: a high surrogate followed by a low one becomes one character.
+def high (c : Nat) : Bool := and (at_most 55296 c) (at_most c 56319)
+def low (c : Nat) : Bool := and (at_most 56320 c) (at_most c 57343)
+-- points[i], where it is known to be there
+def at (points : List Nat) (i : Nat) : Nat := Option.rec Nat (fun _ => Nat) 0 (fun c => c) (nth points i)
+-- `while i < len(points)`. Each round takes at least one, so `len(points)` rounds are always enough.
+def joined (points : List Nat) : List Nat :=
+  Nat.rec (fun _ => Nat -> List Nat -> List Nat) (fun _ out => out)
+    (fun _ later i out => if (less i (len points))
+      (if (and (high (at points i)) (and (less (add i 1) (len points)) (low (at points (add i 1)))))
+        (later (add i 2) (push out (add (add 65536 (mul (sub (at points i) 55296) 1024)) (sub (at points (add i 1)) 56320))))
+        (later (add i 1) (push out (at points i))))
+      out) (len points) 0 List.nil
+
+-- What the text says, told without places and rounds: a high one with a low one right after it is one character,
+-- and anything else stands for itself.
+data Says : List Nat -> List Nat -> Prop
+| end : Says List.nil List.nil
+| pair : (h l : Nat) -> (rest out : List Nat) -> Eq (high h) Bool.yes -> Eq (low l) Bool.yes -> Says rest out ->
+    Says (List.cons h (List.cons l rest)) (List.cons (add (add 65536 (mul (sub h 55296) 1024)) (sub l 56320)) out)
+| alone : (c : Nat) -> (rest out : List Nat) -> Eq (and (high c) (low (at rest 0))) Bool.no -> Says rest out ->
+    Says (List.cons c rest) (List.cons c out)
+
+goal joined_is_right : (points : List Nat) -> Says points (joined points)
