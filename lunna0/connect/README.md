@@ -6,7 +6,9 @@ Others ask it [which files an agent may change](#which-files-an-agent-may-change
 **What was tried:** `sh connect/test.sh` runs all of them with made-up input in the documented form.
 In Claude Code 2.1.358, each hook ran in one or two real sessions. An agent said "done" too early and
 was sent back, and then finished the work. Another pushed only after its proof. One was kept from writing a file,
-and one that had written it with the shell took it away again. Nothing was tried on a CI server.
+and one that had written it with the shell took it away again. In 20 real tasks
+without the hooks, the check at the end said the same as the tests alone (`tests/uncode/twenty.md` in the source).
+Nothing was tried on a CI server.
 
 ## What you need first
 

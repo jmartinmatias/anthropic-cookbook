@@ -33,6 +33,7 @@ Between "reached" and "stop", mend what went wrong and try once more. If it isn'
 - Number: in 100 real tasks, the false "done" it stopped, minus the honest work it held back.
   Reached at 10. A person judges each result.
 - Stop below 3 (the problem is small), or if the tests alone would have caught the same ones.
+- **Tried with 20 tasks, and stopped:** see [below](#what-20-real-tasks-showed).
 
 **2. Agents prove small promises.** They then hold for every input, not only for those that were
 tried. The person writes the promise, and the agent the rest.
@@ -64,30 +65,34 @@ brings a proof that whatever the new kernel admits, the old one admits too.
 
 | Nobody has measured that | It is refuted if |
 |---|---|
-| agents say "done" wrongly often enough to matter | stage 1 ends below 3 |
+| agents say "done" wrongly often enough to matter | stage 1 ends below 3. **It did:** 1 of 20 was wrong, and the gate didn't stop it |
 | one page of promises holds what the owner cares about | most harmful mistakes break no promise |
 | agents find proofs about ordinary code | stage 2 ends below 20 |
 | a small translator is enough (from memory, not looked up: CakeML is a compiler proved right) | it outgrows the code it replaces |
 | a chain of kernels can be built (also from memory: in Milawa, each proof checker was proved by the one before) | nobody gets the first link proved |
 
-## Next week
+## What 20 real tasks showed
 
-Take the gate from `connect/` into 20 real agent tasks in one of your repositories. For each:
+Decided before the first task: go on to 100 if the gate stops at least two false "done", and the tests alone
+would have missed one of them. Stop if it stops none.
 
 | Agent said "done" | Lunna agreed | It was really done | The tests alone would say the same |
 |---|---|---|---|
+| 20 | 20 | 19 | 20 |
 
-- Write a task's tests first, and seal them. The gate says no to any change in them, even an
-  honest one (M).
-- When the agent first says "done", look at the result yourself and note if it is done. Only then
-  run the last step of `connect/ci.yml`. Leave out the hooks: they send the agent on too early.
+**It stopped none, so stage 1 ends here.** Where an agent sees good tests and is told to run them, the gate says
+what the tests say. The one false "done" got past both, because the promise had a gap.
+[All twenty tasks](tests/uncode/twenty.md), with what was judged and how.
 
-Decided before the first task:
+What this doesn't touch: a signature that is needed, a file that an agent may not change, a test that is
+repeated until it passes. There the tests alone say nothing. Those are the cases in `usecases/`, and they
+were tried with made-up work, not with real tasks.
 
-- **Go on** to 100 tasks: at least two false "done" stopped, at least one of which the tests alone
-  would have missed, and at most one honest work held back.
-- **Stop**: none stopped, or three or more held back.
-- **Anything else**: do 20 more, as in the stages.
+## Next, if the owner wants it: attack the promise
 
-Where Lunna agreed and it was not done, the promise was too weak: write a better one first. 20 tasks
-are few: if 10 of 100 "done" are false, one trial in eight shows none (0.9^20 = 0.12).
+The weak spot was the promise, so that is what to work on. Before the seal, a second agent gets the report
+and the tests, and tries to write a wrong solution that passes. Each one that it finds makes the tests better.
+
+- Try it on the same 20 tasks. The later tests of the project say which gaps were real.
+- **Go on**: it finds the gap of task 6, or at least two other real ones, and most of what it reports is real.
+- **Stop**: it finds no real gap.
