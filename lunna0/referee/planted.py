@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA, KERNEL, LEVEL = "src/kernel/data.rs", "src/kernel.rs", "src/kernel/level.rs"
 NUMBER, RECORD, QUOTIENT, FILL = "src/kernel/number.rs", "src/kernel/record.rs", "src/kernel/quotient.rs", "src/kernel/fill.rs"
 TEXT, SHORTCUT = "src/kernel/text.rs", "src/kernel/shortcut.rs"
+ONCE = "src/kernel/once.rs"
 STEPS, AUTO, SIMPLER = "src/kernel/steps.rs", "src/kernel/steps/auto.rs", "src/kernel/steps/simpler.rs"
 BUGS = [
     ("harmless", "nothing is changed", DATA, "fn plan(", "fn plan("),
@@ -64,7 +65,14 @@ BUGS = [
     ("alarm", "records with one part are all equal", RECORD, "r.of == *c && r.fields == 0 && !r.recursive", "r.of == *c && r.fields <= 1 && !r.recursive"),
     ("alarm", "a record may hold itself", RECORD, "if r.recursive || !self.same_type", "if !self.same_type"),
     ("alarm", "a recursor takes proofs apart", RECORD, "None | Some(Some(true))) {", "None) {"),
-    ("alarm", "substitution captures", KERNEL, "Some(arg) => self.shift(arg, depth, 0),", "Some(arg) => Ok(arg.clone()),"),
+    ("alarm", "substitution captures", KERNEL, "let new = self.shift(arg, depth, 0)?;", "let new = arg.clone();"),
+    ("alarm", "a closed term keeps a type from elsewhere", KERNEL, "if self.remembers(t) && (t.loose() > 0 || ty.loose() == 0) {", "if self.remembers(t) {"),
+    ("alarm", "what is equal once is equal everywhere", KERNEL, "if p < q { (p, q, i.max(j)) } else { (q, p, i.max(j)) }", "if p < q { (p, q, 0 * i.max(j)) } else { (q, p, 0 * i.max(j)) }"),
+    ("alarm", "contexts are told apart by their depth only", KERNEL, "self.contexts.entry((outer, Rc::as_ptr(&x.ty.0), value))", "self.contexts.entry((outer, std::ptr::null(), value))"),
+    ("alarm", "what let stands for doesn't tell contexts apart", KERNEL, "let value = x.value.as_ref().map(|v| Rc::as_ptr(&v.0));", "let value = None;"),
+    ("alarm", "universes of one size are the same term", ONCE, "(Node::Sort(l), Node::Sort(m)) => l == m,", "(Node::Sort(_), Node::Sort(_)) => true,"),
+    ("start", "a name with any levels is the same term", ONCE, "c == d && ls == ms,", "c == d && (ls == ms || !ls.iter().chain(&**ms).any(|l| l.has_meta())),"),
+    ("alarm", "a declaration forgets for which levels it was opened", KERNEL, "all.iter().find(|(ls, _)| ls == levels)", "all.first()"),
     ("alarm", "a name may stand for a value of another type", KERNEL, 'self.at("value", |c| c.check(value, ty))', 'self.at("value", |c| c.infer(value)).map(drop)'),
     ("alarm", "the type of a name is not looked at", KERNEL, 'self.at("domain", |c| c.sort_of(ty))?;\n        self.at("value"', 'let _ = ty;\n        self.at("value"'),
     ("alarm", "what is wanted is not moved under a name", KERNEL, "let want = self.shift(expected, 1, 0)?;", "let want = expected.clone();"),
@@ -125,7 +133,7 @@ def plant(bug, lean, folders):
 
 def plant_in(folder, bug, lean):
     _, _, file, old, new = bug
-    for part in ["src", "referee", "examples", "Cargo.toml", "Cargo.lock"]:
+    for part in ["src", "library", "referee", "examples", "Cargo.toml", "Cargo.lock"]:
         # Every file gets today's time, so that cargo sees the last bug go.
         if (ROOT / part).is_dir():
             shutil.copytree(ROOT / part, folder / part, copy_function=shutil.copy, dirs_exist_ok=True)

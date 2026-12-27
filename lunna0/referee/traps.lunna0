@@ -1,0 +1,27 @@
+-- Claims that are all false, except for the first line. The kernel remembers what it found
+-- out, and in each of these it has just seen something true that looks the same. If it
+-- remembers too much, the claim gets in. Random declarations hardly ever come to this.
+
+data Same : Nat -> Nat -> Prop
+| mk : (n : Nat) -> Same n n
+
+-- `fun h => h` proves T, but only where T stands for `True -> True`.
+theorem from_elsewhere : (P : Prop) -> P :=
+  let seen : True -> True := (let T : Prop := True -> True; let f : T := fun (h : True) => h; f);
+  fun (P : Prop) => fun (h : True) => h
+
+-- `x + 1` is 1 where x stands for 0, and not where it stands for any number.
+theorem any_number : (x : Nat) -> Same (Nat.succ x) (Nat.succ 0) :=
+  let seen : True := (let x : Nat := 0; let h : Same (Nat.succ x) (Nat.succ 0) := Same.mk (Nat.succ 0); True.intro);
+  fun (x : Nat) => Same.mk (Nat.succ 0)
+
+-- The same with two places next to each other, where x stands for 0 and for 2.
+theorem another_number : Same (Nat.succ 2) (Nat.succ 0) :=
+  (fun (seen : True) (h : Same (Nat.succ 2) (Nat.succ 0)) => h)
+    (let x : Nat := 0; let h : Same (Nat.succ x) (Nat.succ 0) := Same.mk (Nat.succ 0); True.intro)
+    (let x : Nat := 2; let h : Same (Nat.succ x) (Nat.succ 0) := Same.mk (Nat.succ 0); h)
+
+-- And with x of two types.
+theorem another_type : (P Q : Prop) -> Q -> P :=
+  fun (P Q : Prop) (q : Q) =>
+    (fun (seen : P -> P) (f : Q -> P) => f q) (fun (x : P) => (fun (y : P) => y) x) (fun (x : Q) => (fun (y : P) => y) x)

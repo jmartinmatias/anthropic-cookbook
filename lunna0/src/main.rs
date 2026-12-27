@@ -1,6 +1,7 @@
 use lunna::engine::{DEFAULT_BUDGET, MAX_BUDGET, tail};
 use lunna::json::{Json, obj};
 use lunna::ledger::Ledger;
+use lunna::library::{Fate, Loader};
 use lunna::{sha256, signature, syntax};
 use std::path::Path;
 use std::process::{Command, exit};
@@ -14,6 +15,9 @@ lunna seal          freeze the policy: no new assumption or goal after this
 lunna status        goals, evidence and failures so far (exit 0 when done)
 lunna replay        re-judge the whole history from its inputs
 lunna export        print what is in force, for a second checker (see referee/)
+lunna library FOLDER MODULE...
+                    judge modules of a Lean library, such as Init or Mathlib.Order.Basic,
+                    with all that they import, from the .olean files in FOLDER
 
 --ledger PATH   the history file (default: lunna.ledger)
 --actor NAME    who is acting (default: unknown; recorded, not authenticated)
@@ -73,6 +77,7 @@ fn run() -> i32 {
             println!("{}", obj([("verdict", "replayed".into()), ("records", l.engine.seq().into()), ("head", l.head().into())]));
             Ok(0)
         }),
+        ["library", folder, ref modules @ ..] if !modules.is_empty() => library(folder, modules),
         ["export"] => open_fresh(&path, false, &actor).and_then(|l| {
             l.engine.export()?.iter().for_each(|line| println!("{line}"));
             Ok(0)
@@ -83,6 +88,45 @@ fn run() -> i32 {
         println!("{}", obj([("verdict", "error".into()), ("message", e.into())]));
         5
     })
+}
+
+/// Checks modules of Lean, with all that they import. One line for each name that did not get
+/// in, one for each module, and one for all of it.
+fn library(folder: &str, modules: &[&str]) -> Result<i32, String> {
+    let mut loader = Loader::new(vec![folder.into()]);
+    let (mut all, mut read) = ([0u64; 4], 0u64);
+    const COUNTED: [&str; 4] = ["admitted", "refused", "blocked", "unsafe"];
+    let count = |what: Json, counts: &[u64; 4]| {
+        COUNTED.iter().zip(counts).fold(what, |line, (name, n)| line.with(name, *n))
+    };
+    for module in modules {
+        loader.load(module, &mut |loader, module, names| {
+            let mut counts = [0u64; 4];
+            for name in names {
+                let kind = match loader.fates.get(name) {
+                    Some(Fate::Admitted) => 0,
+                    Some(Fate::Refused(code)) => {
+                        println!("{}", obj([("refused", (&**name).into()), ("code", (*code).into())]));
+                        1
+                    }
+                    Some(Fate::Blocked(by)) => {
+                        println!("{}", obj([("blocked", (&**name).into()), ("by", (&**by).into())]));
+                        2
+                    }
+                    Some(Fate::Skipped) | None => 3,
+                };
+                counts[kind] += 1;
+                all[kind] += 1;
+            }
+            read += 1;
+            println!("{}", count(obj([("module", module.into())]), &counts));
+        })?;
+    }
+    let good = all[1] + all[2] == 0;
+    let verdict = obj([("verdict", if good { "admitted" } else { "rejected" }.into()), ("modules", read.into())]);
+    let axioms = loader.axioms_in_use().into_iter().fold(obj([]), |all, (name, n)| all.with(name, n));
+    println!("{}", count(verdict, &all).with("steps", loader.steps).with("rest_on", axioms));
+    Ok(!good as i32)
 }
 
 fn usage(problem: &str) -> i32 {

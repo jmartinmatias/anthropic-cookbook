@@ -1,0 +1,363 @@
+-- Quicker ways for the arithmetic in Lean's library. Lean's kernel has these built in under
+-- their names; here, each one is proved. The loader reads a part as soon as Lean's files
+-- have brought the name in its first line. All names of our own start with `lunna.`.
+
+-- after Nat
+-- What the rest is about: arithmetic in its plainest form, and quicker ways for that. It is
+-- the same as in `examples/division.lunna0` and `examples/shortcuts.lunna0`.
+def lunna.add (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.succ r) n
+def lunna.mul (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ r => lunna.add r m) n
+def lunna.sub (m n : Nat) : Nat := Nat.rec (fun _ => Nat) m (fun _ r => Nat.rec (fun _ => Nat) 0 (fun k _ => k) r) n
+
+theorem lunna.zero_add (n : Nat) : Eq (lunna.add 0 n) n := by
+  split n auto auto
+theorem lunna.chain {u} {A : Sort u} {a b c : A} (h : Eq a b) (g : Eq b c) : Eq a c := by
+  rewrite h
+  use g
+theorem lunna.back {u} {A : Sort u} {a b : A} (h : Eq a b) : Eq b a := by
+  rewrite h
+  auto
+theorem lunna.move {A : Type} (P : A -> Prop) {a b : A} (e : Eq a b) (p : P a) : P b := by
+  rewrite <- e
+  use p
+theorem lunna.succ_add (m n : Nat) : Eq (lunna.add (Nat.succ m) n) (Nat.succ (lunna.add m n)) := by
+  split n auto auto
+theorem lunna.add_comm (m n : Nat) : Eq (lunna.add m n) (lunna.add n m) := by
+  split n
+  | zero auto lunna.zero_add
+  | succ k ih auto lunna.succ_add
+theorem lunna.add_assoc (a b c : Nat) : Eq (lunna.add (lunna.add a b) c) (lunna.add a (lunna.add b c)) := by
+  split c auto auto
+theorem lunna.sub_succ (a b : Nat) : Eq (lunna.sub (Nat.succ a) (Nat.succ b)) (lunna.sub a b) := by
+  split b auto auto
+theorem lunna.nothing_minus (n : Nat) : Eq (lunna.sub 0 n) 0 := by
+  split n auto auto
+theorem lunna.sub_of_sum (m n : Nat) : Eq (lunna.sub (lunna.add m n) m) n := by
+  split m
+  | zero auto lunna.zero_add
+  | succ k ih
+    rewrite lunna.succ_add
+    use lunna.chain (lunna.sub_succ _ k) ih
+
+def lunna.rounds (k n : Nat) : Nat -> Nat -> Nat :=
+  Nat.rec (fun _ => Nat -> Nat -> Nat)
+    (fun full left => full)
+    (fun _ more full left => Nat.rec (fun _ => Nat) (more (Nat.succ full) k) (fun fewer _ => more full fewer) left)
+    n
+def lunna.div (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => lunna.rounds k m 0 k) n
+def lunna.rest (m n : Nat) : Nat := lunna.sub m (lunna.mul n (lunna.div m n))
+theorem lunna.they_fit (k n r left full : Nat) :
+    Eq (lunna.rounds k (lunna.add n r) full (lunna.add left r)) (lunna.rounds k n full left) := by
+  split r auto auto
+theorem lunna.they_fill (k n r full : Nat) : Eq (lunna.rounds k (lunna.add n r) full r) (lunna.rounds k n full 0) := by
+  split r auto auto
+theorem lunna.one_round (r s n full : Nat) :
+    Eq (lunna.rounds (lunna.add r s) (lunna.add n (Nat.succ (lunna.add r s))) full s)
+      (lunna.rounds (lunna.add r s) n (Nat.succ full) s) := by
+  have first : Eq (lunna.add n (Nat.succ (lunna.add r s))) (lunna.add (Nat.succ (lunna.add n r)) s)
+  | first auto lunna.add_assoc lunna.succ_add
+  have last : Eq (lunna.rounds (lunna.add r s) (lunna.add n r) (Nat.succ full) (lunna.add s r))
+      (lunna.rounds (lunna.add r s) n (Nat.succ full) s)
+  | last use lunna.they_fit
+  rewrite first
+  rewrite lunna.they_fill
+  rewrite <- last
+  rewrite lunna.add_comm s r
+  auto
+theorem lunna.many_rounds (r s q : Nat) :
+    (full : Nat) -> Eq (lunna.rounds (lunna.add r s) (lunna.mul (Nat.succ (lunna.add r s)) q) full s) (lunna.add full q) := by
+  split q
+  | zero auto
+  | succ q ih
+    take full
+    use lunna.chain (lunna.one_round r s _ full) (lunna.chain (ih (Nat.succ full)) (lunna.succ_add full q))
+shortcut lunna.div_is_division (q r s : Nat) :
+    Eq (lunna.div (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) (Nat.succ (lunna.add r s))) q := by
+  have full_rounds : Eq (lunna.rounds (lunna.add r s) (lunna.mul (Nat.succ (lunna.add r s)) q) 0 s) q
+  | full_rounds use lunna.chain (lunna.many_rounds r s q 0) (lunna.zero_add q)
+  have same : Eq (lunna.rounds (lunna.add r s) (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) 0 (lunna.add s r)) q
+  | same use lunna.chain (lunna.they_fit _ _ r s 0) full_rounds
+  use lunna.chain ?turn same
+  rewrite lunna.add_comm s r
+  auto
+shortcut lunna.rest_is_rest (q r s : Nat) :
+    Eq (lunna.rest (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) (Nat.succ (lunna.add r s))) r := by
+  let d := Nat.succ (lunna.add r s)
+  have what : Eq (lunna.rest (lunna.add (lunna.mul d q) r) d)
+      (lunna.sub (lunna.add (lunna.mul d q) r) (lunna.mul d (lunna.div (lunna.add (lunna.mul d q) r) d)))
+  | what auto
+  use lunna.chain what
+  rewrite lunna.div_is_division
+  use lunna.sub_of_sum
+
+def lunna.pow (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ r => lunna.mul r m) n
+def lunna.square (n : Nat) : Nat := lunna.mul n n
+def lunna.fromHalf (m n : Nat) : Nat :=
+  let half := lunna.square (lunna.pow m (lunna.div n 2));
+  Nat.rec (fun _ => Nat) half (fun _ _ => lunna.mul half m) (lunna.rest n 2)
+def lunna.byHalves (m n : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ _ => lunna.fromHalf m n) n
+theorem lunna.double (n : Nat) : Eq (lunna.mul 2 n) (lunna.add n n) := by
+  split n auto auto lunna.succ_add
+theorem lunna.mul_add (a b c : Nat) : Eq (lunna.mul a (lunna.add b c)) (lunna.add (lunna.mul a b) (lunna.mul a c)) := by
+  split c auto auto lunna.add_assoc
+theorem lunna.mul_assoc (a b c : Nat) : Eq (lunna.mul (lunna.mul a b) c) (lunna.mul a (lunna.mul b c)) := by
+  split c auto auto lunna.mul_add
+theorem lunna.pow_add (m a b : Nat) : Eq (lunna.pow m (lunna.add a b)) (lunna.mul (lunna.pow m a) (lunna.pow m b)) := by
+  split b
+  | zero auto lunna.zero_add
+  | succ b ih auto lunna.mul_assoc
+data lunna.Halved : Nat -> Prop
+| even : (q : Nat) -> lunna.Halved (lunna.mul 2 q)
+| odd : (q : Nat) -> lunna.Halved (Nat.succ (lunna.mul 2 q))
+theorem lunna.halved (n : Nat) : lunna.Halved n := by
+  split n
+  | zero use lunna.Halved.even 0
+  | succ n ih
+    split ih
+    | even q use lunna.Halved.odd q
+    | odd q use lunna.Halved.even (Nat.succ q)
+theorem lunna.from_parts (m n q r : Nat) (d : Eq (lunna.div n 2) q) (e : Eq (lunna.rest n 2) r) :
+    Eq (lunna.fromHalf m n)
+      (Nat.rec (fun _ => Nat) (lunna.square (lunna.pow m q)) (fun _ _ => lunna.mul (lunna.square (lunna.pow m q)) m) r) := by
+  rewrite <- d
+  rewrite <- e
+  auto
+theorem lunna.from_half (m n : Nat) : Eq (lunna.pow m n) (lunna.fromHalf m n) := by
+  split lunna.halved n
+  | even q
+    have half : Eq (lunna.fromHalf m (lunna.mul 2 q)) (lunna.square (lunna.pow m q))
+    | half use lunna.from_parts m _ q 0 (lunna.div_is_division q 0 1) (lunna.rest_is_rest q 0 1)
+    rewrite half
+    rewrite lunna.double
+    use lunna.pow_add
+  | odd q
+    have half : Eq (lunna.fromHalf m (Nat.succ (lunna.mul 2 q))) (lunna.mul (lunna.square (lunna.pow m q)) m)
+    | half use lunna.from_parts m _ q 1 (lunna.div_is_division q 1 0) (lunna.rest_is_rest q 1 0)
+    rewrite half
+    rewrite lunna.double
+    rewrite lunna.pow_add
+    auto
+shortcut lunna.pow_by_halves (m n : Nat) : Eq (lunna.pow m n) (lunna.byHalves m n) := by
+  split n auto auto lunna.from_half
+
+def lunna.isZero (n : Nat) : Bool := Nat.rec (fun _ => Bool) Bool.true (fun _ _ => Bool.false) n
+theorem lunna.no_zero (n : Nat) (h : Eq (lunna.isZero (Nat.succ n)) Bool.true) : False :=
+  Eq.rec Bool (lunna.isZero (Nat.succ n)) (fun b _ => Bool.rec (fun _ => Prop) True False b) True.intro Bool.true h
+theorem lunna.minus_sum (m n : Nat) : Eq (lunna.sub m (lunna.add m n)) 0 := by
+  split m
+  | zero use lunna.nothing_minus
+  | succ m ih
+    rewrite lunna.succ_add
+    use lunna.chain (lunna.sub_succ m _) ih
+
+-- after Nat.add
+theorem lunna.is_add (m n : Nat) : Eq (Nat.add m n) (lunna.add m n) := by
+  split n auto auto
+shortcut lunna.add_quickly (m n : Nat) : Eq (Nat.add m n) (lunna.add m n) := lunna.is_add m n
+
+-- after Nat.mul
+theorem lunna.is_mul (m n : Nat) : Eq (Nat.mul m n) (lunna.mul m n) := by
+  split n
+  | zero auto
+  | succ n ih
+    use lunna.chain (lunna.is_add (Nat.mul m n) m)
+    rewrite ih
+    auto
+shortcut lunna.mul_quickly (m n : Nat) : Eq (Nat.mul m n) (lunna.mul m n) := lunna.is_mul m n
+
+-- after Nat.sub
+theorem lunna.is_sub (m n : Nat) : Eq (Nat.sub m n) (lunna.sub m n) := by
+  split n
+  | zero auto
+  | succ n ih
+    have step : Eq (Nat.sub m (Nat.succ n)) (Nat.pred (Nat.sub m n))
+    | step use Eq.refl
+    rewrite step
+    rewrite ih
+    use Eq.refl
+shortcut lunna.sub_quickly (m n : Nat) : Eq (Nat.sub m n) (lunna.sub m n) := lunna.is_sub m n
+
+-- after Nat.pow
+theorem lunna.is_pow (m n : Nat) : Eq (Nat.pow m n) (lunna.pow m n) := by
+  split n
+  | zero auto
+  | succ n ih
+    use lunna.chain (lunna.is_mul (Nat.pow m n) m)
+    rewrite ih
+    auto
+shortcut lunna.pow_quickly (m n : Nat) : Eq (Nat.pow m n) (lunna.pow m n) := lunna.is_pow m n
+
+-- after Nat.ble
+theorem lunna.is_ble (m : Nat) : (n : Nat) -> Eq (Nat.ble m n) (lunna.isZero (lunna.sub m n)) := by
+  split m
+  | zero
+    take n
+    rewrite lunna.nothing_minus
+    use Eq.refl
+  | succ m ih
+    take n
+    split n
+    | zero use Eq.refl
+    | succ n
+      rewrite lunna.sub_succ
+      use ih
+shortcut lunna.ble_quickly (m n : Nat) : Eq (Nat.ble m n) (lunna.isZero (lunna.sub m n)) := lunna.is_ble m n
+
+-- after Nat.beq
+theorem lunna.is_beq (m : Nat) :
+    (n : Nat) -> Eq (Nat.beq m n) (lunna.isZero (lunna.add (lunna.sub m n) (lunna.sub n m))) := by
+  split m
+  | zero
+    take n
+    split n
+    | zero use Eq.refl
+    | succ n use Eq.refl
+  | succ m ih
+    take n
+    split n
+    | zero
+      rewrite lunna.nothing_minus
+      use Eq.refl
+    | succ n
+      rewrite lunna.sub_succ m n
+      rewrite lunna.sub_succ n m
+      use ih
+shortcut lunna.beq_quickly (m n : Nat) :
+    Eq (Nat.beq m n) (lunna.isZero (lunna.add (lunna.sub m n) (lunna.sub n m))) := lunna.is_beq m n
+
+-- after Nat.div
+-- Lean divides by taking away y as long as that is possible, with a number that says for
+-- how many times at most. If x is q times y and r, then that is possible q times.
+theorem lunna.if_so {u} {A : Sort u} {c : Prop} (d : Decidable c) (yes : c -> A) (no : Not c -> A) (h : c) :
+    Eq (@dite A c d yes no) (yes h) := by
+  split d
+  | isFalse n use False.elim (n h)
+  | isTrue h use Eq.refl
+theorem lunna.if_not {u} {A : Sort u} {c : Prop} (d : Decidable c) (yes : c -> A) (no : Not c -> A) (n : Not c) :
+    Eq (@dite A c d yes no) (no n) := by
+  split d
+  | isFalse n use Eq.refl
+  | isTrue h use False.elim (n h)
+theorem lunna.too_small (r s : Nat) (h : Nat.le (Nat.succ (lunna.add r s)) r) : False := by
+  have zero : Eq (lunna.isZero (lunna.sub (lunna.add r (Nat.succ s)) r)) Bool.true
+  | zero use lunna.chain (lunna.back (lunna.is_ble (Nat.succ (lunna.add r s)) r)) (Nat.ble_eq_true_of_le h)
+  use lunna.no_zero s
+  use lunna.chain ?same zero
+  rewrite lunna.sub_of_sum
+  auto
+theorem lunna.is_part (m n : Nat) : Nat.le m (lunna.add m n) := by
+  use Nat.le_of_ble_eq_true
+  use lunna.chain (lunna.is_ble m (lunna.add m n))
+  rewrite lunna.minus_sum
+  auto
+theorem lunna.one_more (y q r : Nat) :
+    Eq (lunna.add (lunna.mul y (Nat.succ q)) r) (lunna.add y (lunna.add (lunna.mul y q) r)) := by
+  use lunna.chain ?turned (lunna.add_assoc y (lunna.mul y q) r)
+  rewrite lunna.add_comm y (lunna.mul y q)
+  auto
+theorem lunna.no_round (r s x : Nat) (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) 0) r)) :
+    Not (Nat.le (Nat.succ (lunna.add r s)) x) := by
+  take h
+  use lunna.too_small r s
+  use lunna.move (fun n => Nat.le (Nat.succ (lunna.add r s)) n) (lunna.chain e (lunna.zero_add r)) h
+theorem lunna.a_round (r s q x : Nat)
+    (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) (Nat.succ q)) r)) :
+    Nat.le (Nat.succ (lunna.add r s)) x := by
+  use lunna.move (Nat.le (Nat.succ (lunna.add r s))) (lunna.back (lunna.chain e (lunna.one_more _ q r)))
+  use lunna.is_part
+theorem lunna.after_it (r s q x : Nat)
+    (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) (Nat.succ q)) r)) :
+    Eq (Nat.sub x (Nat.succ (lunna.add r s))) (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) := by
+  let y := Nat.succ (lunna.add r s)
+  let left := lunna.add (lunna.mul y q) r
+  use lunna.chain (lunna.is_sub x y)
+  use lunna.move (fun n => Eq (lunna.sub n y) left) (lunna.back (lunna.chain e (lunna.one_more y q r)))
+  use lunna.sub_of_sum
+theorem lunna.go_div (r s : Nat) (hy : Nat.lt 0 (Nat.succ (lunna.add r s))) (fuel : Nat) :
+    (q x : Nat) -> (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r)) -> (h : Nat.lt x fuel) ->
+      Eq (Nat.div.go (Nat.succ (lunna.add r s)) hy fuel x h) q := by
+  let y := Nat.succ (lunna.add r s)
+  split fuel
+  | zero
+    take q x e h
+    use False.elim (Nat.not_succ_le_zero x h)
+  | succ fuel ih
+    take q
+    split q
+    | zero
+      take x e h
+      use lunna.if_not (Nat.decLe y x) (fun le => Nat.succ (Nat.div.go y hy fuel (Nat.sub x y) (Nat.div_rec_fuel_lemma hy le h))) (fun _ => 0) (lunna.no_round r s x e)
+    | succ q
+      take x e h
+      have round : Nat.le y x
+      | round use lunna.a_round r s q x e
+      have rest : Nat.lt (Nat.sub x y) fuel
+      | rest use Nat.div_rec_fuel_lemma hy round h
+      use lunna.chain (lunna.if_so (Nat.decLe y x) (fun le => Nat.succ (Nat.div.go y hy fuel (Nat.sub x y) (Nat.div_rec_fuel_lemma hy le h))) (fun _ => 0) round)
+      have less : Eq (Nat.div.go y hy fuel (Nat.sub x y) rest) q
+      | less use ih q (Nat.sub x y) (lunna.after_it r s q x e) rest
+      rewrite less
+      auto
+shortcut lunna.div_quickly (q r s : Nat) :
+    Eq (Nat.div (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) (Nat.succ (lunna.add r s))) q := by
+  let y := Nat.succ (lunna.add r s)
+  let x := lunna.add (lunna.mul y q) r
+  have hy : Nat.lt 0 y
+  | hy use Nat.succ_le_succ (Nat.zero_le _)
+  use lunna.chain (lunna.if_so (Nat.decLt 0 y) (fun hy => Nat.div.go y hy (Nat.succ x) x (Nat.lt_succ_self x)) (fun _ => 0) hy)
+  use lunna.go_div r s hy (Nat.succ x) q x (Eq.refl x) (Nat.lt_succ_self x)
+
+-- after Nat.mod
+-- The same way, but what counts is what is left.
+theorem lunna.go_mod (r s : Nat) (hy : Nat.lt 0 (Nat.succ (lunna.add r s))) (fuel : Nat) :
+    (q x : Nat) -> (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r)) -> (h : Nat.lt x fuel) ->
+      Eq (Nat.modCore.go (Nat.succ (lunna.add r s)) hy fuel x h) r := by
+  let y := Nat.succ (lunna.add r s)
+  split fuel
+  | zero
+    take q x e h
+    use False.elim (Nat.not_succ_le_zero x h)
+  | succ fuel ih
+    take q
+    split q
+    | zero
+      take x e h
+      use lunna.chain (lunna.if_not (Nat.decLe y x) (fun le => Nat.modCore.go y hy fuel (Nat.sub x y) (Nat.div_rec_fuel_lemma hy le h)) (fun _ => x) (lunna.no_round r s x e))
+      use lunna.chain e (lunna.zero_add r)
+    | succ q
+      take x e h
+      have round : Nat.le y x
+      | round use lunna.a_round r s q x e
+      have rest : Nat.lt (Nat.sub x y) fuel
+      | rest use Nat.div_rec_fuel_lemma hy round h
+      use lunna.chain (lunna.if_so (Nat.decLe y x) (fun le => Nat.modCore.go y hy fuel (Nat.sub x y) (Nat.div_rec_fuel_lemma hy le h)) (fun _ => x) round)
+      use ih q (Nat.sub x y) (lunna.after_it r s q x e) rest
+theorem lunna.is_modCore (q r s : Nat) :
+    Eq (Nat.modCore (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) (Nat.succ (lunna.add r s))) r := by
+  let y := Nat.succ (lunna.add r s)
+  let x := lunna.add (lunna.mul y q) r
+  have hy : Nat.lt 0 y
+  | hy use Nat.succ_le_succ (Nat.zero_le _)
+  use lunna.chain (lunna.if_so (Nat.decLt 0 y) (fun hy => Nat.modCore.go y hy (Nat.succ x) x (Nat.lt_succ_self x)) (fun _ => x) hy)
+  use lunna.go_mod r s hy (Nat.succ x) q x (Eq.refl x) (Nat.lt_succ_self x)
+-- Lean looks first whether x is 0 or less than y, where there is nothing to do.
+theorem lunna.less_is_left (r s q x : Nat) (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r))
+    (n : Not (Nat.le (Nat.succ (lunna.add r s)) x)) : Eq x r := by
+  split q
+  | zero use lunna.chain e (lunna.zero_add r)
+  | succ q use False.elim (n (lunna.a_round r s q x e))
+theorem lunna.is_mod (r s q x : Nat) (e : Eq x (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r))
+    (core : Eq (Nat.modCore x (Nat.succ (lunna.add r s))) r) : Eq (Nat.mod x (Nat.succ (lunna.add r s))) r := by
+  let y := Nat.succ (lunna.add r s)
+  split x
+  | zero use lunna.chain (Eq.refl 0) core
+  | succ x
+    split Nat.decLe y (Nat.succ x)
+    | isTrue h
+      use lunna.chain (lunna.if_so (Nat.decLe y (Nat.succ x)) (fun _ => Nat.modCore (Nat.succ x) y) (fun _ => Nat.succ x) h) core
+    | isFalse n
+      use lunna.chain (lunna.if_not (Nat.decLe y (Nat.succ x)) (fun _ => Nat.modCore (Nat.succ x) y) (fun _ => Nat.succ x) n)
+      use lunna.less_is_left r s q (Nat.succ x) e n
+shortcut lunna.mod_quickly (q r s : Nat) :
+    Eq (Nat.mod (lunna.add (lunna.mul (Nat.succ (lunna.add r s)) q) r) (Nat.succ (lunna.add r s))) r :=
+  lunna.is_mod r s q _ (Eq.refl _) (lunna.is_modCore q r s)

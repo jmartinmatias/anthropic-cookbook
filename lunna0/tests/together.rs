@@ -129,9 +129,10 @@ fn records_that_are_declared_together() {
     accept(&after(&(two("B") + "theorem t (n : Nat) : @Eq Nat (A.1 (A.mk n)) n := @Eq.refl Nat n")));
 }
 
-/// Written out, the type of the field has 2^40 parts.
+/// Written out, the type of the field has 2^40 parts. But they are all alike, and the kernel
+/// has each of them only once.
 #[test]
-fn a_huge_type_ends_in_a_limit() {
+fn a_huge_type_stays_cheap() {
     let mut field = "T a40".to_string();
     for i in (1..=40).rev() {
         let given = if i == 1 { "Nat".into() } else { format!("(a{0} -> a{0})", i - 1) };
@@ -139,8 +140,8 @@ fn a_huge_type_ends_in_a_limit() {
     }
     let begun = std::time::Instant::now();
     let r = last(&after(&format!("data T : Type -> Type 1\n| mk : (A : Type) -> ({field}) -> T A")));
-    assert_eq!(r.str("verdict"), Some("limit"), "{r}");
-    assert!(begun.elapsed().as_secs() < 10);
+    assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
+    assert!(r.num("steps").unwrap() < 10_000 && begun.elapsed().as_secs() < 10);
 }
 
 /// The cost grows with the number of types that are held, not with its square or cube.

@@ -11,6 +11,7 @@ mod data;
 mod fill;
 mod level;
 mod number;
+mod once;
 mod quotient;
 mod record;
 mod shortcut;
@@ -19,6 +20,7 @@ mod text;
 pub use data::{Added, DataDecl, DataType, Rule};
 pub use level::{Level, MAX_SIZE, Shape};
 pub use number::Number;
+pub use once::{Known, forget};
 pub use steps::{Author, Does, Step, Unread};
 
 // ---------------------------------------------------------------- terms
@@ -54,6 +56,8 @@ pub struct Term(Rc<Cell>);
 
 struct Cell {
     node: Node,
+    /// The same number for the same terms. See `once.rs`.
+    mark: u64,
     /// Bounds the free variables: all are below it. Closed terms have 0, so
     /// substitution can skip them.
     loose: u32,
@@ -67,7 +71,7 @@ struct Cell {
 
 impl Node {
     /// The declarations that this refers to.
-    fn names(&self) -> impl Iterator<Item = &str> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
         let one = match self {
             Node::Const(c, _) | Node::Part(c, ..) | Node::Num(c, _) => Some(&**c),
             _ => None,
@@ -94,6 +98,7 @@ impl Node {
 impl Term {
     pub fn new(node: Node) -> Term {
         let mut cell = Cell {
+            mark: once::mark(&node),
             loose: if let Node::Var(i) = node { i + 1 } else { 0 },
             poly: match &node {
                 Node::Sort(l) => !l.is_fixed(),
@@ -112,7 +117,7 @@ impl Term {
             cell.has_unknown |= part.0.has_unknown;
             cell.has_free |= part.0.has_free;
         }
-        Term(Rc::new(Cell { node, ..cell }))
+        once::once(Cell { node, ..cell })
     }
 
     /// The same kind of term, made of what `f` makes of each part.
@@ -161,15 +166,20 @@ impl Term {
 
     /// Shows every part to `f`. A part that is shared by many places is seen
     /// once: a short text can compute to one that is astronomically long.
-    fn visit(&self, f: &mut impl FnMut(&Node)) {
-        let (mut seen, mut todo) = (HashSet::new(), vec![self]);
+    pub fn visit(&self, f: &mut impl FnMut(&Node)) {
+        let (mut seen, mut todo) = (Known::default(), vec![self]);
         while let Some(t) = todo.pop() {
-            if t.node().parts().next().is_some() && !seen.insert(Rc::as_ptr(&t.0)) {
+            if t.node().parts().next().is_some() && seen.insert(Rc::as_ptr(&t.0), ()).is_some() {
                 continue;
             }
             todo.extend(t.node().parts().map(|(part, _)| part));
             f(t.node());
         }
+    }
+    /// Can more than one place use this? One of the owners is the list in `once.rs`.
+    /// Then it pays to remember what became of it.
+    fn is_shared(&self) -> bool {
+        Rc::strong_count(&self.0) > 2 && self.node().parts().next().is_some()
     }
     fn has_hole(&self) -> bool {
         self.0.has_hole
@@ -201,6 +211,8 @@ pub enum Kind {
     Def,
     /// Proves a `Prop`. Its proof is checked, then never unfolded.
     Theorem,
+    /// Has a value, which shows that there is one, but which nobody can count on.
+    Opaque,
     /// A data type, and what comes with it.
     Data,
     Constructor,
@@ -342,7 +354,7 @@ impl Env {
         if self.decls.contains_key(name) {
             return Err(c.reject("name-taken", None, None));
         }
-        let needs_value = matches!(kind, Kind::Def | Kind::Theorem);
+        let needs_value = matches!(kind, Kind::Def | Kind::Theorem | Kind::Opaque);
         let of_data = matches!(kind, Kind::Data | Kind::Constructor | Kind::Recursor);
         if needs_value != value.is_some() || of_data || !distinct(levels) {
             return Err(c.reject("malformed-declaration", None, None));
@@ -419,6 +431,18 @@ impl Env {
             }
         });
         found
+    }
+
+    /// Checks that `name` was declared with this type. Its levels may go by other names.
+    pub fn check_says(&self, name: &str, levels: &[Rc<str>], ty: &Term, budget: u64) -> Result<u64, Failure> {
+        let mut c = Checker::new(self, levels, budget);
+        let Some(d) = self.get(name).filter(|d| d.levels.len() == levels.len() && distinct(levels)) else {
+            return Err(c.reject("malformed-declaration", None, None));
+        };
+        let own: Vec<Level> = levels.iter().map(|l| Level::param(l)).collect();
+        let says = c.with_levels(&d.ty, &d.levels, &own)?;
+        c.statement(ty, false)?;
+        if c.equal(&says, ty)? { Ok(c.steps) } else { Err(c.mismatch(&says, ty)) }
     }
 
     /// Checks that `ty` is a statement, without admitting anything.
@@ -508,24 +532,53 @@ struct Checker<'e> {
     frees: Vec<(Rc<str>, Term)>,
     /// Results of `whnf` and `proof_type`, by the address of the term and the
     /// context it stands in. The term is kept, so that the address stays its own.
-    seen: HashMap<Place, (Term, Term)>,
+    seen: Known<Place, (Term, Term)>,
+    /// Types that `infer` found, and with that checked. Those of `type_of` are apart,
+    /// since it takes for granted that the term is fine.
+    typed: Known<Place, (Term, Term)>,
+    types: Known<Place, (Term, Term)>,
+    /// Whether two terms were the same, by their addresses and the context.
+    compared: Known<(*const Cell, *const Cell, u64), (Term, Term, bool)>,
+    /// What came out for a term with these levels, by its address.
+    leveled: Known<*const Cell, (Term, Vec<(Vec<Level>, Term)>)>,
+    /// What was declared before, made of the terms that are in use now. See `once.rs`.
+    joined: Known<*const Cell, (Term, Term)>,
     /// What shortcuts gave, by function and inputs.
     values: HashMap<(Rc<str>, Vec<Rc<Number>>), Term>,
-    proofs: HashMap<Place, (Term, Option<Term>)>,
+    proofs: Known<Place, (Term, Option<Term>)>,
     ctx: Context,
     /// A number for each context that was entered, to tell them apart.
     ctx_id: u64,
     last_ctx_id: u64,
+    /// The number of a context, by the number of the one outside, and the type and value of
+    /// the variable that is new. It is kept as well, so that the addresses stay its own.
+    contexts: Known<(u64, *const Cell, Option<*const Cell>), (u64, Local)>,
     path: Path,
     goals: Vec<Goal>,
     /// Texts in quotes were found to fit.
     has_texts: bool,
     steps: u64,
     budget: u64,
+    /// Where the stack was at the start.
+    stack: usize,
+}
+
+/// How much of the stack may be used: a little less than `main.rs` reserves. Only what may
+/// take far more steps than a declaration, such as a library, can come close to it.
+const MAX_STACK: usize = 900 << 20;
+
+/// About where the stack is now.
+#[inline(always)]
+fn stack() -> usize {
+    let here = 0u8;
+    std::hint::black_box(&here) as *const u8 as usize
 }
 
 type Res<T> = Result<T, Failure>;
 type Place = (*const Cell, u64);
+/// What became of a part that a term may use many times, by how many binders it is under.
+/// It lives only as long as the term does, or an address could get another meaning.
+type Shared = Known<(*const Cell, u32), Term>;
 
 const EXPLAIN_BUDGET: u64 = 20_000;
 
@@ -537,17 +590,24 @@ impl<'e> Checker<'e> {
             solver: None,
             author: None,
             frees: vec![],
-            seen: HashMap::new(),
+            seen: Known::default(),
+            typed: Known::default(),
+            types: Known::default(),
+            compared: Known::default(),
+            leveled: Known::default(),
+            joined: Known::default(),
             values: HashMap::new(),
-            proofs: HashMap::new(),
+            proofs: Known::default(),
             ctx: vec![],
             ctx_id: 0,
             last_ctx_id: 0,
+            contexts: Known::default(),
             path: vec![],
             goals: vec![],
             has_texts: false,
             steps: 0,
             budget,
+            stack: stack(),
         }
     }
 
@@ -555,7 +615,8 @@ impl<'e> Checker<'e> {
     /// stack depth together. It counts work, not seconds, so it is repeatable.
     fn tick(&mut self) -> Res<()> {
         self.steps += 1;
-        if self.steps > self.budget { Err(Failure::Limit) } else { Ok(()) }
+        let deep = self.steps % 16 == 0 && self.stack.abs_diff(stack()) > MAX_STACK;
+        if self.steps > self.budget || deep { Err(Failure::Limit) } else { Ok(()) }
     }
 
     fn reject(&self, code: &'static str, expected: Option<Term>, found: Option<Term>) -> Failure {
@@ -623,8 +684,13 @@ impl<'e> Checker<'e> {
 
     fn under_local<T>(&mut self, x: Local, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         let outer = self.ctx_id;
-        self.last_ctx_id += 1;
-        self.ctx_id = self.last_ctx_id;
+        // What is known about a context is still known when it is entered again.
+        let value = x.value.as_ref().map(|v| Rc::as_ptr(&v.0));
+        let next = self.contexts.entry((outer, Rc::as_ptr(&x.ty.0), value)).or_insert_with(|| {
+            self.last_ctx_id += 1;
+            (self.last_ctx_id, x.clone())
+        });
+        self.ctx_id = next.0;
         self.ctx.push(x);
         let r = f(self)?;
         self.ctx.pop();
@@ -673,6 +739,33 @@ impl<'e> Checker<'e> {
 
     fn infer(&mut self, t: &Term) -> Res<Term> {
         self.tick()?;
+        if !self.remembers(t) {
+            return self.infer_anew(t);
+        }
+        let place = self.place(t);
+        if let Some((_, ty)) = self.typed.get(&place) {
+            return Ok(ty.clone());
+        }
+        let ty = self.infer_anew(t)?;
+        self.has_type(t, &ty);
+        Ok(ty)
+    }
+
+    /// Remembers that `t` was checked and has this type. What is known about a closed term
+    /// counts in every context, so its type must not speak of the variables of this one.
+    fn has_type(&mut self, t: &Term, ty: &Term) {
+        if self.remembers(t) && (t.loose() > 0 || ty.loose() == 0) {
+            self.typed.insert(self.place(t), (t.clone(), ty.clone()));
+        }
+    }
+
+    /// Is it worth it to keep the type of `t`, and safe? With something left out, the
+    /// type may still change, and each hole has to be seen.
+    fn remembers(&self, t: &Term) -> bool {
+        self.solver.is_none() && !t.has_hole() && t.node().parts().next().is_some()
+    }
+
+    fn infer_anew(&mut self, t: &Term) -> Res<Term> {
         match t.node() {
             // A variable has the type its binder gave it.
             Node::Var(i) => {
@@ -762,6 +855,12 @@ impl<'e> Checker<'e> {
             self.goals.push(Goal { name: name.clone(), gap: Gap::Hole, path, context, ty: expected.clone(), skipped: None });
             return Ok(());
         }
+        if let Some((_, found)) = self.typed.get(&self.place(t)).filter(|_| self.remembers(t)) {
+            let found = found.clone();
+            if self.equal(&found, expected)? {
+                return Ok(());
+            }
+        }
         // Going under a `fun` with its expected type gives holes and errors in
         // the body a precise goal.
         if let Node::Lam(x, dom, body) = t.node() {
@@ -774,7 +873,9 @@ impl<'e> Checker<'e> {
                     }
                     Err(c.mismatch(want_dom, dom))
                 })?;
-                return self.under(x, dom, |c| c.at("body", |c| c.check(body, want_cod)));
+                self.under(x, dom, |c| c.at("body", |c| c.check(body, want_cod)))?;
+                self.has_type(t, expected);
+                return Ok(());
             }
         }
         if let Node::Let(x, ty, value, body) = t.node() {
@@ -808,6 +909,21 @@ impl<'e> Checker<'e> {
     /// The type of a well-typed term, found without checking it again.
     fn type_of(&mut self, t: &Term) -> Res<Term> {
         self.tick()?;
+        if !self.remembers(t) {
+            return self.type_anew(t);
+        }
+        let place = self.place(t);
+        if let Some((_, ty)) = self.typed.get(&place).or_else(|| self.types.get(&place)) {
+            return Ok(ty.clone());
+        }
+        let ty = self.type_anew(t)?;
+        if t.loose() > 0 || ty.loose() == 0 {
+            self.types.insert(place, (t.clone(), ty.clone()));
+        }
+        Ok(ty)
+    }
+
+    fn type_anew(&mut self, t: &Term) -> Res<Term> {
         match t.node() {
             Node::App(..) => {
                 let (head, args) = t.spine();
@@ -950,40 +1066,91 @@ impl<'e> Checker<'e> {
         r.map_err(|_| Failure::Limit)
     }
 
+    fn joined(&mut self, t: &Term) -> Res<Term> {
+        let key = Rc::as_ptr(&t.0);
+        if let Some((_, new)) = self.joined.get(&key) {
+            return Ok(new.clone());
+        }
+        self.tick()?;
+        let new = once::again(&t.map(|part, _| self.joined(part))?);
+        self.joined.insert(key, (t.clone(), new.clone()));
+        Ok(new)
+    }
+
+    /// Something that was declared, for these levels.
     fn with_levels(&mut self, t: &Term, names: &[Rc<str>], levels: &[Level]) -> Res<Term> {
-        self.replace_levels(t, &|s| match s {
+        let t = &self.joined(t)?;
+        if !t.0.poly {
+            return Ok(t.clone());
+        }
+        for l in levels {
+            self.pay(l)?;
+        }
+        let key = Rc::as_ptr(&t.0);
+        if let Some((_, all)) = self.leveled.get(&key) {
+            if let Some((_, done)) = all.iter().find(|(ls, _)| ls == levels) {
+                return Ok(done.clone());
+            }
+        }
+        let done = self.replace_levels(t, &|s| match s {
             Shape::Param(p) => names.iter().position(|n| n == p).map(|i| levels[i].clone()),
             _ => None,
-        })
+        })?;
+        let (_, all) = self.leveled.entry(key).or_insert_with(|| (t.clone(), vec![]));
+        all.push((levels.to_vec(), done.clone()));
+        Ok(done)
     }
 
     fn replace_levels(&mut self, t: &Term, f: &impl Fn(&Shape) -> Option<Level>) -> Res<Term> {
+        self.replace_shared(t, f, &mut Shared::default())
+    }
+
+    fn replace_shared(&mut self, t: &Term, f: &impl Fn(&Shape) -> Option<Level>, done: &mut Shared) -> Res<Term> {
         if !t.0.poly {
             return Ok(t.clone());
         }
         self.tick()?;
-        match t.node() {
+        if let Some(t) = done.get(&(Rc::as_ptr(&t.0), 0)) {
+            return Ok(t.clone());
+        }
+        let new = match t.node() {
             Node::Sort(l) => Ok(Term::new(Node::Sort(self.replace_level(l, f)?))),
             Node::Const(c, ls) => {
                 let ls: Res<Vec<Level>> = ls.iter().map(|l| self.replace_level(l, f)).collect();
                 Ok(Term::new(Node::Const(c.clone(), ls?.into())))
             }
-            _ => t.map(|part, _| self.replace_levels(part, f)),
+            _ => t.map(|part, _| self.replace_shared(part, f, done)),
+        }?;
+        if t.is_shared() {
+            done.insert((Rc::as_ptr(&t.0), 0), new.clone());
         }
+        Ok(new)
     }
 
     // ---- substitution
 
     /// Adds `by` to the variables that are free above `cutoff`.
     fn shift(&mut self, t: &Term, by: u32, cutoff: u32) -> Res<Term> {
+        self.shift_shared(t, by, cutoff, &mut Shared::default())
+    }
+
+    fn shift_shared(&mut self, t: &Term, by: u32, cutoff: u32, done: &mut Shared) -> Res<Term> {
         if by == 0 || t.loose() <= cutoff {
             return Ok(t.clone());
         }
         self.tick()?;
-        match t.node() {
-            Node::Var(i) => Ok(Term::new(Node::Var(i.checked_add(by).ok_or(Failure::Limit)?))),
-            _ => t.map(|part, under| self.shift(part, by, cutoff + under)),
+        let key = (Rc::as_ptr(&t.0), cutoff);
+        if let Some(t) = done.get(&key) {
+            return Ok(t.clone());
         }
+        let new = match t.node() {
+            Node::Var(i) => Ok(Term::new(Node::Var(i.checked_add(by).ok_or(Failure::Limit)?))),
+            _ => t.map(|part, under| self.shift_shared(part, by, cutoff + under, done)),
+        }?;
+        if t.is_shared() {
+            done.insert(key, new.clone());
+        }
+        Ok(new)
     }
 
     /// Puts `args` in for the variables from `depth` on, and closes the gap. The
@@ -992,15 +1159,40 @@ impl<'e> Checker<'e> {
         if t.loose() <= depth || args.is_empty() {
             return Ok(t.clone());
         }
+        self.fill_in(t, args, depth, &mut Shared::default(), &mut Shared::default())
+    }
+
+    /// `moved` is for arguments, by how far they were moved, and `done` for parts of `t`.
+    fn fill_in(&mut self, t: &Term, args: &[Term], depth: u32, done: &mut Shared, moved: &mut Shared) -> Res<Term> {
+        if t.loose() <= depth {
+            return Ok(t.clone());
+        }
         self.tick()?;
-        match t.node() {
+        let key = (Rc::as_ptr(&t.0), depth);
+        if let Some(t) = done.get(&key) {
+            return Ok(t.clone());
+        }
+        let new = match t.node() {
             // i is not below `depth`, or `t` would have ended above.
             Node::Var(i) => match args.iter().rev().nth((i - depth) as usize) {
-                Some(arg) => self.shift(arg, depth, 0),
+                Some(arg) if arg.loose() == 0 || depth == 0 => return Ok(arg.clone()),
+                Some(arg) => {
+                    let key = (Rc::as_ptr(&arg.0), depth);
+                    if let Some(arg) = moved.get(&key) {
+                        return Ok(arg.clone());
+                    }
+                    let new = self.shift(arg, depth, 0)?;
+                    moved.insert(key, new.clone());
+                    return Ok(new);
+                }
                 None => Ok(Term::new(Node::Var(i - args.len() as u32))),
             },
-            _ => t.map(|part, under| self.instantiate(part, args, depth + under)),
+            _ => t.map(|part, under| self.fill_in(part, args, depth + under, done, moved)),
+        }?;
+        if t.is_shared() {
+            done.insert(key, new.clone());
         }
+        Ok(new)
     }
 
     // ---- computation
@@ -1020,8 +1212,18 @@ impl<'e> Checker<'e> {
 
     /// The same, but `let` stays as it is if `lets` says no. Then this needs no context.
     fn beta_with(&mut self, t: &Term, lets: bool) -> Res<Term> {
+        // Most often there is nothing to do.
+        let mut head = t;
+        while let Node::App(f, _) = head.node() {
+            head = f;
+        }
+        if matches!(head.node(), Node::Const(..) | Node::Part(..) | Node::Free(..) | Node::Sort(_) | Node::Pi(..)) {
+            self.tick()?;
+            return Ok(t.clone());
+        }
         let mut head = t.clone();
         let mut args = vec![];
+        let mut same = true;
         loop {
             self.tick()?;
             let next = match head.node() {
@@ -1060,7 +1262,12 @@ impl<'e> Checker<'e> {
                 },
                 _ => break,
             };
+            same &= matches!(head.node(), Node::App(..));
             head = next;
+        }
+        // The same term, and not a copy: what is known about it stays known.
+        if same {
+            return Ok(t.clone());
         }
         while let Some(a) = args.pop() {
             self.tick()?;
@@ -1127,6 +1334,20 @@ impl<'e> Checker<'e> {
         if Rc::ptr_eq(&a.0, &b.0) || matches!((a.node(), b.node()), (Node::Var(i), Node::Var(j)) if i == j) {
             return Ok(true);
         }
+        if !self.remembers(a) || !self.remembers(b) {
+            return self.compare_anew(a, b);
+        }
+        let ((p, i), (q, j)) = (self.place(a), self.place(b));
+        let key = if p < q { (p, q, i.max(j)) } else { (q, p, i.max(j)) };
+        if let Some((.., same)) = self.compared.get(&key) {
+            return Ok(*same);
+        }
+        let same = self.compare_anew(a, b)?;
+        self.compared.insert(key, (a.clone(), b.clone(), same));
+        Ok(same)
+    }
+
+    fn compare_anew(&mut self, a: &Term, b: &Term) -> Res<bool> {
         if self.answered(a, b, false)? {
             return Ok(true);
         }

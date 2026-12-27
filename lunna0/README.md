@@ -13,6 +13,7 @@ cargo test
 sh examples/demo.sh            # an agent tries to ship a build whose tests fail
 sh examples/approval_demo.sh   # an agent tries to sign as the boss
 sh referee/run.sh LEAN         # compare with Lean's kernel; LEAN is the path to `lean`
+lunna library FOLDER Init      # judge Lean's own library; FOLDER has its .olean files
 ```
 
 To learn it step by step, start with `learn/01-a-proof-is-a-program.lunna0`.
@@ -209,6 +210,34 @@ means that the same text has failed before and nothing was admitted since. `line
 `lunna status` exits with 0 only when the policy is sealed and every goal is proved, so
 it can serve as an agent's finish condition.
 
+## Lean's libraries
+
+`lunna library FOLDER MODULE...` judges what Lean has compiled: these modules, and all that
+they import. `FOLDER` is where the `.olean` files are, for Lean itself its `lib/lean`.
+
+Nothing in such a file has to be believed. Each statement and proof goes through the kernel,
+and constructors and recursors, which the kernel makes itself, have to be the same in the
+file. What comes back is one line for each name that didn't get in, `refused` with a code or
+`blocked` by another name, one line for each module, and a verdict at the end:
+
+```
+{"verdict":"admitted","modules":631,"admitted":65526,"refused":0,"blocked":0,"unsafe":598,
+ "steps":916704589,"rest_on":{"propext":40262, .. ,"sorryAx":0}}
+```
+
+`rest_on` counts the names that rest on each axiom. `sorryAx` is Lean's word for "not proved
+yet". `unsafe` counts what Lean itself marks as outside the logic, and that is left out.
+
+All of the library that comes with Lean 4.33.0 gets in: 2,485 modules with 213,781 names, in
+about three minutes. For its basic part, `Init`, Lean's own checker took 58 seconds and
+Lunna 0 about 75, on one machine.
+
+Lean's kernel has fast arithmetic for its library built in. Lunna 0 has a proof for each of
+these ways instead, as shortcuts in `library/lean.lunna0`, so they add nothing to trust.
+
+What this can't do yet: the facts can't be used in `.lunna0` files, and no ledger records
+the result. A name may take 500 million steps.
+
 ## How it works
 
 | File | Job | Trusted for |
@@ -218,6 +247,7 @@ it can serve as an agent's finish condition.
 | `src/kernel/record.rs` | parts of records, and when two records are equal | every proof |
 | `src/kernel/quotient.rs` | quotients, which compute like recursors | every proof |
 | `src/kernel/level.rs` | compares universe levels | every proof |
+| `src/kernel/once.rs` | keeps each term only once, so that nothing is worked out twice | every proof |
 | `src/kernel/number.rs` | numbers, and which definitions count as arithmetic | every proof |
 | `src/kernel/shortcut.rs` | which theorems count as shortcuts, and computing with them | every proof |
 | `src/kernel/text.rs` | text in quotes, and what it needs to have a type | every proof |
@@ -228,6 +258,8 @@ it can serve as an agent's finish condition.
 | `src/signature.rs` | asks `ssh-keygen` whether a signature is good | approvals |
 | `src/ledger.rs` | the hash chain; replays it on each opening | the history |
 | `src/export.rs` | writes what is in force for another checker | nothing |
+| `src/library.rs` | reads Lean's `.olean` files | what a statement in a library says |
+| `library/lean.lunna0` | proves the quicker ways for Lean's arithmetic | nothing: the kernel checks it |
 
 Start with `infer` in the kernel: it is the whole logic, one rule for each kind of term.
 `check` compares the type found with the type wanted, and `equal` decides whether two
@@ -238,7 +270,7 @@ with levels, definitions, quotients, and data types with parameters and indices,
 hold each other. Any two proofs of one statement are equal, so nothing can depend on which
 was given.
 
-Still missing, and needed to read Mathlib: a reader for its files.
+Mathlib comes in the same kind of files as Lean's own library, but it hasn't been tried yet.
 
 Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
 that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal
@@ -260,16 +292,19 @@ Here anyone can, so Lunna 0 looks, and `tests/texts.rs` checks that it does.
 would make the kernel compute something false. Lean gets both as theorems, and then judges
 what the functions give for random numbers.
 
+`referee/traps.lunna0` has false claims, each right after something true that looks the same.
+A kernel that remembers too much of what it has seen would let them in.
+
 The last run had no alarm in 400,000 random declarations. An earlier one found a real
 mistake: a constructor could return `T y` instead of `T x` when x and y were proofs. On a
 few data types that Lunna 0 refuses, Lean's kernel never ends. After five seconds the referee
 counts these as "gave up" and goes on.
 
 `referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
-at a time and takes back what is refused. Lean agreed with all 1,967 proofs that this found.
+at a time and takes back what is refused. Lean agreed with all 1,975 proofs that this found.
 
-`referee/planted.py` checks that silence means something. It plants 89 bugs in copies of
-the kernel: 64 raise an alarm, 6 show because true things are refused, and 19 are stopped
+`referee/planted.py` checks that silence means something. It plants 96 bugs in copies of
+the kernel: 70 raise an alarm, 7 show because true things are refused, and 19 are stopped
 by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

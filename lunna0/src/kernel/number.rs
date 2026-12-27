@@ -28,6 +28,14 @@ impl Number {
     pub fn small(n: u64) -> Number {
         Number::trim(vec![n as u32, (n >> 32) as u32]).unwrap()
     }
+    /// Its digits of 32 bits, lowest first.
+    pub fn parts(&self) -> &[u32] {
+        &self.0
+    }
+    /// From such digits. None if there are too many.
+    pub fn from_parts(parts: Vec<u32>) -> Option<Number> {
+        Number::trim(parts)
+    }
     /// Reads decimal digits. None if there is anything else, or too many.
     pub fn parse(digits: &str) -> Option<Number> {
         if digits.is_empty() || digits.len() > 10 * MAX_PARTS {

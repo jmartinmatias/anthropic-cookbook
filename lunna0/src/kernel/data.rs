@@ -397,9 +397,9 @@ impl Checker<'_> {
 
     /// Is there a part that `f` is looking for? Each shared part is seen once.
     fn any(&mut self, t: &Term, f: &dyn Fn(&Node) -> bool) -> Res<bool> {
-        let (mut seen, mut todo) = (HashSet::new(), vec![t]);
+        let (mut seen, mut todo) = (Known::default(), vec![t]);
         while let Some(t) = todo.pop() {
-            if !seen.insert(Rc::as_ptr(&t.0)) {
+            if seen.insert(Rc::as_ptr(&t.0), ()).is_some() {
                 continue;
             }
             self.tick()?;
@@ -621,9 +621,9 @@ impl Checker<'_> {
 
     /// Is there another data type anywhere with one of `own` in its parameters?
     fn holds(&mut self, t: &Term, own: &[Rc<str>]) -> Res<bool> {
-        let (mut seen, mut todo) = (HashSet::new(), vec![t]);
+        let (mut seen, mut todo) = (Known::default(), vec![t]);
         while let Some(t) = todo.pop() {
-            if !seen.insert(Rc::as_ptr(&t.0)) {
+            if seen.insert(Rc::as_ptr(&t.0), ()).is_some() {
                 continue;
             }
             self.tick()?;

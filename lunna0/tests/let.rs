@@ -8,6 +8,19 @@ use lunna::syntax;
 
 const START: &str = include_str!("../referee/start.lunna0");
 
+/// All of these are false, and say something that looks like what the kernel has just seen.
+#[test]
+fn what_the_kernel_remembers_counts_only_in_its_place() {
+    let mut e = Engine::default();
+    syntax::split(START).iter().for_each(|(_, s)| drop(declare(&mut e, s, DEFAULT_BUDGET)));
+    let traps = syntax::split(include_str!("../referee/traps.lunna0"));
+    assert_eq!(declare(&mut e, &traps[0].1, DEFAULT_BUDGET).str("verdict"), Some("admitted"));
+    for (_, s) in &traps[1..] {
+        let r = declare(&mut e, s, DEFAULT_BUDGET);
+        assert_eq!(r.str("code"), Some("type-mismatch"), "{s}\n{r}");
+    }
+}
+
 fn after(text: &str) -> String {
     format!("{START}\n{text}")
 }

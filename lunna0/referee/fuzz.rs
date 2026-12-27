@@ -11,6 +11,7 @@ const START: &str = include_str!("start.lunna0");
 /// The proofs in here are read after `START`, from the first that `START` doesn't have.
 const DIVISION: &str = include_str!("../examples/division.lunna0");
 const SHORTCUTS: &str = include_str!("shortcuts.lunna0");
+const TRAPS: &str = include_str!("traps.lunna0");
 const BUDGET: u64 = 100_000;
 
 struct Rng(u64);
@@ -1409,6 +1410,20 @@ impl Gen {
 /// The types of one declaration: name, number of parameters, and types of the indices.
 type Own = [(String, usize, Vec<Term>)];
 
+/// These leave nothing out, so the kernel gets them as they are written.
+fn trap(env: &mut Env, mut p: syntax::Parsed) -> String {
+    let known = |n: &str| Some(syntax::Known { levels: env.get(n)?.levels.len(), ..Default::default() });
+    if p.keyword == "data" {
+        let types = p.resolve_data(&known).ok().unwrap();
+        let d = DataDecl { levels: &p.levels, params: p.params, types: &types };
+        env.add_data(&d, DEFAULT_BUDGET).ok().unwrap();
+        return format!("yes {}", export::data(env, &d).unwrap());
+    }
+    let (ty, value) = p.resolve(&known).ok().unwrap();
+    let verdict = env.add(&p.name, Kind::Theorem, &p.levels, &ty, value.as_ref(), DEFAULT_BUDGET);
+    format!("{} {}", verdict_word(verdict.map(|_| ())).unwrap(), export::declaration("theorem", &p.name, &p.levels, &ty, value.as_ref()))
+}
+
 fn verdict_word(v: Result<(), Failure>) -> Option<String> {
     match v {
         Ok(()) => Some("yes".into()),
@@ -1566,6 +1581,9 @@ fn run() -> bool {
     }
     for line in engine.export().unwrap() {
         println!("yes {line}");
+    }
+    for (_, source) in syntax::split(TRAPS) {
+        println!("{}", trap(&mut g.env, syntax::parse(&source).ok().unwrap()));
     }
     let mut made = 0;
     while made < count {

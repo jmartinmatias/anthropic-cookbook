@@ -16,7 +16,7 @@ const LOG_TAIL: usize = 4_000;
 
 #[derive(Default)]
 pub struct Engine {
-    env: Env,
+    pub(crate) env: Env,
     sealed: bool,
     /// The hash of the seal's record, set by the ledger. Signatures name it, so
     /// they count under this policy only.
@@ -28,7 +28,7 @@ pub struct Engine {
     /// For a type that came by `with`: the first type of that declaration.
     first: BTreeMap<String, String>,
     /// The arguments that are left out where a name is used.
-    left_out: BTreeMap<Rc<str>, LeftOut>,
+    pub(crate) left_out: BTreeMap<Rc<str>, LeftOut>,
     /// Source of each failed try, with its generation and record number.
     tried: BTreeMap<String, (u64, u64)>,
 }
@@ -211,6 +211,7 @@ impl Engine {
     /// Applies one input and returns its result. An `Err` means that the input
     /// is malformed, which only a damaged ledger can cause.
     pub fn apply(&mut self, input: &Json) -> Result<Json, String> {
+        crate::kernel::forget();
         self.seq += 1;
         let need = |k: &str| input.str(k).ok_or(format!("the input has no `{k}`"));
         match need("op")? {
