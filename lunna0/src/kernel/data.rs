@@ -890,11 +890,19 @@ impl Checker<'_> {
         let Some(r) = &decl.recursor else { return Ok(None) };
         let Some(major) = args.get(r.major) else { return Ok(None) };
         self.tick()?;
-        let major = match self.the_one_proof(r, major)? {
+        let mut major = match self.the_one_proof(r, major)? {
             Some(proof) => proof,
             None => self.opened(major)?,
         };
-        let Some((rule, parts)) = self.case(r, &major)? else { return Ok(None) };
+        let (rule, parts) = loop {
+            if let Some(found) = self.case(r, &major)? {
+                break found;
+            }
+            // If its type has one possible proof, opening another one leads to nothing new.
+            let proof = if r.one_proof { None } else { self.open_proof(&major)? };
+            let Some(proof) = proof else { return Ok(None) };
+            major = self.opened(&proof)?;
+        };
         // Parameters, motives and minors come from the recursor, not from the major.
         let rule = self.with_levels(&rule.result, &decl.levels, levels)?;
         let done = rule

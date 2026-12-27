@@ -13,7 +13,7 @@ cargo test
 sh examples/demo.sh            # an agent tries to ship a build whose tests fail
 sh examples/approval_demo.sh   # an agent tries to sign as the boss
 sh referee/run.sh LEAN         # compare with Lean's kernel; LEAN is the path to `lean`
-lunna library FOLDER Init      # judge Lean's own library; FOLDER has its .olean files
+lunna library FOLDERS Mathlib  # judge Lean's library of mathematics from its .olean files
 ```
 
 To learn it step by step, start with `learn/01-a-proof-is-a-program.lunna0`.
@@ -49,7 +49,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `data N : T` and lines `\| c : T` | a data type with its constructors `N.c` and its recursor `N.rec` |
 | `with M : T` and lines `\| c : T` | after `data`: another type that holds the first one or is held by it |
 | `quotient Q by Eq` | brings `Q r`: the type of what the relation r compares, where what the relation r connects counts as the same |
-| `theorem N : T := t` | prove a `Prop`; the proof is never unfolded |
+| `theorem N : T := t` | prove a `Prop`; the proof stays closed, except where a recursor takes it apart to make data |
 | `shortcut N : Eq (f x) b := t` | prove that b gives the same as f; from then on the kernel computes b instead |
 | `evidence N : T by "command"` | true once the command passes |
 | `... using "file" "file"` | and these are pinned: if one changes, the run does not count |
@@ -212,12 +212,13 @@ it can serve as an agent's finish condition.
 
 ## Lean's libraries
 
-`lunna library FOLDER MODULE...` judges what Lean has compiled: these modules, and all that
-they import. `FOLDER` is where the `.olean` files are, for Lean itself its `lib/lean`.
+`lunna library FOLDERS MODULE...` judges what Lean has compiled: these modules, and all that
+they import. `FOLDERS` is where the `.olean` files are, with `:` between two folders. For
+Lean itself it is its `lib/lean`, and each package has a `.lake/build/lib/lean`.
 
 Nothing in such a file has to be believed. Each statement and proof goes through the kernel,
 and constructors and recursors, which the kernel makes itself, have to be the same in the
-file. What comes back is one line for each name that didn't get in, `refused` with a code or
+file. If two files bring the same name, both have to say the same about it. What comes back is one line for each name that didn't get in, `refused` with a code or
 `blocked` by another name, one line for each module, and a verdict at the end:
 
 ```
@@ -235,8 +236,16 @@ Lunna 0 about 75, on one machine.
 Lean's kernel has fast arithmetic for its library built in. Lunna 0 has a proof for each of
 these ways instead, as shortcuts in `library/lean.lunna0`, so they add nothing to trust.
 
+Mathlib, Lean's library of mathematics, is much larger: with all that it needs, 10,498 modules.
+In a first pass 755,985 names got in, in 36 minutes and with up to 11 GB of memory. One name
+was refused, and 11,719 waited for it. The cause is mended, and the next pass is running.
+
+Proofs take much room and are hardly ever looked at again, so the kernel forgets them. Where
+it has to open one after all, the loader reads it from its file once more, the kernel checks it
+once more, and the name that needed it gets another try.
+
 What this can't do yet: the facts can't be used in `.lunna0` files, and no ledger records
-the result. A name may take 500 million steps.
+the result. A name may take 500 million steps and a few gigabytes.
 
 ## How it works
 
@@ -269,8 +278,6 @@ The logic is a subset of Lean's: dependent functions, an impredicative `Prop`, u
 with levels, definitions, quotients, and data types with parameters and indices, which may
 hold each other. Any two proofs of one statement are equal, so nothing can depend on which
 was given.
-
-Mathlib comes in the same kind of files as Lean's own library, but it hasn't been tried yet.
 
 Limits of the steps: `rewrite` works on the goal, but not on what is at hand, and not on parts
 that are about the variable of an inner `fun`. `split` on a type with a fixed index, such as `Even 1`, forgets that index if the goal

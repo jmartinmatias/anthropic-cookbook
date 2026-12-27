@@ -1,4 +1,5 @@
 //! Universe levels. `Sort 0` is Prop and `Sort (n + 1)` is `Type n`.
+use super::once::{mix, mix_text};
 use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -8,6 +9,8 @@ pub struct Level(Rc<Cell>);
 /// share its parts, and so be far bigger than the memory it takes.
 #[derive(PartialEq, Debug)]
 struct Cell {
+    /// The same number for the same levels. See `once.rs`.
+    mark: u64,
     size: u64,
     never_zero: bool,
     fixed: bool,
@@ -49,7 +52,15 @@ impl Level {
                 a.has_meta() || b.has_meta(),
             ),
         };
-        Level(Rc::new(Cell { size, never_zero, fixed, has_meta, shape }))
+        let mark = match &shape {
+            Zero => 1,
+            Succ(a) => mix(2, a.mark()),
+            Max(a, b) => mix(mix(3, a.mark()), b.mark()),
+            IMax(a, b) => mix(mix(4, a.mark()), b.mark()),
+            Param(name) => mix_text(5, name),
+            Meta(i) => mix(6, *i as u64),
+        };
+        Level(Rc::new(Cell { mark, size, never_zero, fixed, has_meta, shape }))
     }
     pub fn zero() -> Level {
         Level::new(Zero)
@@ -99,6 +110,9 @@ impl Level {
     }
     pub fn size(&self) -> u64 {
         self.0.size
+    }
+    pub(super) fn mark(&self) -> u64 {
+        self.0.mark
     }
     fn number(&self) -> Option<u64> {
         let mut l = self;

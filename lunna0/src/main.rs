@@ -15,9 +15,10 @@ lunna seal          freeze the policy: no new assumption or goal after this
 lunna status        goals, evidence and failures so far (exit 0 when done)
 lunna replay        re-judge the whole history from its inputs
 lunna export        print what is in force, for a second checker (see referee/)
-lunna library FOLDER MODULE...
+lunna library FOLDERS MODULE...
                     judge modules of a Lean library, such as Init or Mathlib.Order.Basic,
-                    with all that they import, from the .olean files in FOLDER
+                    with all that they import, from the .olean files in these
+                    folders, with `:` between them
 
 --ledger PATH   the history file (default: lunna.ledger)
 --actor NAME    who is acting (default: unknown; recorded, not authenticated)
@@ -77,7 +78,7 @@ fn run() -> i32 {
             println!("{}", obj([("verdict", "replayed".into()), ("records", l.engine.seq().into()), ("head", l.head().into())]));
             Ok(0)
         }),
-        ["library", folder, ref modules @ ..] if !modules.is_empty() => library(folder, modules),
+        ["library", folders, ref modules @ ..] if !modules.is_empty() => library(folders, modules),
         ["export"] => open_fresh(&path, false, &actor).and_then(|l| {
             l.engine.export()?.iter().for_each(|line| println!("{line}"));
             Ok(0)
@@ -92,8 +93,8 @@ fn run() -> i32 {
 
 /// Checks modules of Lean, with all that they import. One line for each name that did not get
 /// in, one for each module, and one for all of it.
-fn library(folder: &str, modules: &[&str]) -> Result<i32, String> {
-    let mut loader = Loader::new(vec![folder.into()]);
+fn library(folders: &str, modules: &[&str]) -> Result<i32, String> {
+    let mut loader = Loader::new(std::env::split_paths(folders).collect());
     let (mut all, mut read) = ([0u64; 4], 0u64);
     const COUNTED: [&str; 4] = ["admitted", "refused", "blocked", "unsafe"];
     let count = |what: Json, counts: &[u64; 4]| {

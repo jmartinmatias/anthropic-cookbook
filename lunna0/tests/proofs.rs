@@ -66,3 +66,22 @@ fn holes_in_proofs_still_give_goals() {
     let r = last(&after("theorem t : @Eq Bool (@cast Bool Bool ?h Bool.yes) Bool.yes := @Eq.refl Bool Bool.yes"));
     assert!(matches!(r.str("verdict"), Some("incomplete" | "rejected")) && r.str("code") != Some("internal"), "{r}");
 }
+
+/// `And A B` has two proofs in it and nothing else, so its recursor may make data. What comes
+/// out may depend on the proof only by its form, and for that a theorem is opened.
+const BOTH: &str = "theorem two_facts : And True True := And.intro True.intro True.intro\n\
+    theorem same : And True True := two_facts\n\
+    axiom given : And True True\n\
+    def from (h : And True True) : Nat := And.rec True True (fun _ => Nat) (fun a b => 7) h\n\
+    def seven : Nat := 7\n\
+    def opened : Nat := from two_facts\n";
+
+#[test]
+fn a_recursor_opens_a_theorem_to_make_data() {
+    accept(&after(&format!("{BOTH}theorem t : Eq (from two_facts) 7 := Eq.refl")));
+    accept(&after(&format!("{BOTH}theorem t : Eq (from same) 7 := Eq.refl")));
+    reject("type-mismatch", &after(&format!("{BOTH}theorem t : Eq (from two_facts) 8 := Eq.refl")));
+    // There is nothing to open in these.
+    reject("type-mismatch", &after(&format!("{BOTH}theorem t : Eq (from given) 7 := Eq.refl")));
+    reject("type-mismatch", &after(&format!("{BOTH}theorem t (h : And True True) : Eq (from h) 7 := Eq.refl")));
+}

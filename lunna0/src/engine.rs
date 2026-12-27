@@ -730,7 +730,7 @@ impl Engine {
                 .with("code", "budget-spent")
                 .with("budget", budget)
                 .with("message", "the check ran out of steps, which says nothing about whether the text is right")
-                .with("next", "Split it into smaller theorems, whose proofs are never unfolded. If this used a small --budget, raise it."),
+                .with("next", "Split it into smaller theorems, whose proofs stay closed. If this used a small --budget, raise it."),
             Failure::Incomplete(goals) => {
                 let any = |gap: Gap| goals.iter().any(|g| g.gap == gap);
                 let next = if any(Gap::Open) || any(Gap::NotFound) || any(Gap::Spent) {

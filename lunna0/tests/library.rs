@@ -150,6 +150,59 @@ fn a_file_is_only_as_good_as_its_proofs() {
     assert_eq!(fates, ["admitted", "type-mismatch", "< bad"]);
 }
 
+/// Two modules bring the same names. What the second one says is told, not taken for granted.
+#[test]
+fn a_name_that_comes_again_has_to_say_the_same() {
+    let folder = folder("again");
+    let write = |module: &str, other: bool| {
+        let mut f = File::new();
+        let ((good, proof), wrong) = (itself(&mut f), anything(&mut f));
+        let (kind, prop, p0) = (f.sort(1), f.sort(0), f.var(0));
+        // Both are ways from `Prop` to `Prop`: p to p, and p to p -> p.
+        let (way, same) = (f.all(prop, prop), f.fun(prop, p0));
+        let p1 = f.var(1);
+        let step = f.all(p0, p1);
+        let changed = f.fun(prop, step);
+        let all = [
+            f.theorem("same", good, proof),
+            f.theorem("claim", if other { wrong } else { good }, proof),
+            f.def("way", way, if other { changed } else { same }),
+            f.axiom("thing", if other { prop } else { kind }),
+            f.declare(1, "trick", way, &[same, NONE, NONE], &[if other { 1 } else { 0 }]),
+        ];
+        std::fs::write(folder.join(module).with_extension("olean"), f.done(&all)).unwrap();
+    };
+    write("A", false);
+    write("Like", false);
+    write("Other", true);
+    let names = ["same", "claim", "way", "thing", "trick"];
+    let after = |module: &'static str| {
+        let folder = folder.clone();
+        with_stack(move || {
+            let mut l = Loader::new(vec![folder]);
+            l.load("A", &mut |_, _, _| {}).unwrap();
+            l.load(module, &mut |_, _, _| {}).unwrap();
+            names.map(|n| match l.fates[n] {
+                Fate::Admitted => "admitted",
+                Fate::Refused(code) => code,
+                Fate::Blocked(_) => "blocked",
+                Fate::Skipped => "skipped",
+            })
+        })
+    };
+    assert_eq!(after("Like"), ["admitted", "admitted", "admitted", "admitted", "skipped"]);
+    assert_eq!(after("Other"), ["admitted", "type-mismatch", "name-taken", "type-mismatch", "name-taken"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_name_stands_only_once_in_a_file() {
+    let mut f = File::new();
+    let ((good, proof), wrong) = (itself(&mut f), anything(&mut f));
+    let all = [f.theorem("claim", wrong, proof), f.theorem("claim", good, proof)];
+    assert_eq!(read("twice", &f.done(&all), &["claim"]).unwrap_err(), "`claim` is there twice");
+}
+
 #[test]
 fn an_axiom_is_told_and_what_is_unsafe_is_left_out() {
     let mut f = File::new();

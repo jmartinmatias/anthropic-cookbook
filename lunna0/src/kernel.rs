@@ -61,6 +61,9 @@ struct Cell {
     /// Bounds the free variables: all are below it. Closed terms have 0, so
     /// substitution can skip them.
     loose: u32,
+    /// Which free variables it may have: bit i stands for variable i, and the last one for
+    /// all from there on.
+    vars: u64,
     /// Has level parameters or unknown levels.
     poly: bool,
     has_hole: bool,
@@ -68,6 +71,8 @@ struct Cell {
     /// Has a variable that `data.rs` opened.
     has_free: bool,
 }
+
+const LAST_BIT: u32 = 63;
 
 impl Node {
     /// The declarations that this refers to.
@@ -100,6 +105,7 @@ impl Term {
         let mut cell = Cell {
             mark: once::mark(&node),
             loose: if let Node::Var(i) = node { i + 1 } else { 0 },
+            vars: if let Node::Var(i) = node { 1 << i.min(LAST_BIT) } else { 0 },
             poly: match &node {
                 Node::Sort(l) => !l.is_fixed(),
                 Node::Const(_, ls) => ls.iter().any(|l| !l.is_fixed()),
@@ -112,6 +118,7 @@ impl Term {
         };
         for (part, under) in node.parts() {
             cell.loose = cell.loose.max(part.loose().saturating_sub(under));
+            cell.vars |= if under == 0 { part.0.vars } else { part.0.vars >> 1 | part.0.vars & 1 << LAST_BIT };
             cell.poly |= part.0.poly;
             cell.has_hole |= part.0.has_hole;
             cell.has_unknown |= part.0.has_unknown;
@@ -137,6 +144,10 @@ impl Term {
     }
     pub fn loose(&self) -> u32 {
         self.0.loose
+    }
+    /// No free variable is below this. For closed terms it means nothing.
+    fn lowest(&self) -> u32 {
+        self.0.vars.trailing_zeros()
     }
     pub fn app(f: Term, a: Term) -> Term {
         Term::new(Node::App(f, a))
@@ -209,7 +220,8 @@ pub enum Kind {
     Attested,
     /// Has a value that conversion may unfold.
     Def,
-    /// Proves a `Prop`. Its proof is checked, then never unfolded.
+    /// Proves a `Prop`. Its proof is checked, and after that it is only opened where a
+    /// recursor takes it apart to make data. See `open_proof`.
     Theorem,
     /// Has a value, which shows that there is one, but which nobody can count on.
     Opaque,
@@ -225,6 +237,8 @@ pub struct Decl {
     pub levels: Vec<Rc<str>>,
     pub ty: Term,
     value: Option<Term>,
+    /// What a theorem was proved with, if it was kept.
+    proof: Option<Term>,
     recursor: Option<Rc<data::Recursor>>,
     family: Option<Rc<data::Family>>,
     role: Option<number::Role>,
@@ -284,6 +298,8 @@ pub struct Reason {
     pub inside: Option<(Term, Term)>,
     /// If a step failed: the names of the goals that were open.
     pub open: Vec<Rc<str>>,
+    /// Theorems that had to be opened on the way, but their proofs were not kept.
+    pub closed: Vec<Rc<str>>,
 }
 
 /// Why something is missing.
@@ -329,6 +345,9 @@ pub struct Env {
     decls: HashMap<Rc<str>, Decl>,
     /// How many were ever admitted, so that ages stay distinct.
     count: usize,
+    /// Proofs take much room and are hardly ever opened, so a large library goes without
+    /// them. What needs one is refused then, and `keep_proof` brings it back.
+    pub forgets_proofs: bool,
 }
 
 impl Env {
@@ -379,9 +398,29 @@ impl Env {
         if !needs_value {
             assumptions.insert(name.into());
         }
+        let proof = value.filter(|_| kind == Kind::Theorem && !self.forgets_proofs).cloned();
         let value = value.filter(|_| kind == Kind::Def).cloned();
         let role = value.as_ref().and_then(|v| self.recognize(ty, v));
-        self.insert(name, Decl { value, assumptions, role, ..Decl::new(kind, levels, ty) });
+        self.insert(name, Decl { value, proof, assumptions, role, ..Decl::new(kind, levels, ty) });
+        Ok(steps)
+    }
+
+    /// Brings back the proof of a theorem that was admitted without keeping it. It is checked
+    /// like the first time. It may name only what was there before the theorem, and rest only
+    /// on what the theorem is known to rest on.
+    pub fn keep_proof(&mut self, name: &str, levels: &[Rc<str>], proof: &Term, budget: u64) -> Result<u64, Failure> {
+        let mut c = Checker::new(self, levels, budget);
+        let Some(d) = self.get(name).filter(|d| d.kind == Kind::Theorem && d.levels == levels) else {
+            return Err(c.reject("malformed-declaration", None, None));
+        };
+        c.at("value", |c| c.check(proof, &d.ty))?;
+        let mut known = !proof.has_hole() && !proof.has_unknown();
+        proof.visit(&mut |n| known &= n.names().all(|k| self.decls[k].order < d.order));
+        if !known || !self.assumptions([proof]).is_subset(&d.assumptions) {
+            return Err(c.reject("another-proof", None, None));
+        }
+        let steps = c.steps;
+        self.decls.entry(name.into()).and_modify(|d| d.proof = Some(proof.clone()));
         Ok(steps)
     }
 
@@ -445,6 +484,19 @@ impl Env {
         if c.equal(&says, ty)? { Ok(c.steps) } else { Err(c.mismatch(&says, ty)) }
     }
 
+    /// Checks that `name` was defined as this. Its levels may go by other names.
+    pub fn check_is(&self, name: &str, levels: &[Rc<str>], value: &Term, budget: u64) -> Result<u64, Failure> {
+        let mut c = Checker::new(self, levels, budget);
+        let d = self.get(name).filter(|d| d.kind == Kind::Def && d.levels.len() == levels.len() && distinct(levels));
+        let Some((d, was)) = d.and_then(|d| Some((d, d.value.as_ref()?))) else {
+            return Err(c.reject("name-taken", None, None));
+        };
+        let own: Vec<Level> = levels.iter().map(|l| Level::param(l)).collect();
+        let (ty, was) = (c.with_levels(&d.ty, &d.levels, &own)?, c.with_levels(was, &d.levels, &own)?);
+        c.check(value, &ty)?;
+        if c.equal(&was, value)? { Ok(c.steps) } else { Err(c.reject("name-taken", None, None)) }
+    }
+
     /// Checks that `ty` is a statement, without admitting anything.
     pub fn check_statement(
         &self,
@@ -506,6 +558,7 @@ impl Decl {
             levels: levels.to_vec(),
             ty: ty.clone(),
             value: None,
+            proof: None,
             recursor: None,
             family: None,
             role: None,
@@ -553,7 +606,13 @@ struct Checker<'e> {
     /// The number of a context, by the number of the one outside, and the type and value of
     /// the variable that is new. It is kept as well, so that the addresses stay its own.
     contexts: Known<(u64, *const Cell, Option<*const Cell>), (u64, Local)>,
+    /// The number of the context outside, by the number of a context.
+    outer_ids: Known<u64, u64>,
+    /// Terms from which so many binders were taken away that they are not about.
+    lowered: Known<(*const Cell, u32), (Term, Term)>,
     path: Path,
+    /// See `Reason::closed`.
+    closed: BTreeSet<Rc<str>>,
     goals: Vec<Goal>,
     /// Texts in quotes were found to fit.
     has_texts: bool,
@@ -602,7 +661,10 @@ impl<'e> Checker<'e> {
             ctx_id: 0,
             last_ctx_id: 0,
             contexts: Known::default(),
+            outer_ids: Known::default(),
+            lowered: Known::default(),
             path: vec![],
+            closed: BTreeSet::new(),
             goals: vec![],
             has_texts: false,
             steps: 0,
@@ -616,7 +678,8 @@ impl<'e> Checker<'e> {
     fn tick(&mut self) -> Res<()> {
         self.steps += 1;
         let deep = self.steps % 16 == 0 && self.stack.abs_diff(stack()) > MAX_STACK;
-        if self.steps > self.budget || deep { Err(Failure::Limit) } else { Ok(()) }
+        let full = self.steps.is_multiple_of(1 << 16) && once::too_many();
+        if self.steps > self.budget || deep || full { Err(Failure::Limit) } else { Ok(()) }
     }
 
     fn reject(&self, code: &'static str, expected: Option<Term>, found: Option<Term>) -> Failure {
@@ -628,6 +691,7 @@ impl<'e> Checker<'e> {
             found,
             inside: None,
             open: vec![],
+            closed: self.closed.iter().cloned().collect(),
         }))
     }
 
@@ -688,6 +752,7 @@ impl<'e> Checker<'e> {
         let value = x.value.as_ref().map(|v| Rc::as_ptr(&v.0));
         let next = self.contexts.entry((outer, Rc::as_ptr(&x.ty.0), value)).or_insert_with(|| {
             self.last_ctx_id += 1;
+            self.outer_ids.insert(self.last_ctx_id, outer);
             (self.last_ctx_id, x.clone())
         });
         self.ctx_id = next.0;
@@ -703,6 +768,19 @@ impl<'e> Checker<'e> {
         self.steps += (self.path.len() + self.ctx.len()) as u64;
         self.tick()?;
         Ok((self.path.clone(), self.ctx.clone()))
+    }
+
+    /// Runs `f` outside of the `by` innermost binders.
+    fn outside<T>(&mut self, by: u32, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let (here, n) = (self.ctx_id, self.ctx.len() - by as usize);
+        for _ in 0..by {
+            self.ctx_id = self.outer_ids[&self.ctx_id];
+        }
+        let inner = self.ctx.split_off(n);
+        let done = f(self)?;
+        self.ctx.extend(inner);
+        self.ctx_id = here;
+        Ok(done)
     }
 
     /// Closed terms mean the same in every context.
@@ -1153,6 +1231,40 @@ impl<'e> Checker<'e> {
         Ok(new)
     }
 
+    /// The other way round: takes `by` binders away that `t` is not about.
+    fn outer(&mut self, t: &Term, by: u32) -> Res<Term> {
+        if t.loose() == 0 {
+            return Ok(t.clone());
+        }
+        let key = (Rc::as_ptr(&t.0), by);
+        if let Some((_, low)) = self.lowered.get(&key) {
+            return Ok(low.clone());
+        }
+        let low = self.outer_from(t, by, 0, &mut Shared::default())?;
+        self.lowered.insert(key, (t.clone(), low.clone()));
+        Ok(low)
+    }
+
+    fn outer_from(&mut self, t: &Term, by: u32, cutoff: u32, done: &mut Shared) -> Res<Term> {
+        if t.loose() <= cutoff {
+            return Ok(t.clone());
+        }
+        self.tick()?;
+        let key = (Rc::as_ptr(&t.0), cutoff);
+        if let Some(t) = done.get(&key) {
+            return Ok(t.clone());
+        }
+        let new = match t.node() {
+            Node::Var(i) if i - cutoff < by => return Err(self.reject("internal", None, None)),
+            Node::Var(i) => Ok(Term::new(Node::Var(i - by))),
+            _ => t.map(|part, under| self.outer_from(part, by, cutoff + under, done)),
+        }?;
+        if t.is_shared() {
+            done.insert(key, new.clone());
+        }
+        Ok(new)
+    }
+
     /// Puts `args` in for the variables from `depth` on, and closes the gap. The
     /// last one is for `depth` itself, which belongs to the nearest binder.
     fn instantiate(&mut self, t: &Term, args: &[Term], depth: u32) -> Res<Term> {
@@ -1286,6 +1398,20 @@ impl<'e> Checker<'e> {
         Ok(t)
     }
 
+    /// The same for a theorem. Two proofs of one statement are equal anyway, so this is only
+    /// for a recursor that takes one apart.
+    fn open_proof(&mut self, t: &Term) -> Res<Option<Term>> {
+        let (head, args) = t.spine();
+        let Node::Const(name, levels) = head.node() else { return Ok(None) };
+        let Some(d) = self.env.get(name).filter(|d| d.kind == Kind::Theorem) else { return Ok(None) };
+        self.tick()?;
+        let Some(proof) = &d.proof else {
+            self.closed.insert(name.clone());
+            return Ok(None);
+        };
+        Ok(Some(self.with_levels(proof, &d.levels, levels)?.apps(args)))
+    }
+
     /// If a definition is at the head: its age, and the term with it opened.
     fn unfold(&mut self, t: &Term) -> Res<Option<(usize, Term)>> {
         self.tick()?;
@@ -1336,6 +1462,13 @@ impl<'e> Checker<'e> {
         }
         if !self.remembers(a) || !self.remembers(b) {
             return self.compare_anew(a, b);
+        }
+        // The same question often comes up at many depths. It is asked where all that it is
+        // about is there, and nothing else, so that it is the same question each time.
+        let by = a.lowest().min(b.lowest());
+        if by > 0 && by < LAST_BIT {
+            let (a, b) = (self.outer(a, by)?, self.outer(b, by)?);
+            return self.outside(by, |c| c.compare(&a, &b));
         }
         let ((p, i), (q, j)) = (self.place(a), self.place(b));
         let key = if p < q { (p, q, i.max(j)) } else { (q, p, i.max(j)) };

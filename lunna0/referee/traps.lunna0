@@ -25,3 +25,26 @@ theorem another_number : Same (Nat.succ 2) (Nat.succ 0) :=
 theorem another_type : (P Q : Prop) -> Q -> P :=
   fun (P Q : Prop) (q : Q) =>
     (fun (seen : P -> P) (f : Q -> P) => f q) (fun (x : P) => (fun (y : P) => y) x) (fun (x : Q) => (fun (y : P) => y) x)
+
+-- A question that is not about the nearest variables is asked outside of them. Both sides
+-- have to go out by the same number of steps, or x and y would look the same there.
+theorem two_sides : (x y z : Nat) -> Same x 0 -> Same y 0 :=
+  fun (x y z : Nat) (h : Same x 0) => h
+
+-- Outside of y, the nearest variable is x, which stands for 0. Inside it is y.
+theorem inside : (y : Nat) -> Same (Nat.succ y) (Nat.succ 0) :=
+  let x : Nat := 0;
+  fun (y : Nat) =>
+    (fun (seen : Same (Nat.succ x) (Nat.succ 0)) (h : Same (Nat.succ y) (Nat.succ 0)) => h)
+      (Same.mk (Nat.succ 0)) (Same.mk (Nat.succ 0))
+
+-- One statement goes out by one step, since y is in the other side, and then by two. If it
+-- was taken for the same both times, w would be in the place of x.
+theorem one_step_or_two : (x : Nat) -> Same (Nat.succ x) (Nat.succ 0) :=
+  let w : Nat := 0;
+  fun (x : Nat) =>
+    let y : Nat := 0;
+    (fun (z : Nat) =>
+      (fun (seen : Same (Nat.succ x) (Nat.succ 0) -> True) (h : Same (Nat.succ x) (Nat.succ 0)) => h)
+        (fun (p : Same (Nat.succ x) (Nat.succ y)) => True.intro) (Same.mk (Nat.succ 0)))
+      0

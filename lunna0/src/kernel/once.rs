@@ -10,13 +10,33 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
-/// More terms than this are not kept.
-const MOST: usize = 1 << 19;
+/// With so many terms, it is time to drop those that are in no other use.
+const MANY: usize = 1 << 19;
+/// More terms than this in use at once, and the kernel gives up. That is a few gigabytes.
+const TOO_MANY: usize = 1 << 25;
 /// Levels that are larger are not compared here.
 const LARGE_LEVEL: u64 = 100;
 
 thread_local! {
-    static TERMS: RefCell<Known<u64, Term>> = RefCell::default();
+    static TERMS: RefCell<Terms> = RefCell::default();
+}
+
+#[derive(Default)]
+struct Terms {
+    all: Known<u64, Term>,
+    /// How many were still in use when they were looked through last.
+    in_use: usize,
+}
+
+impl Terms {
+    /// A term that is in use has to stay. If it was built again, it would have another
+    /// address, and all that is known about it would have to be found out again.
+    fn make_room(&mut self) {
+        if self.all.len() >= MANY.max(2 * self.in_use) {
+            self.all.retain(|_, t| Rc::strong_count(&t.0) > 1);
+            self.in_use = self.all.len();
+        }
+    }
 }
 
 /// A quick way to find what belongs to an address. For names, which others choose, the
@@ -44,12 +64,12 @@ impl Hasher for Quick {
     }
 }
 
-fn mix(a: u64, b: u64) -> u64 {
+pub(super) fn mix(a: u64, b: u64) -> u64 {
     let x = (a.rotate_left(23) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x ^ (x >> 29)
 }
 
-fn mix_text(start: u64, text: &str) -> u64 {
+pub(super) fn mix_text(start: u64, text: &str) -> u64 {
     let word = |b: &[u8]| b.iter().fold(0, |n, b| n << 8 | *b as u64);
     text.as_bytes().chunks(8).fold(mix(start, text.len() as u64), |n, b| mix(n, word(b)))
 }
@@ -60,8 +80,8 @@ pub(super) fn mark(node: &Node) -> u64 {
     let of = |t: &Term| t.0.mark;
     match node {
         Node::Var(i) => mix(1, *i as u64),
-        Node::Sort(l) => mix(2, l.size()),
-        Node::Const(c, ls) => ls.iter().fold(mix_text(3, c), |n, l| mix(n, l.size())),
+        Node::Sort(l) => mix(2, l.mark()),
+        Node::Const(c, ls) => ls.iter().fold(mix_text(3, c), |n, l| mix(n, l.mark())),
         Node::App(f, a) => mix(mix(4, of(f)), of(a)),
         Node::Lam(x, a, b) => mix(mix(mix_text(5, x), of(a)), of(b)),
         Node::Pi(x, a, b) => mix(mix(mix_text(6, x), of(a)), of(b)),
@@ -107,15 +127,13 @@ pub(super) fn once(new: Cell) -> Term {
         return Term(Rc::new(new));
     }
     TERMS.with_borrow_mut(|terms| {
-        if terms.len() >= MOST {
-            terms.clear();
-        }
-        match terms.get(&new.mark) {
+        terms.make_room();
+        match terms.all.get(&new.mark) {
             Some(old) if same(old.node(), &new.node) => old.clone(),
             _ => {
                 let mark = new.mark;
                 let new = Term(Rc::new(new));
-                terms.insert(mark, new.clone());
+                terms.all.insert(mark, new.clone());
                 new
             }
         }
@@ -129,9 +147,14 @@ pub(super) fn again(t: &Term) -> Term {
         return t.clone();
     }
     TERMS.with_borrow_mut(|terms| {
-        let old = terms.entry(t.0.mark).or_insert_with(|| t.clone());
+        let old = terms.all.entry(t.0.mark).or_insert_with(|| t.clone());
         if same(old.node(), t.node()) { old.clone() } else { t.clone() }
     })
+}
+
+/// Are more terms in use than there is room for?
+pub(super) fn too_many() -> bool {
+    TERMS.with_borrow(|terms| terms.in_use > TOO_MANY)
 }
 
 /// Starts from nothing, so that what comes next doesn't depend on what was before.

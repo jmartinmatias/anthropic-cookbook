@@ -160,3 +160,9 @@ def apply {u, v} {A : Sort u} {B : Sort v} (q : Quot (@alike A B)) (x : A) : B :
   Quot.lift (fun f => f x) (fun f g h => h x) q
 theorem same_results {u, v} {A : Sort u} {B : Sort v} (f g : A -> B) (h : alike f g) : Eq f g :=
   congr apply (Quot.sound alike h)
+
+-- A recursor may make data from a proof of `And`, and what it gives depends on the form of
+-- the proof. So here a theorem is opened, which happens nowhere else.
+theorem both : And (Eq 2 2) True := And.intro Eq.refl True.intro
+def from_both (h : And (Eq 2 2) True) : Nat := And.rec (Eq 2 2) True (fun _ => Nat) (fun a b => 7) h
+theorem both_gives_seven : Eq (from_both both) 7 := Eq.refl

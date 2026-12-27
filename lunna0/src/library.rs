@@ -185,6 +185,8 @@ pub enum What {
 /// A module that was read, but not checked.
 pub struct Module {
     memory: Memory,
+    /// Its own name, if a loader reads it.
+    called: Rc<str>,
     pub imports: Vec<Rc<str>>,
     pub names: Vec<Rc<str>>,
     places: HashMap<Rc<str>, Place>,
@@ -203,6 +205,7 @@ impl Module {
             memory,
             imports: vec![],
             names: vec![],
+            called: "".into(),
             places: HashMap::new(),
             known_names: Known::default(),
             levels: Known::default(),
@@ -218,8 +221,10 @@ impl Module {
         for c in m.memory.array(m.memory.field(root, 2)?)? {
             let name = m.memory.field(m.base(c)?, 0)?;
             let name = m.name(name)?;
-            m.names.push(name.clone());
-            m.places.insert(name, c);
+            if m.places.insert(name.clone(), c).is_some() {
+                return Err(format!("`{name}` is there twice"));
+            }
+            m.names.push(name);
         }
         Ok(m)
     }
@@ -482,6 +487,8 @@ pub struct Loader {
     pub steps: u64,
     /// Modules that were read, or that are being read.
     done: HashSet<Rc<str>>,
+    /// The module that each theorem is from.
+    home: HashMap<Rc<str>, Rc<str>>,
     /// How many names wait for the one that is taken now.
     waiting: u32,
 }
@@ -489,7 +496,9 @@ pub struct Loader {
 impl Loader {
     pub fn new(folders: Vec<PathBuf>) -> Loader {
         let ways = WAYS.split("-- after ").skip(1).filter_map(|part| part.split_once('\n')).collect();
-        Loader { engine: Engine::default(), ways, folders, budget: BUDGET, axioms: vec![], fates: HashMap::new(), steps: 0, done: HashSet::new(), waiting: 0 }
+        let mut engine = Engine::default();
+        engine.env.forgets_proofs = true;
+        Loader { engine, ways, folders, budget: BUDGET, axioms: vec![], fates: HashMap::new(), steps: 0, done: HashSet::new(), home: HashMap::new(), waiting: 0 }
     }
 
     /// The axioms that an admitted name rests on.
@@ -521,7 +530,13 @@ impl Loader {
             self.load(&i, tell)?;
         }
         let mut m = Module::open(&path)?;
-        for name in m.names.clone() {
+        m.called = module.into();
+        let (again, new): (Vec<_>, Vec<_>) = m.names.iter().cloned().partition(|n| self.fates.contains_key(n));
+        for name in again {
+            let fate = self.take_again(&mut m, &name)?;
+            self.fates.insert(name, fate);
+        }
+        for name in new {
             self.take(&mut m, &name)?;
         }
         tell(self, module, &m.names);
@@ -577,21 +592,25 @@ impl Loader {
             match self.missing(m, &needs)? {
                 Some(missing) => Fate::Blocked(missing),
                 None => {
-                    // What it needs was checked in between.
-                    m.start_anew();
-                    let ty = m.term(e.ty)?;
-                    let value = value.map(|v| m.term(v)).transpose()?;
-                    let done = match e.what {
-                        What::Quotient if self.engine.env.get("Quot").is_some() => Ok(0),
-                        What::Quotient => self.engine.env.add_quotient("Quot", "Eq", self.budget).map(|a| a.steps),
-                        _ => {
-                            let kind = match e.what {
-                                What::Def(_) => Kind::Def,
-                                What::Theorem(_) => Kind::Theorem,
-                                What::Opaque(_) => Kind::Opaque,
-                                _ => Kind::Axiom,
-                            };
-                            self.engine.env.add(name, kind, &e.levels, &ty, value.as_ref(), self.budget)
+                    let kind = match e.what {
+                        What::Def(_) => Kind::Def,
+                        What::Theorem(_) => Kind::Theorem,
+                        What::Opaque(_) => Kind::Opaque,
+                        _ => Kind::Axiom,
+                    };
+                    let done = loop {
+                        // What it needs was checked in between.
+                        m.start_anew();
+                        let ty = m.term(e.ty)?;
+                        let value = value.map(|v| m.term(v)).transpose()?;
+                        let done = match e.what {
+                            What::Quotient if self.engine.env.get("Quot").is_some() => Ok(0),
+                            What::Quotient => self.engine.env.add_quotient("Quot", "Eq", self.budget).map(|a| a.steps),
+                            _ => self.engine.env.add(name, kind, &e.levels, &ty, value.as_ref(), self.budget),
+                        };
+                        match done {
+                            Err(Failure::Rejected(r)) if self.fetch(&r.closed)? => {}
+                            done => break done,
                         }
                     };
                     match self.fate(done) {
@@ -604,6 +623,9 @@ impl Loader {
         self.waiting -= 1;
         if fate == Fate::Admitted && matches!(e.what, What::Axiom) {
             self.axioms.push(name.clone());
+        }
+        if fate == Fate::Admitted && matches!(e.what, What::Theorem(_)) {
+            self.home.insert(name.clone(), m.called.clone());
         }
         // What a recursor is to prove can't be guessed, so nothing is left out there.
         if fate == Fate::Admitted && !matches!(e.what, What::Recursor(_)) {
@@ -628,6 +650,25 @@ impl Loader {
         Ok(())
     }
 
+    /// Brings back the proofs of theorems that the kernel had to open. Says if there is one
+    /// more than before, since then it is worth another try.
+    fn fetch(&mut self, theorems: &[Rc<str>]) -> Read<bool> {
+        let mut more = false;
+        for name in theorems {
+            // One that didn't help the first time won't help again.
+            let Some(home) = self.home.remove(name) else { continue };
+            let path = find(&self.folders, &home).ok_or(format!("the module `{home}` is gone"))?;
+            let mut m = Module::open(&path)?;
+            m.start_anew();
+            let Some(Entry { levels, what: What::Theorem(proof), .. }) = m.entry(name)? else {
+                return Err(format!("the file of `{home}` has changed"));
+            };
+            let proof = m.term(proof)?;
+            more |= self.engine.env.keep_proof(name, &levels, &proof, self.budget).is_ok();
+        }
+        Ok(more)
+    }
+
     /// The kernel made this one by itself, along with something else. So the file only has to
     /// say the same about it.
     fn compare(&mut self, m: &mut Module, name: &str, e: &Entry) -> Read<Fate> {
@@ -638,6 +679,32 @@ impl Loader {
         m.start_anew();
         let same = self.engine.env.check_says(name, &e.levels, &m.term(e.ty)?, self.budget);
         Ok(self.fate(same))
+    }
+
+    /// Another module has brought a name before. It counts for both, so they have to agree.
+    fn take_again(&mut self, m: &mut Module, name: &str) -> Read<Fate> {
+        let (before, Some(e)) = (self.fates[name].clone(), m.entry(name)?) else {
+            return Err(format!("`{name}` is missing"));
+        };
+        match e.what {
+            _ if before == Fate::Skipped && !matches!(e.what, What::Unsafe) => Ok(Fate::Refused("name-taken")),
+            What::Unsafe => Ok(before),
+            _ if before != Fate::Admitted => Ok(before),
+            What::Def(value) => {
+                let same = self.compare(m, name, &e)?;
+                let needs = m.names_in(vec![value])?;
+                if same != Fate::Admitted {
+                    return Ok(same);
+                }
+                if let Some(missing) = self.missing(m, &needs)? {
+                    return Ok(Fate::Blocked(missing));
+                }
+                let value = m.term(value)?;
+                let same = self.engine.env.check_is(name, &e.levels, &value, self.budget);
+                Ok(self.fate(same))
+            }
+            _ => self.compare(m, name, &e),
+        }
     }
 
     fn take_data(&mut self, m: &mut Module, all: &[Rc<str>]) -> Read<()> {
@@ -687,5 +754,66 @@ impl Loader {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::DEFAULT_BUDGET;
+    use crate::kernel::{Level, Node};
+
+    const BOTH: &str = "theorem two_facts : And True True := And.intro True.intro True.intro\n\
+        theorem same : And True True := two_facts\n\
+        axiom given : And True True\n\
+        def from (h : And True True) : Nat := And.rec True True (fun _ => Nat) (fun a b => 7) h\n\
+        def seven : Nat := 7\n\
+        def opened : Nat := from two_facts\n";
+
+    /// A large library goes without the proofs. One that is brought back later has to be a proof
+    /// of the same, and must not rest on more than the theorem is known to rest on.
+    #[test]
+    fn a_proof_that_is_brought_back_is_checked_again() {
+        std::thread::Builder::new().stack_size(1 << 30).spawn(|| {
+            let mut e = Engine::default();
+            fn read(e: &mut Engine, text: &str) -> Vec<crate::json::Json> {
+                let input = |text: String| obj([("op", "declare".into()), ("source", text.into()), ("budget", DEFAULT_BUDGET.into())]);
+                syntax::split(text).into_iter().map(|(_, text)| e.apply(&input(text)).unwrap()).collect()
+            }
+            read(&mut e, include_str!("../referee/start.lunna0"));
+            e.env.forgets_proofs = true;
+            assert!(read(&mut e, BOTH).iter().all(|r| r.str("verdict") == Some("admitted")));
+            let name = |n: &str, ls: &[Level]| Term::new(Node::Const(n.into(), ls.into()));
+            let of = |f: Term, args: &[Term]| args.iter().fold(f, |f, a| Term::app(f, a.clone()));
+            let c = |n: &str| name(n, &[]);
+            let one = [Level::num(1)];
+            let ty = of(name("Eq", &one), &[c("Nat"), c("opened"), c("seven")]);
+            let proof = of(name("Eq.refl", &one), &[c("Nat"), c("seven")]);
+            let add = |e: &mut Engine| match e.env.add("t", Kind::Theorem, &[], &ty, Some(&proof), DEFAULT_BUDGET) {
+                Err(Failure::Rejected(r)) => r.closed.iter().map(|n| n.to_string()).collect(),
+                r => vec![r.is_ok().to_string()],
+            };
+            assert_eq!(add(&mut e), ["two_facts"]);
+
+            let keep = |e: &mut Engine, theorem: &str, proof: &Term| match e.env.keep_proof(theorem, &[], proof, DEFAULT_BUDGET) {
+                Ok(_) => "kept",
+                Err(Failure::Rejected(r)) => r.code,
+                Err(_) => "other",
+            };
+            let yes = c("True.intro");
+            let good = of(c("And.intro"), &[c("True"), c("True"), yes.clone(), yes.clone()]);
+            assert_eq!(keep(&mut e, "two_facts", &yes), "type-mismatch");
+            assert_eq!(keep(&mut e, "two_facts", &c("nowhere")), "unknown-name");
+            // An axiom, something newer, and the theorem itself.
+            assert_eq!(keep(&mut e, "two_facts", &c("given")), "another-proof");
+            assert_eq!(keep(&mut e, "two_facts", &c("same")), "another-proof");
+            assert_eq!(keep(&mut e, "two_facts", &c("two_facts")), "another-proof");
+            assert_eq!(keep(&mut e, "given", &good), "malformed-declaration");
+            assert_eq!(keep(&mut e, "seven", &c("seven")), "malformed-declaration");
+            assert_eq!(add(&mut e), ["two_facts"]);
+
+            assert_eq!(keep(&mut e, "two_facts", &good), "kept");
+            assert_eq!(add(&mut e), ["true"]);
+        }).unwrap().join().unwrap();
     }
 }
