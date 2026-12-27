@@ -231,6 +231,7 @@ pub enum Kind {
     Recursor,
 }
 
+#[derive(Clone)]
 pub struct Decl {
     pub kind: Kind,
     /// Its level parameters.
@@ -340,7 +341,7 @@ pub enum Failure {
     Unreadable,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Env {
     decls: HashMap<Rc<str>, Decl>,
     /// How many were ever admitted, so that ages stay distinct.
@@ -537,6 +538,11 @@ impl Env {
 // -------------------------------------------------------------- checker
 
 impl Decl {
+    /// What was admitted later has a higher one.
+    pub fn age(&self) -> usize {
+        self.order
+    }
+
     /// The operation that the kernel computes at once for this definition.
     pub fn fast(&self) -> Option<&'static str> {
         self.role.as_ref().and_then(number::Role::operation)

@@ -8,11 +8,15 @@
    Names get a prefix, as Lean's kernel treats some specially. `Nat` keeps its name,
    for the numbers, as do `Eq` and `Quot`, for the quotient, those that a text in quotes
    is made of, and `big.add` and its like become the operations that Lean's
-   kernel computes fast. So `add` is counted out by Lean, and `big.add` is not. -/
+   kernel computes fast. So `add` is counted out by Lean, and `big.add` is not.
+
+   `import NAME MODULE` is a fact of Lean's own library. Lean reads it by itself, from the
+   folders in LEAN_PATH, and judges what was built on it. -/
 import Lean
 open Lean
 
-abbrev P := StateT (List String) (Except String)
+/-- Knows which names come from a library that was imported. -/
+abbrev P := ReaderT (Name → Bool) (StateT (List String) (Except String))
 
 def word : P String := do
   match ← get with
@@ -35,7 +39,7 @@ def name : P Name := do
   | "big.sub" => return `Nat.sub
   | "big.div" => return `Nat.div
   | "big.rest" => return `Nat.mod
-  | w => return if kept.contains (w.takeWhile (· != '.')).toString then w.toName else `Lunna ++ w.toName
+  | w => return if kept.contains (w.takeWhile (· != '.')).toString || (← read) w.toName then w.toName else `Lunna ++ w.toName
 
 def many (n : Nat) (p : P α) : P (List α) := (List.range n).mapM fun _ => p
 
@@ -202,17 +206,29 @@ def reason : Kernel.Exception → String
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "Referee.lean FILE"; return 2
-  let mut env ← mkEmptyEnvironment
+  let lines ← IO.FS.lines path
+  let imports := lines.toList.filterMap fun l => match l.splitOn " " with
+    | ["import", name, module] => some (name.toName, module.toName)
+    | _ => none
+  if let some home := (← IO.appDir).parent then initSearchPath home
+  let library ← if imports.isEmpty then mkEmptyEnvironment else
+    importModules ((imports.map fun i => { module := i.2 : Import }).toArray) {} 0
+  let has (n : Name) := library.contains n
+  let mut env := library
   let mut (both, neither, alarms, unsure, laws, skipped) := (0, 0, 0, 0, 0, 0)
   -- Data types that Lean only takes for numbers, so what uses them can't be compared.
   let mut absent : NameSet := {}
   let mut gaps : Std.HashMap String (Nat × String) := {}
-  for line in (← IO.FS.lines path) do
+  for line in lines do
     let words := (line.splitOn " ").filter (· != "")
     let some first := words.head? | continue
+    if let ["import", name, module] := words then
+      if has name.toName then both := both + 1
+      else alarms := alarms + 1; IO.println s!"ALARM Lean has no {name} in {module}"
+      continue
     let marked := first == "yes" || first.startsWith "no:"
     let lunna := if marked then first else "yes"
-    let item ← match (item.run (if marked then words.tail else words)) with
+    let item ← match ((item.run has).run (if marked then words.tail else words)) with
       | .ok (i, []) => pure i
       | .ok (_, rest) => IO.eprintln s!"words left over: {rest.take 5} in {line}"; return 2
       | .error e => IO.eprintln s!"{e} in {line}"; return 2

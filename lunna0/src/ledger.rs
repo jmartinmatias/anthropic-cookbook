@@ -6,6 +6,7 @@ use crate::json::{Json, obj};
 use crate::sha256;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 
 pub struct Ledger {
     file: File,
@@ -14,8 +15,13 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Opens and replays. Holds a lock until dropped, so agents can share a file.
     pub fn open(path: &str, create: bool) -> Result<Ledger, String> {
+        Ledger::open_with(path, create, &[])
+    }
+
+    /// Opens and replays. Holds a lock until dropped, so agents can share a file. `library` is
+    /// where the modules are that it has imported from.
+    pub fn open_with(path: &str, create: bool, library: &[PathBuf]) -> Result<Ledger, String> {
         let io = |e| format!("{path}: {e}");
         let mut file =
             OpenOptions::new().read(true).append(true).create(create).open(path).map_err(io)?;
@@ -26,6 +32,7 @@ impl Ledger {
             return Err(format!("{path}: the last record is cut off"));
         }
         let mut ledger = Ledger { file, engine: Engine::default(), hashes: vec![] };
+        ledger.engine.shelf.folders = library.to_vec();
         for (i, line) in text.lines().enumerate() {
             ledger.replay(line).map_err(|e| format!("{path}, record {}: {e}", i + 1))?;
         }

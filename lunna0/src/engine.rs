@@ -4,6 +4,7 @@
 use crate::export;
 use crate::json::{Json, obj};
 use crate::kernel::{Added, Context, DataDecl, Env, Failure, Gap, Kind, Local, Node, Path, SHOWN_GOALS, Term};
+use crate::shelf::{Imported, Obstacle, Shelf};
 use crate::signature;
 use crate::syntax::{self, Known, LeftOut, Parsed, Reader, SyntaxError};
 use std::collections::BTreeMap;
@@ -14,10 +15,12 @@ pub const DEFAULT_BUDGET: u64 = 1_000_000;
 pub const MAX_BUDGET: u64 = 1_000_000;
 const LOG_TAIL: usize = 4_000;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Engine {
     pub(crate) env: Env,
-    sealed: bool,
+    /// What was read from a library.
+    pub shelf: Shelf,
+    pub(crate) sealed: bool,
     /// The hash of the seal's record, set by the ledger. Signatures name it, so
     /// they count under this policy only.
     pub(crate) policy: String,
@@ -33,7 +36,7 @@ pub struct Engine {
     tried: BTreeMap<String, (u64, u64)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Name {
     goal: Option<(Vec<Rc<str>>, Term)>,
     evidence: Option<Evidence>,
@@ -45,6 +48,7 @@ struct Name {
     last_failure: Option<(u64, String)>,
 }
 
+#[derive(Clone)]
 struct Evidence {
     ty: Term,
     /// What establishes it: a passing run, or the signature of a key's holder.
@@ -63,6 +67,7 @@ struct Evidence {
     last_run: Option<Json>,
 }
 
+#[derive(Clone)]
 enum Source {
     Command(String),
     Key(String),
@@ -163,17 +168,17 @@ impl Engine {
 
     /// Everything in force, for another checker. See `export.rs`.
     pub fn export(&self) -> Result<Vec<String>, String> {
-        let mut all: Vec<_> = self
-            .names
-            .values()
-            .filter_map(|n| n.admitted.as_ref())
-            .collect();
-        all.sort();
+        let mut all: Vec<_> = self.names.iter().filter_map(|(name, n)| Some((name, n.admitted.as_ref()?))).collect();
+        // One record may bring several, so this goes by when the kernel took them in.
+        all.sort_by_key(|(name, _)| self.env.get(name).map(|d| d.age()));
         let line = |source: &str| -> Option<String> {
             let mut p = syntax::parse(source).ok()?;
             let known = |n: &str| self.known(n);
             if let Some((eq, _)) = p.equality() {
                 return export::quotient(&self.env, &p.name, eq);
+            }
+            if p.module.is_some() {
+                return Some(format!("import {} {}", p.name, self.shelf.module_of(&p.name)?.called));
             }
             if p.keyword == "data" {
                 let types = p.resolve_data(&known).ok()?;
@@ -189,7 +194,7 @@ impl Engine {
             Some(export::declaration(word, &p.name, &p.levels, &ty, value.as_ref()))
         };
         all.iter()
-            .map(|(record, source)| line(source).ok_or(format!("record {record} can't be exported")))
+            .map(|(_, (record, source))| line(source).ok_or(format!("record {record} can't be exported")))
             .collect()
     }
 
@@ -220,7 +225,8 @@ impl Engine {
                 if budget < 1 || budget as u64 > MAX_BUDGET {
                     return Err(format!("the budget must be from 1 to {MAX_BUDGET}"));
                 }
-                Ok(self.declare(need("source")?, budget as u64, &hashes(input, "files")))
+                let key = if input.get("modules").is_some() { "modules" } else { "files" };
+                self.declare(need("source")?, budget as u64, &hashes(input, key))
             }
             "run" => {
                 let exit = input.num("exit").ok_or("the input has no `exit`")?;
@@ -368,7 +374,7 @@ impl Engine {
 
     // ---- declarations
 
-    fn declare(&mut self, source: &str, budget: u64, files: &[(String, String)]) -> Json {
+    pub(crate) fn declare(&mut self, source: &str, budget: u64, files: &[(String, String)]) -> Result<Json, String> {
         let repeat = self.tried.get(source).filter(|(g, _)| *g == self.generation).map(|t| t.1);
         let parsed = syntax::parse(source);
         let name = match &parsed {
@@ -377,16 +383,17 @@ impl Engine {
         };
         let mut result = match parsed {
             Err(e) => self.syntax_error(&name, e),
+            Ok(Parsed { module: Some(module), .. }) => self.judge_import(&name, &module, source, files)?,
             Ok(mut p) => self.judge(&mut p, source, budget, files).unwrap_or_else(|failure| failure),
         };
         let v = result.str("verdict").unwrap_or("").to_string();
         if matches!(v.as_str(), "admitted" | "declared") {
             self.generation += 1;
-            return result;
+            return Ok(result);
         }
         if let Some(first) = repeat {
             result = result.with("repeat_of", first);
-        } else if result.str("code") != Some("pinned-file-missing") {
+        } else if !matches!(result.str("code"), Some("pinned-file-missing" | "module-missing")) {
             self.tried.insert(source.into(), (self.generation, self.seq));
         }
         if !name.is_empty() {
@@ -394,7 +401,48 @@ impl Engine {
             n.failures += 1;
             n.last_failure = Some((self.seq, result.str("code").unwrap_or(&v).into()));
         }
-        result
+        Ok(result)
+    }
+
+    /// Something in force has this name, or something declared.
+    pub(crate) fn is_taken(&self, name: &str) -> bool {
+        let own = |n: &Name| n.admitted.is_some() || n.declared.is_some();
+        self.names.get(name).is_some_and(own) || self.env.get(name).is_some() && !self.shelf.fates.contains_key(name)
+    }
+
+    fn judge_import(&mut self, name: &str, module: &str, source: &str, modules: &[(String, String)]) -> Result<Json, String> {
+        if let Some((missing, _)) = modules.iter().find(|(_, hash)| hash.is_empty()) {
+            return Ok(refuse(name, "module-missing", format!("there is no module `{missing}`"), "Check its name, and say where the library is, with `--library FOLDERS` or in the variable LUNNA_LIBRARY."));
+        }
+        if self.is_taken(name) {
+            return Ok(refuse(name, "name-taken", format!("`{name}` is already declared"), "Choose another name. Records are never replaced."));
+        }
+        let obstacle = match self.import(name, modules)? {
+            Ok(Imported { new, steps }) => {
+                self.names.entry(name.into()).or_default().admitted = Some((self.seq, source.into()));
+                let d = self.env.get(name).unwrap();
+                return Ok(verdict("admitted", name)
+                    .with("kind", "import")
+                    .with("statement", self.statement(name, &d.ty))
+                    .with("checked", new as u64)
+                    .with("steps", steps)
+                    .with("rests_on", self.rests_on(name)));
+            }
+            Err(obstacle) => obstacle,
+        };
+        Ok(match obstacle {
+            Obstacle::Unknown(n) if *n == *name => refuse(name, "unknown-name", format!("neither `{module}` nor what it imports has a `{name}`"), "Look for it with `lunna find MODULE WORD...`."),
+            Obstacle::Unknown(n) => refuse(name, "unknown-name", format!("it needs `{n}`, which is in none of the modules"), "The files don't belong together. Take all of them from one version of the library."),
+            Obstacle::Unsafe(n) => refuse(name, "unsafe", format!("`{n}` is marked as unsafe in the library: it may break the rules of the logic"), "Use another fact."),
+            Obstacle::Sealed => refuse(name, "sealed", "the policy is sealed, so no new axiom can be added", "Find a fact that rests on less, or ask the policy's owner."),
+            Obstacle::Taken(n) => refuse(name, "name-taken", format!("it needs the library's `{n}`, and this ledger has a `{n}` of its own"), "Import first and declare after that, or give your own another name."),
+            Obstacle::Axioms(all) => {
+                let lines: Vec<Json> = all.iter().map(|(a, m)| format!("import {a} from {m}").into()).collect();
+                let next = if self.sealed { "Find a fact that rests on less, or ask the policy's owner." } else { "If you want to take them on trust, say so: put these lines first." };
+                refuse(name, "axiom-needed", "it rests on axioms that this ledger has not taken on", next).with("axioms", lines)
+            }
+            Obstacle::Refused(n, code) => refuse(name, code, format!("the kernel refuses `{n}`, which is part of it"), "Use another fact."),
+        })
     }
 
     fn judge(
@@ -598,7 +646,7 @@ impl Engine {
         let Some(n) = self.names.get(missing) else {
             let next = match syntax::elsewhere(missing) {
                 Some(step) => format!("If this is meant as a step of a proof: here, that is `{step}`."),
-                None => "Check the spelling, or declare it earlier in the file.".into(),
+                None => "Check the spelling, declare it earlier in the file, or import it. `lunna find MODULE WORD...` looks for it in a library.".into(),
             };
             return at(refuse(name, "unknown-name", e.message, &next));
         };

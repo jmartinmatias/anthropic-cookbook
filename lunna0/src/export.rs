@@ -10,6 +10,7 @@
 //!          def|theorem name count level-name* type value
 //!          data name count level-name* params count type* [recursors]
 //!          quotient name 0 equality count (name count level-name* type)*
+//!          import name module (a fact of Lean's library, which Lean has by itself)
 //!   type       name type count (name type)*, where the last are its constructors
 //!   recursors  count level-name* count (name type count (constructor fields rule)*)*
 use crate::kernel::{DataDecl, DataType, Env, Level, Node, Shape, Term};

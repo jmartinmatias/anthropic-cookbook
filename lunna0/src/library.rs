@@ -8,12 +8,13 @@
 //! kernel checks all of it. But a file may be broken, so every address is looked at before
 //! it is used, and an object can only refer to earlier ones, or this might never end.
 use crate::engine::{Engine, MAX_BUDGET};
-use crate::json::obj;
 use crate::kernel::{DataDecl, DataType, Failure, Kind, Known, Level, Node, Number, Term, forget};
+use crate::sha256;
 use crate::syntax::{self, LeftOut};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 const WAYS: &str = include_str!("../library/lean.lunna0");
 
@@ -39,13 +40,13 @@ const STRING: u8 = 249;
 const LARGE_NUMBER: u8 = 250;
 
 /// One module: a file, or up to three that refer to each other.
-struct Memory {
+pub struct Memory {
     /// The address that a file starts at, and its bytes.
     files: Vec<(u64, Vec<u8>)>,
 }
 
 impl Memory {
-    fn open(path: &Path) -> Read<Memory> {
+    pub fn open(path: &Path) -> Read<Memory> {
         let mut files = vec![];
         for end in ["olean", "olean.server", "olean.private"] {
             let path = path.with_extension(end);
@@ -63,6 +64,12 @@ impl Memory {
             files.push((start, bytes));
         }
         Ok(Memory { files })
+    }
+
+    /// Of its file. If there are several, that of the list of their hashes, one in a line.
+    pub fn sha256(&self) -> String {
+        let all: Vec<String> = self.files.iter().map(|(_, bytes)| sha256::hex(bytes)).collect();
+        if let [one] = &all[..] { one.clone() } else { sha256::hex((all.join("\n") + "\n").as_bytes()) }
     }
 
     /// The outermost object of the last file, which has everything.
@@ -183,13 +190,18 @@ pub enum What {
 }
 
 /// A module that was read, but not checked.
-pub struct Module {
-    memory: Memory,
-    /// Its own name, if a loader reads it.
-    called: Rc<str>,
+pub struct Contents {
+    pub memory: Memory,
+    /// The name of the module.
+    pub called: Rc<str>,
     pub imports: Vec<Rc<str>>,
     pub names: Vec<Rc<str>>,
     places: HashMap<Rc<str>, Place>,
+}
+
+/// Makes terms of what is in a module.
+pub struct Module {
+    pub file: Rc<Contents>,
     // Files share parts, and so should what is made of them.
     known_names: Known<Place, Rc<str>>,
     levels: Known<Place, Level>,
@@ -199,39 +211,41 @@ pub struct Module {
 }
 
 impl Module {
-    pub fn open(path: &Path) -> Read<Module> {
-        let memory = Memory::open(path)?;
-        let mut m = Module {
-            memory,
-            imports: vec![],
-            names: vec![],
-            called: "".into(),
-            places: HashMap::new(),
-            known_names: Known::default(),
-            levels: Known::default(),
-            terms: Known::default(),
-            depth: 0,
-        };
-        let root = m.memory.root()?;
-        for i in m.memory.array(m.memory.field(root, 0)?)? {
-            let name = m.memory.field(i, 0)?;
+    pub fn of(file: Rc<Contents>) -> Module {
+        Module { file, known_names: Known::default(), levels: Known::default(), terms: Known::default(), depth: 0 }
+    }
+
+    /// `called` is the name of the module.
+    pub fn open(path: &Path, called: &str) -> Read<Module> {
+        Module::new(Memory::open(path)?, called)
+    }
+
+    pub fn new(memory: Memory, called: &str) -> Read<Module> {
+        let (mut imports, mut names, mut places) = (vec![], vec![], HashMap::new());
+        let file = Contents { memory, called: called.into(), imports: vec![], names: vec![], places: HashMap::new() };
+        let mut m = Module::of(Rc::new(file));
+        let root = m.file.memory.root()?;
+        for i in m.file.memory.array(m.file.memory.field(root, 0)?)? {
+            let name = m.file.memory.field(i, 0)?;
             let name = m.name(name)?;
-            m.imports.push(name);
+            imports.push(name);
         }
-        for c in m.memory.array(m.memory.field(root, 2)?)? {
-            let name = m.memory.field(m.base(c)?, 0)?;
+        for c in m.file.memory.array(m.file.memory.field(root, 2)?)? {
+            let name = m.file.memory.field(m.base(c)?, 0)?;
             let name = m.name(name)?;
-            if m.places.insert(name.clone(), c).is_some() {
+            if places.insert(name.clone(), c).is_some() {
                 return Err(format!("`{name}` is there twice"));
             }
-            m.names.push(name);
+            names.push(name);
         }
-        Ok(m)
+        let known_names = m.known_names;
+        let file = Rc::into_inner(m.file).unwrap();
+        Ok(Module { known_names, ..Module::of(Rc::new(Contents { imports, names, places, ..file })) })
     }
 
     /// Name, levels and type of a constant: each form starts with them.
     fn base(&self, c: Place) -> Read<Place> {
-        self.memory.field(self.memory.field(c, 0)?, 0)
+        self.file.memory.field(self.file.memory.field(c, 0)?, 0)
     }
 
     fn deeper<T>(&mut self, read: impl FnOnce(&mut Module) -> Read<T>) -> Read<T> {
@@ -268,40 +282,70 @@ impl Module {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.places.contains_key(name)
+        self.file.places.contains_key(name)
     }
 
     pub fn entry(&mut self, name: &str) -> Read<Option<Entry>> {
-        let Some(c) = self.places.get(name).copied() else { return Ok(None) };
-        let (form, body) = (self.memory.form(c)?, self.memory.field(c, 0)?);
-        let base = self.memory.field(body, 0)?;
-        let levels = self.names_at(self.memory.field(base, 1)?)?;
-        let ty = self.memory.field(base, 2)?;
+        let Some(c) = self.file.places.get(name).copied() else { return Ok(None) };
+        let (form, body) = (self.file.memory.form(c)?, self.file.memory.field(c, 0)?);
+        let base = self.file.memory.field(body, 0)?;
+        let levels = self.names_at(self.file.memory.field(base, 1)?)?;
+        let ty = self.file.memory.field(base, 2)?;
         let left_out = self.left_out(ty)?;
         let is_unsafe = match form {
             // unsafe, safe, partial
-            1 => self.memory.flag(body, 0)? != 1,
-            0 | 3 | 6 => self.memory.flag(body, 0)? != 0,
-            5 | 7 => self.memory.flag(body, 1)? != 0,
+            1 => self.file.memory.flag(body, 0)? != 1,
+            0 | 3 | 6 => self.file.memory.flag(body, 0)? != 0,
+            5 | 7 => self.file.memory.flag(body, 1)? != 0,
             _ => false,
         };
         let what = match form {
             _ if is_unsafe => What::Unsafe,
             0 => What::Axiom,
             1..=3 => {
-                [What::Def, What::Theorem, What::Opaque][form as usize - 1](self.memory.field(body, 1)?)
+                [What::Def, What::Theorem, What::Opaque][form as usize - 1](self.file.memory.field(body, 1)?)
             }
             4 => What::Quotient,
             5 => What::Data {
-                all: self.names_at(self.memory.field(body, 3)?)?,
-                params: self.memory.small(self.memory.field(body, 1)?)?,
-                constructors: self.names_at(self.memory.field(body, 4)?)?,
+                all: self.names_at(self.file.memory.field(body, 3)?)?,
+                params: self.file.memory.small(self.file.memory.field(body, 1)?)?,
+                constructors: self.names_at(self.file.memory.field(body, 4)?)?,
             },
-            6 => What::Constructor(self.name(self.memory.field(body, 1)?)?),
-            7 => What::Recursor(self.names_at(self.memory.field(body, 1)?)?),
+            6 => What::Constructor(self.name(self.file.memory.field(body, 1)?)?),
+            7 => What::Recursor(self.names_at(self.file.memory.field(body, 1)?)?),
             _ => return Err(format!("`{name}` is of an unknown kind")),
         };
         Ok(Some(Entry { levels, ty, left_out, what }))
+    }
+
+    /// Its type, and what a text has to know to use the name.
+    pub fn says(&mut self, name: &str) -> Read<Option<(Term, syntax::Known)>> {
+        let Some(e) = self.entry(name)? else { return Ok(None) };
+        let left_out = if matches!(e.what, What::Recursor(_)) { LeftOut::default() } else { e.left_out };
+        Ok(Some((self.term(e.ty)?, syntax::Known { levels: e.levels.len(), left_out })))
+    }
+
+    /// What has to be there before this name, and what comes along with it. Also says if it
+    /// is an axiom. None if it is marked as unsafe.
+    pub fn needs(&mut self, name: &str) -> Read<Option<(bool, Vec<Rc<str>>)>> {
+        let Some(e) = self.entry(name)? else { return Err(format!("`{name}` is missing")) };
+        let (mut written, mut along) = (vec![e.ty], vec![]);
+        let is_axiom = matches!(e.what, What::Axiom);
+        match e.what {
+            What::Unsafe => return Ok(None),
+            What::Axiom => {}
+            What::Def(v) | What::Theorem(v) | What::Opaque(v) => written.push(v),
+            What::Quotient => along.extend(["Eq", "Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(Rc::from)),
+            What::Constructor(of) => along.push(of),
+            What::Recursor(all) => along = all,
+            What::Data { all, constructors, .. } => {
+                along.extend(all.iter().map(|t| format!("{t}.rec").into()));
+                along.extend((1..).map(|i| format!("{}.rec_{i}", all[0]).into()).take_while(|n: &Rc<str>| self.has(n)));
+                along.extend(all.into_iter().chain(constructors));
+            }
+        }
+        along.extend(self.names_in(written)?);
+        Ok(Some((is_axiom, along)))
     }
 
     /// What these terms refer to, found without building them.
@@ -311,13 +355,13 @@ impl Module {
             if seen.insert(p, ()).is_some() {
                 continue;
             }
-            let parts = match self.memory.form(p)? {
+            let parts = match self.file.memory.form(p)? {
                 5 => 0..2,
                 6 | 7 => 1..3,
                 8 => 1..4,
                 10 => 1..2,
                 11 => {
-                    all.push(self.name(self.memory.field(p, 0)?)?);
+                    all.push(self.name(self.file.memory.field(p, 0)?)?);
                     2..3
                 }
                 _ => {
@@ -326,7 +370,7 @@ impl Module {
                 }
             };
             for i in parts {
-                todo.push(self.memory.field(p, i)?);
+                todo.push(self.file.memory.field(p, i)?);
             }
         }
         let mut told = HashSet::new();
@@ -335,16 +379,16 @@ impl Module {
     }
 
     fn names_at(&mut self, list: Place) -> Read<Vec<Rc<str>>> {
-        self.memory.list(list)?.into_iter().map(|p| self.name(p)).collect()
+        self.file.memory.list(list)?.into_iter().map(|p| self.name(p)).collect()
     }
 
     /// The arguments that a type starts with, by whether Lean finds them by itself.
     fn left_out(&mut self, mut ty: Place) -> Read<LeftOut> {
         let mut all = vec![];
-        while self.memory.form(ty)? == 7 {
-            let found = self.memory.flag(ty, 8)? != 0;
-            all.push(if found { Some(self.name(self.memory.field(ty, 0)?)?) } else { None });
-            ty = self.memory.field(ty, 2)?;
+        while self.file.memory.form(ty)? == 7 {
+            let found = self.file.memory.flag(ty, 8)? != 0;
+            all.push(if found { Some(self.variable(self.file.memory.field(ty, 0)?)?) } else { None });
+            ty = self.file.memory.field(ty, 2)?;
         }
         while all.last().is_some_and(Option::is_none) {
             all.pop();
@@ -357,14 +401,14 @@ impl Module {
         if let Some(n) = self.known_names.get(&p) {
             return Ok(n.clone());
         }
-        let form = self.memory.form(p)?;
+        let form = self.file.memory.form(p)?;
         let name: Rc<str> = if form == 0 {
             "".into()
         } else {
-            let (before, last) = (self.memory.field(p, 0)?, self.memory.field(p, 1)?);
+            let (before, last) = (self.file.memory.field(p, 0)?, self.file.memory.field(p, 1)?);
             let last = match form {
-                1 => quoted(self.memory.string(last)?),
-                2 => self.memory.number(last)?.to_string(),
+                1 => quoted(self.file.memory.string(last)?),
+                2 => self.file.memory.number(last)?.to_string(),
                 _ => return Err("expected a name".into()),
             };
             let before = self.deeper(|m| m.name(before))?;
@@ -377,18 +421,24 @@ impl Module {
         Ok(name)
     }
 
+    /// Its name is only for people. Lean makes up long ones for those without a name.
+    fn variable(&mut self, p: Place) -> Read<Rc<str>> {
+        let name = self.name(p)?;
+        Ok(name.split_once("._@").map_or(name.clone(), |(short, _)| short.into()))
+    }
+
     fn level(&mut self, p: Place) -> Read<Level> {
         if let Some(l) = self.levels.get(&p) {
             return Ok(l.clone());
         }
-        let form = self.memory.form(p)?;
-        let mut part = |i| self.memory.field(p, i).and_then(|q| self.deeper(|m| m.level(q)));
+        let form = self.file.memory.form(p)?;
+        let mut part = |i| self.file.memory.field(p, i).and_then(|q| self.deeper(|m| m.level(q)));
         let level = match form {
             0 => Level::zero(),
             1 => part(0)?.succ(),
             2 => part(0)?.max(part(1)?),
             3 => part(0)?.imax(part(1)?),
-            4 => Level::param(&self.name(self.memory.field(p, 0)?)?),
+            4 => Level::param(&self.name(self.file.memory.field(p, 0)?)?),
             _ => return Err("a level is unknown".into()),
         };
         self.levels.insert(p, level.clone());
@@ -405,7 +455,7 @@ impl Module {
     }
 
     fn new_term(&mut self, p: Place) -> Read<Term> {
-        let m = &self.memory;
+        let m = &self.file.memory;
         let at = |i| m.field(p, i);
         let node = match m.form(p)? {
             0 => Node::Var(u32::try_from(m.small(at(0)?)?).map_err(|_| "a variable is too far away")?),
@@ -422,11 +472,11 @@ impl Module {
             form @ (6 | 7) => {
                 let (x, ty, body) = (at(0)?, at(1)?, at(2)?);
                 let make = if form == 6 { Node::Lam } else { Node::Pi };
-                make(self.name(x)?, self.term(ty)?, self.term(body)?)
+                make(self.variable(x)?, self.term(ty)?, self.term(body)?)
             }
             8 => {
                 let (x, ty, value, body) = (at(0)?, at(1)?, at(2)?, at(3)?);
-                Node::Let(self.name(x)?, self.term(ty)?, self.term(value)?, self.term(body)?)
+                Node::Let(self.variable(x)?, self.term(ty)?, self.term(value)?, self.term(body)?)
             }
             9 => {
                 let (form, value) = (m.form(at(0)?)?, m.field(at(0)?, 0)?);
@@ -448,11 +498,36 @@ impl Module {
     }
 }
 
-/// A part of a name. If it could be taken for a number, or for more than one part, it
-/// stands in «».
+/// A part of a name. If it could be taken for something else, such as a number or several
+/// words, it stands in «».
 fn quoted(part: &str) -> String {
-    let plain = !part.is_empty() && !part.starts_with(|c: char| c.is_ascii_digit()) && !part.contains(['.', '«', '»']);
+    let usual = |c: char| c != '.' && (syntax::is_ident(c) || matches!(c, '!' | '?'));
+    let plain = !part.starts_with(|c: char| c.is_ascii_digit() || !syntax::is_ident(c)) && part.chars().all(usual) && !part.is_empty();
     if plain { part.into() } else { format!("«{}»", part.replace('»', "»»")) }
+}
+
+/// The parts of `lean.lunna0`, each with the name that it comes after.
+static PARTS: LazyLock<Vec<(&str, &str)>> =
+    LazyLock::new(|| WAYS.split("-- after ").skip(1).filter_map(|part| part.split_once('\n')).collect());
+
+/// Our own proofs about a name of Lean's.
+pub(crate) fn proofs_after(name: &str) -> impl Iterator<Item = String> {
+    let part = PARTS.iter().find(|(after, _)| *after == name);
+    part.into_iter().flat_map(|(_, texts)| syntax::split(texts)).map(|(_, text)| text)
+}
+
+/// What may be a name in them, of something that they need.
+pub(crate) fn words_after(name: &str) -> Vec<Rc<str>> {
+    let Some((_, texts)) = PARTS.iter().find(|(after, _)| *after == name) else { return vec![] };
+    let mut told = HashSet::new();
+    let lines = texts.lines().filter(|l| !l.trim_start().starts_with("--"));
+    let words = lines.flat_map(|l| l.split(|c: char| c.is_whitespace() || "():".contains(c))).filter(|w| told.insert(*w));
+    // The others are variables and keywords, and a library may well have a `round` too.
+    let words = words.filter(|w| w.contains('.') || w.starts_with(|c: char| c.is_uppercase()));
+    // One of our own names may come in with another part.
+    let says = |text: &str, word: &str| text.lines().any(|l| l.split(' ').nth(1) == Some(word));
+    let part = |word: &str| PARTS.iter().find(|(_, text)| word.starts_with("lunna.") && says(text, word));
+    words.map(|w| part(w).map_or(w, |(after, _)| after).into()).collect()
 }
 
 /// Where a module is: `Init.Data.Nat` in `Init/Data/Nat.olean`, under one of these folders.
@@ -476,8 +551,6 @@ pub enum Fate {
 /// Gives modules to the kernel, each after the ones that it imports.
 pub struct Loader {
     pub engine: Engine,
-    /// The parts of `lean.lunna0`, by the name that they come after.
-    ways: HashMap<&'static str, &'static str>,
     pub folders: Vec<PathBuf>,
     /// The most steps for one name.
     pub budget: u64,
@@ -495,10 +568,14 @@ pub struct Loader {
 
 impl Loader {
     pub fn new(folders: Vec<PathBuf>) -> Loader {
-        let ways = WAYS.split("-- after ").skip(1).filter_map(|part| part.split_once('\n')).collect();
         let mut engine = Engine::default();
         engine.env.forgets_proofs = true;
-        Loader { engine, ways, folders, budget: BUDGET, axioms: vec![], fates: HashMap::new(), steps: 0, done: HashSet::new(), home: HashMap::new(), waiting: 0 }
+        Loader::over(engine, folders)
+    }
+
+    /// Goes on from what an engine has.
+    pub fn over(engine: Engine, folders: Vec<PathBuf>) -> Loader {
+        Loader { engine, folders, budget: BUDGET, axioms: vec![], fates: HashMap::new(), steps: 0, done: HashSet::new(), home: HashMap::new(), waiting: 0 }
     }
 
     /// The axioms that an admitted name rests on.
@@ -525,13 +602,12 @@ impl Loader {
             return Ok(());
         }
         let path = find(&self.folders, module).ok_or(format!("there is no module `{module}`"))?;
-        let imports = Module::open(&path)?.imports;
+        let imports = Module::open(&path, module)?.file.imports.clone();
         for i in imports {
             self.load(&i, tell)?;
         }
-        let mut m = Module::open(&path)?;
-        m.called = module.into();
-        let (again, new): (Vec<_>, Vec<_>) = m.names.iter().cloned().partition(|n| self.fates.contains_key(n));
+        let mut m = Module::open(&path, module)?;
+        let (again, new): (Vec<_>, Vec<_>) = m.file.names.iter().cloned().partition(|n| self.fates.contains_key(n));
         for name in again {
             let fate = self.take_again(&mut m, &name)?;
             self.fates.insert(name, fate);
@@ -539,14 +615,26 @@ impl Loader {
         for name in new {
             self.take(&mut m, &name)?;
         }
-        tell(self, module, &m.names);
+        tell(self, module, &m.file.names);
         Ok(())
+    }
+
+    /// Checks one name of the modules on the engine's shelf.
+    pub(crate) fn take_one(&mut self, name: &Rc<str>) -> Read<Fate> {
+        let module = self.engine.shelf.module_of(name).ok_or(format!("`{name}` is missing"))?;
+        self.take(&mut Module::of(module), name)?;
+        Ok(self.fates[name].clone())
     }
 
     /// Checks one name, after the names that it needs.
     fn take(&mut self, m: &mut Module, name: &Rc<str>) -> Read<()> {
         if self.fates.contains_key(name) {
             return Ok(());
+        }
+        // For an import, the shelf says which module counts for a name, even if this one has
+        // it too. What was looked at before and what is taken now are then the same.
+        if let Some(other) = self.engine.shelf.module_of(name).filter(|other| !Rc::ptr_eq(other, &m.file)) {
+            return self.take(&mut Module::of(other), name);
         }
         let Some(e) = m.entry(name)? else { return Ok(()) };
         // If it needs itself in a roundabout way, that is what it waits for.
@@ -625,23 +713,20 @@ impl Loader {
             self.axioms.push(name.clone());
         }
         if fate == Fate::Admitted && matches!(e.what, What::Theorem(_)) {
-            self.home.insert(name.clone(), m.called.clone());
+            self.home.insert(name.clone(), m.file.called.clone());
         }
         // What a recursor is to prove can't be guessed, so nothing is left out there.
         if fate == Fate::Admitted && !matches!(e.what, What::Recursor(_)) {
             self.engine.left_out.insert(name.clone(), e.left_out);
         }
         self.fates.insert(name.clone(), fate);
-        if let Some(texts) = self.ways.remove(&**name).filter(|_| self.engine.env.get(name).is_some()) {
-            for word in texts.split(|c: char| c.is_whitespace() || "():".contains(c)) {
-                // One of our own names may come in with another part.
-                let says = |text: &str| text.lines().any(|l| l.split(' ').nth(1) == Some(word));
-                let part = self.ways.iter().find(|(_, text)| word.starts_with("lunna.") && says(text));
-                let name = part.map_or(word, |(after, _)| after);
-                self.take(m, &name.into())?;
+        if self.engine.env.get(name).is_some() {
+            for word in words_after(name) {
+                self.take(m, &word)?;
             }
-            for (_, text) in syntax::split(texts) {
-                let r = self.engine.apply(&obj([("op", "declare".into()), ("source", text.into()), ("budget", MAX_BUDGET.into())]))?;
+            for text in proofs_after(name) {
+                forget();
+                let r = self.engine.declare(&text, MAX_BUDGET, &[])?;
                 if r.str("verdict") != Some("admitted") {
                     return Err(format!("a proof about `{name}` fails: {r}"));
                 }
@@ -658,7 +743,7 @@ impl Loader {
             // One that didn't help the first time won't help again.
             let Some(home) = self.home.remove(name) else { continue };
             let path = find(&self.folders, &home).ok_or(format!("the module `{home}` is gone"))?;
-            let mut m = Module::open(&path)?;
+            let mut m = Module::open(&path, &home)?;
             m.start_anew();
             let Some(Entry { levels, what: What::Theorem(proof), .. }) = m.entry(name)? else {
                 return Err(format!("the file of `{home}` has changed"));
@@ -777,7 +862,7 @@ mod tests {
         std::thread::Builder::new().stack_size(1 << 30).spawn(|| {
             let mut e = Engine::default();
             fn read(e: &mut Engine, text: &str) -> Vec<crate::json::Json> {
-                let input = |text: String| obj([("op", "declare".into()), ("source", text.into()), ("budget", DEFAULT_BUDGET.into())]);
+                let input = |text: String| crate::json::obj([("op", "declare".into()), ("source", text.into()), ("budget", DEFAULT_BUDGET.into())]);
                 syntax::split(text).into_iter().map(|(_, text)| e.apply(&input(text)).unwrap()).collect()
             }
             read(&mut e, include_str!("../referee/start.lunna0"));

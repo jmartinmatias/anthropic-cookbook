@@ -2,8 +2,10 @@ use lunna::engine::{DEFAULT_BUDGET, MAX_BUDGET, tail};
 use lunna::json::{Json, obj};
 use lunna::ledger::Ledger;
 use lunna::library::{Fate, Loader};
+use lunna::shelf::Search;
 use lunna::{sha256, signature, syntax};
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
 const USAGE: &str = "\
@@ -20,12 +22,34 @@ lunna library FOLDERS MODULE...
                     with all that they import, from the .olean files in these
                     folders, with `:` between them
 
+lunna find MODULE WORD...
+                    the facts with all these words in their name, among all that this
+                    module of the library knows, for a line such as
+                    `import Nat.add_comm from Init`
+
 --ledger PATH   the history file (default: lunna.ledger)
+--library FOLDERS   where the library's .olean files are, with `:` between folders
+                (default: what the variable LUNNA_LIBRARY says)
 --actor NAME    who is acting (default: unknown; recorded, not authenticated)
 --budget N      the most steps for one declaration (check)
 --anchor HASH   replay: also require that the history contains this hash
 
 Exit: 0 yes, 1 rejected or not done, 2 wrong call, 3 limit, 4 holes left, 5 bad ledger";
+
+/// What is the same for all commands.
+struct Call {
+    /// The ledger.
+    path: String,
+    actor: String,
+    /// The folders of the library.
+    library: Vec<PathBuf>,
+}
+
+impl Call {
+    fn open(&self, create: bool) -> Result<Ledger, String> {
+        Ledger::open_with(&self.path, create, &self.library)
+    }
+}
 
 fn main() {
     // The kernel recurses at most once a step, so the stack is sized to the
@@ -37,7 +61,7 @@ fn main() {
 fn run() -> i32 {
     let mut words = vec![];
     let (mut path, mut actor) = ("lunna.ledger".to_string(), "unknown".to_string());
-    let (mut budget, mut anchor) = (DEFAULT_BUDGET, None);
+    let (mut budget, mut anchor, mut folders) = (DEFAULT_BUDGET, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
@@ -49,6 +73,7 @@ fn run() -> i32 {
             "--ledger" => path = v,
             "--actor" => actor = v,
             "--anchor" => anchor = Some(v),
+            "--library" => folders = Some(v),
             "--budget" => match v.parse() {
                 Ok(n) if (1..=MAX_BUDGET).contains(&n) => budget = n,
                 _ => return usage(&format!("--budget goes from 1 to {MAX_BUDGET}")),
@@ -56,30 +81,34 @@ fn run() -> i32 {
             _ => return usage(&format!("unknown option {a}")),
         }
     }
+    let folders = folders.map_or_else(|| std::env::var_os("LUNNA_LIBRARY").unwrap_or_default(), OsString::from);
+    let folders = std::env::split_paths(&folders).filter(|p| !p.as_os_str().is_empty()).collect();
+    let call = Call { path, actor, library: folders };
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let done = match words[..] {
-        ["check", file] => check(file, &path, &actor, budget),
-        ["run", name] => run_evidence(name, &path, &actor),
-        ["request", name] => request(name, &path, &actor),
-        ["approve", name] => approve(name, &path, &actor),
-        ["seal"] => Ledger::open(&path, false).and_then(|mut l| {
-            println!("{}", l.append(&actor, obj([("op", "seal".into())]))?.with("anchor", l.head()));
+        ["check", file] => check(file, &call, budget),
+        ["run", name] => run_evidence(name, &call),
+        ["request", name] => request(name, &call),
+        ["approve", name] => approve(name, &call),
+        ["seal"] => call.open(false).and_then(|mut l| {
+            println!("{}", l.append(&call.actor, obj([("op", "seal".into())]))?.with("anchor", l.head()));
             Ok(0)
         }),
-        ["status"] => open_fresh(&path, false, &actor).map(|l| {
+        ["status"] => open_fresh(&call, false).map(|l| {
             let s = l.engine.status();
             println!("{s}");
             (s.get("done") != Some(&Json::Bool(true))) as i32
         }),
-        ["replay"] => Ledger::open(&path, false).and_then(|l| {
+        ["replay"] => call.open(false).and_then(|l| {
             if anchor.as_ref().is_some_and(|a| !l.hashes.contains(a)) {
                 return Err("the history does not contain the anchor, so it is not the one you sealed".into());
             }
             println!("{}", obj([("verdict", "replayed".into()), ("records", l.engine.seq().into()), ("head", l.head().into())]));
             Ok(0)
         }),
+        ["find", module, ref words @ ..] if !words.is_empty() => find(&call, module, words),
         ["library", folders, ref modules @ ..] if !modules.is_empty() => library(folders, modules),
-        ["export"] => open_fresh(&path, false, &actor).and_then(|l| {
+        ["export"] => open_fresh(&call, false).and_then(|l| {
             l.engine.export()?.iter().for_each(|line| println!("{line}"));
             Ok(0)
         }),
@@ -130,33 +159,52 @@ fn library(folders: &str, modules: &[&str]) -> Result<i32, String> {
     Ok(!good as i32)
 }
 
+/// Shows what the library says, unchecked: an import checks it.
+fn find(call: &Call, module: &str, words: &[&str]) -> Result<i32, String> {
+    const SHOWN: usize = 50;
+    let all = Search::new(call.library.clone()).find(module, words)?;
+    for (name, module, statement) in all.iter().take(SHOWN) {
+        println!("{}", obj([("name", name.as_str().into()), ("module", module.as_str().into()), ("statement", statement.as_str().into())]));
+    }
+    if all.len() > SHOWN {
+        println!("{}", obj([("not_shown", ((all.len() - SHOWN) as u64).into()), ("next", "Give one more word.".into())]));
+    }
+    Ok(all.is_empty() as i32)
+}
+
 fn usage(problem: &str) -> i32 {
     eprintln!("{problem}\n\n{USAGE}");
     2
 }
 
-fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String> {
+fn check(file: &str, call: &Call, budget: u64) -> Result<i32, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Ok(usage(&format!("{file}: {e}"))),
     };
-    let mut ledger = open_fresh(path, true, actor)?;
+    let mut ledger = open_fresh(call, true)?;
+    let mut search = Search::new(call.library.clone());
     let mut code = 0;
     for (line, source) in syntax::split(&text) {
         if let Some(name) = ledger.engine.in_force(&source) {
             println!("{}", obj([("verdict", "unchanged".into()), ("name", name.into())]));
             continue;
         }
-        let files = syntax::parse(&source).map(|p| p.files).unwrap_or_default();
+        let parsed = syntax::parse(&source).ok();
+        let import = parsed.as_ref().and_then(|p| Some((p.name.clone(), p.module.clone()?)));
+        let files = parsed.map(|p| p.files).unwrap_or_default();
         let mut input = obj([
             ("op", "declare".into()),
             ("source", source.into()),
             ("budget", budget.into()),
         ]);
         if !files.is_empty() {
-            input = input.with("files", fingerprints(path, files.iter()));
+            input = input.with("files", fingerprints(&call.path, files.iter()));
         }
-        let r = ledger.append(actor, input)?;
+        if let Some((name, module)) = import {
+            input = input.with("modules", as_json(&search.modules_for(&ledger.engine, &name, &module)?));
+        }
+        let r = ledger.append(&call.actor, input)?;
         // Positions in a record count from its declaration. This gives the file's.
         println!("{}", r.clone().with("file", file).with("starts_at_line", line as u64));
         code = match (r.str("verdict"), code) {
@@ -171,31 +219,31 @@ fn check(file: &str, path: &str, actor: &str, budget: u64) -> Result<i32, String
 }
 
 /// Opens the ledger and first ends every pass whose files have changed since.
-fn open_fresh(path: &str, create: bool, actor: &str) -> Result<Ledger, String> {
-    let mut ledger = Ledger::open(path, create)?;
+fn open_fresh(call: &Call, create: bool) -> Result<Ledger, String> {
+    let mut ledger = call.open(create)?;
     for (name, stamp) in ledger.engine.perishable() {
-        let now = fingerprints(path, stamp.iter().map(|(p, _)| p));
+        let now = fingerprints(&call.path, stamp.iter().map(|(p, _)| p));
         if now != as_json(&stamp) {
             let input =
                 obj([("op", "expire".into()), ("name", name.into()), ("about", now)]);
-            println!("{}", ledger.append(actor, input)?);
+            println!("{}", ledger.append(&call.actor, input)?);
         }
     }
     Ok(ledger)
 }
 
-fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
+fn run_evidence(name: &str, call: &Call) -> Result<i32, String> {
     // The lock is not held during the command, so other agents can go on.
     let (command, pins, about) = {
-        let l = open_fresh(path, false, actor)?;
+        let l = open_fresh(call, false)?;
         let e = &l.engine;
         (e.command(name).map(String::from), e.pins(name).to_vec(), e.about(name).to_vec())
     };
     let Some(command) = command else {
         return Ok(usage(&format!("no evidence `{name}` with a command is declared")));
     };
-    let read_pins = || fingerprints(path, pins.iter().map(|(p, _)| p));
-    let read_about = || fingerprints(path, about.iter());
+    let read_pins = || fingerprints(&call.path, pins.iter().map(|(p, _)| p));
+    let read_about = || fingerprints(&call.path, about.iter());
     let (pinned, before) = (read_pins(), read_about());
     // A changed test is not even run. The engine refuses it and names the file.
     let (exit, log, pinned, after) = if pinned != as_json(&pins) {
@@ -203,7 +251,7 @@ fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
     } else {
         let out = Command::new("sh")
             .args(["-c", &command])
-            .current_dir(folder(path))
+            .current_dir(folder(&call.path))
             .output()
             .map_err(|e| e.to_string())?;
         // No code means killed by a signal, and surely no pass. The files are
@@ -222,7 +270,7 @@ fn run_evidence(name: &str, path: &str, actor: &str) -> Result<i32, String> {
         ("about", before),
         ("about_after", after),
     ]);
-    let r = Ledger::open(path, false)?.append(actor, input)?;
+    let r = call.open(false)?.append(&call.actor, input)?;
     println!("{r}");
     Ok((r.str("verdict") != Some("attested")) as i32)
 }
@@ -231,16 +279,16 @@ fn read_about(ledger: &Ledger, name: &str, path: &str) -> Json {
     fingerprints(path, ledger.engine.about(name).iter())
 }
 
-fn request(name: &str, path: &str, actor: &str) -> Result<i32, String> {
-    let ledger = open_fresh(path, false, actor)?;
-    let text = match ledger.engine.request(name, &from_json(&read_about(&ledger, name, path))) {
+fn request(name: &str, call: &Call) -> Result<i32, String> {
+    let ledger = open_fresh(call, false)?;
+    let text = match ledger.engine.request(name, &from_json(&read_about(&ledger, name, &call.path))) {
         Ok(t) => t,
         Err(refusal) => {
             println!("{refusal}");
             return Ok(1);
         }
     };
-    let file = folder(path).join(format!("{name}.request"));
+    let file = folder(&call.path).join(format!("{name}.request"));
     std::fs::write(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
     let file = file.display().to_string();
     println!("{}", obj([
@@ -253,22 +301,22 @@ fn request(name: &str, path: &str, actor: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-fn approve(name: &str, path: &str, actor: &str) -> Result<i32, String> {
-    let file = folder(path).join(format!("{name}.request.sig"));
+fn approve(name: &str, call: &Call) -> Result<i32, String> {
+    let file = folder(&call.path).join(format!("{name}.request.sig"));
     let sig = match std::fs::read_to_string(&file) {
         Ok(s) if s.len() <= 20_000 => s,
         Ok(_) => return Ok(usage(&format!("{}: too long for a signature", file.display()))),
         Err(e) => return Ok(usage(&format!("{}: {e}", file.display()))),
     };
-    let mut ledger = open_fresh(path, false, actor)?;
-    let about = read_about(&ledger, name, path);
+    let mut ledger = open_fresh(call, false)?;
+    let about = read_about(&ledger, name, &call.path);
     let input = obj([
         ("op", "approve".into()),
         ("name", name.into()),
         ("about", about),
         ("signature", sig.into()),
     ]);
-    let r = ledger.append(actor, input)?;
+    let r = ledger.append(&call.actor, input)?;
     println!("{r}");
     Ok((r.str("verdict") != Some("approved")) as i32)
 }

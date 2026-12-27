@@ -56,6 +56,7 @@ needs it is refused, and the refusal carries the last run's exit code and log.
 | `... about "path" "path"` | and it expires when one of these changes after the pass |
 | `approval N : T by "public key" about "path"` | true once the key's holder signs it, for these exact files |
 | `goal N : T` | must be proved, with exactly this statement |
+| `import N from MODULE` | brings a fact of Lean's library, such as `import Nat.add_comm from Init`, once the kernel has checked it |
 
 Terms are `fun x => t`, `f a`, `(x : A) -> B`, `A -> B`, `let x := t; b`, `Prop`, `Type`,
 `Type 1` and so on, `100`, `"text"`, and `?name` for a hole. A comment starts with `--`.
@@ -187,6 +188,7 @@ and r for any rest below it.
 | `examples/paths.lunna0` | a rule about texts: where an agent may write |
 | `examples/division.lunna0` | division, a proof that it is right, and a bill split fairly |
 | `examples/shortcuts.lunna0` | "at most", the sum from 1 to n, and powers, each with a quicker way |
+| `examples/library.lunna0` | facts of Lean's library, used to show that no list of payments goes over a limit |
 | `examples/payments_*.lunna0` | rules for payments, and an agent's plans that break or keep them |
 | `referee/start.lunna0` | numbers, lists, arithmetic and a proof by induction |
 
@@ -212,22 +214,57 @@ it can serve as an agent's finish condition.
 
 ## Lean's libraries
 
+### Use a fact in your own proofs
+
+```
+import Nat.add_comm from Init
+theorem swap (a b : Nat) : Eq (Nat.add a b) (Nat.add b a) := Nat.add_comm a b
+```
+
+Say where the library's `.olean` files are, with `--library FOLDERS` or in the variable
+`LUNNA_LIBRARY`. For Lean itself that is its folder `lib/lean`, and each package has a
+`.lake/build/lib/lean`; a `:` stands between two folders. `lunna find Init Nat add_comm` shows
+the facts with these words in their name, among all that the module `Init` knows.
+
+- **It is judged, not believed.** The fact and all that it needs go through the kernel, now
+  and at every replay. If one part is refused, nothing of it stays.
+- **No axiom comes in unasked.** If a fact rests on one, the import is refused, and `axioms`
+  lists the lines that would take it on, such as `import propext from Init.Core`. After the
+  seal nobody can do that. So the three axioms that Mathlib rests on are a decision of the
+  policy, and `sorryAx`, Lean's word for "not proved yet", can't slip in.
+- **The files are part of the history.** The record names each module with the SHA-256 of its
+  file. Opening the ledger needs the same files again, and refuses others.
+
+The library writes `a + b` as `HAdd.hAdd a b`, with more arguments that Lean finds by itself.
+Lunna 0 doesn't find these, so write `Nat.add a b`, which it computes to. State a fact once in
+that form, like `swap` above, and `rewrite` and `auto` can use it.
+
+What an import costs, each time the ledger is opened, on one machine with 4 processors:
+
+| | Names checked | Time |
+|---|---|---|
+| `Nat.add_comm` | 61 | 0.1 s |
+| `Nat.exists_infinite_primes`: there is always a larger prime | 3,076 | 1.5 s |
+| `irrational_sqrt_two`: the root of 2 is no fraction | 11,260 | 7.5 s |
+
+### Judge a whole library
+
 `lunna library FOLDERS MODULE...` judges what Lean has compiled: these modules, and all that
-they import. `FOLDERS` is where the `.olean` files are, with `:` between two folders. For
-Lean itself it is its `lib/lean`, and each package has a `.lake/build/lib/lean`.
+they import. It takes the folders in place of `--library`, and no ledger records the result.
 
 Nothing in such a file has to be believed. Each statement and proof goes through the kernel,
 and constructors and recursors, which the kernel makes itself, have to be the same in the
-file. If two files bring the same name, both have to say the same about it. What comes back is one line for each name that didn't get in, `refused` with a code or
-`blocked` by another name, one line for each module, and a verdict at the end:
+file. If two files bring the same name, both have to say the same about it. What comes back is
+one line for each name that didn't get in, `refused` with a code or `blocked` by another name,
+one line for each module, and a verdict at the end:
 
 ```
 {"verdict":"admitted","modules":631,"admitted":65526,"refused":0,"blocked":0,"unsafe":598,
  "steps":916704589,"rest_on":{"propext":40262, .. ,"sorryAx":0}}
 ```
 
-`rest_on` counts the names that rest on each axiom. `sorryAx` is Lean's word for "not proved
-yet". `unsafe` counts what Lean itself marks as outside the logic, and that is left out.
+`rest_on` counts the names that rest on each axiom. `unsafe` counts what Lean itself marks as
+outside the logic, and that is left out.
 
 All of the library that comes with Lean 4.33.0 gets in: 2,485 modules with 213,781 names, in
 about three minutes. For its basic part, `Init`, Lean's own checker took 58 seconds and
@@ -236,16 +273,14 @@ Lunna 0 about 75, on one machine.
 Lean's kernel has fast arithmetic for its library built in. Lunna 0 has a proof for each of
 these ways instead, as shortcuts in `library/lean.lunna0`, so they add nothing to trust.
 
-Mathlib, Lean's library of mathematics, is much larger: with all that it needs, 10,498 modules.
-In a first pass 755,985 names got in, in 36 minutes and with up to 11 GB of memory. One name
-was refused, and 11,719 waited for it. The cause is mended, and the next pass is running.
+Mathlib, Lean's library of mathematics, is much larger, and all of it gets in as well: with
+what it needs, 10,498 modules with 767,705 names, in 38 minutes and with up to 11 GB of memory.
 
 Proofs take much room and are hardly ever looked at again, so the kernel forgets them. Where
 it has to open one after all, the loader reads it from its file once more, the kernel checks it
 once more, and the name that needed it gets another try.
 
-What this can't do yet: the facts can't be used in `.lunna0` files, and no ledger records
-the result. A name may take 500 million steps and a few gigabytes.
+A name may take 500 million steps and a few gigabytes.
 
 ## How it works
 
@@ -268,6 +303,7 @@ the result. A name may take 500 million steps and a few gigabytes.
 | `src/ledger.rs` | the hash chain; replays it on each opening | the history |
 | `src/export.rs` | writes what is in force for another checker | nothing |
 | `src/library.rs` | reads Lean's `.olean` files | what a statement in a library says |
+| `src/shelf.rs` | brings library facts into a ledger, and finds the files that they need | that no axiom comes in unasked |
 | `library/lean.lunna0` | proves the quicker ways for Lean's arithmetic | nothing: the kernel checks it |
 
 Start with `infer` in the kernel: it is the whole logic, one rule for each kind of term.
@@ -287,7 +323,8 @@ doesn't mention it. `auto` never makes up data, so give it: `use Exists.intro 2`
 
 `lunna export` prints everything in force, in a format that `src/export.rs` describes.
 `referee/Referee.lean` gives it to Lean's own kernel, and compares each recursor and its
-computation rules with the ones that Lean makes.
+computation rules with the ones that Lean makes. What was imported, Lean has by itself, and it
+judges what was built on that.
 
 `referee/fuzz.rs` makes random declarations, right and wrong, for the same comparison. An
 alarm means that Lunna 0 accepts something that Lean refuses, or makes another recursor.
@@ -310,8 +347,8 @@ counts these as "gave up" and goes on.
 `referee/steps.py` does the same for proofs by steps. Like an agent, it adds one random step
 at a time and takes back what is refused. Lean agreed with all 1,975 proofs that this found.
 
-`referee/planted.py` checks that silence means something. It plants 96 bugs in copies of
-the kernel: 70 raise an alarm, 7 show because true things are refused, and 19 are stopped
+`referee/planted.py` checks that silence means something. It plants 100 bugs in copies of
+the kernel: 73 raise an alarm, 8 show because true things are refused, and 19 are stopped
 by another check. The ten in `fill.rs` and the steps let nothing false in.
 
 Lunna 0 is right to accept one thing that Lean refuses: `max (imax u v) v` and `imax u v`

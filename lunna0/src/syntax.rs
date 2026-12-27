@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
-pub const KEYWORDS: [&str; 9] =
-    ["axiom", "def", "theorem", "shortcut", "data", "quotient", "evidence", "approval", "goal"];
+pub const KEYWORDS: [&str; 10] =
+    ["axiom", "def", "theorem", "shortcut", "data", "quotient", "evidence", "approval", "goal", "import"];
 /// What a step of a proof can start with, next to `| name`. See `steps.rs`.
 pub const STEPS: [&str; 7] = ["take", "use", "split", "rewrite", "have", "let", "auto"];
 /// What others call these steps.
@@ -83,7 +83,7 @@ fn error<T>(pos: Pos, message: impl Into<String>) -> Result<T, SyntaxError> {
     Err(SyntaxError { code: "syntax", pos, message: message.into(), name: None })
 }
 
-fn is_ident(c: char) -> bool {
+pub(crate) fn is_ident(c: char) -> bool {
     c.is_alphanumeric() && c != 'λ' || matches!(c, '_' | '\'' | '.')
 }
 
@@ -96,8 +96,9 @@ fn lex(src: &str) -> Result<Vec<(Tok, Pos)>, SyntaxError> {
         while i < cs.len() {
             let pos = (l + 1, i + 1);
             let two: String = cs[i..].iter().take(2).collect();
+            // Lean has names such as `List.get!`. Here, no name starts like that.
             let word = |from: usize| -> String {
-                cs[from..].iter().take_while(|c| is_ident(**c)).collect()
+                cs[from..].iter().take_while(|c| is_ident(**c) || matches!(**c, '!' | '?')).collect()
             };
             let (tok, len) = match cs[i] {
                 c if c.is_whitespace() => {
@@ -1006,6 +1007,8 @@ pub struct Parsed {
     pub files: Vec<String>,
     /// What it is about: when these change, the evidence expires.
     pub about: Vec<String>,
+    /// The module of a library that an import looks in.
+    pub module: Option<String>,
     /// The equality that a quotient is made with.
     equality: Option<String>,
     /// How many parameters a data type has.
@@ -1099,6 +1102,13 @@ pub fn parse(src: &str) -> Result<Parsed, SyntaxError> {
     };
     let name = p.name()?;
     let pos = p.pos();
+    if keyword == "import" {
+        p.expect("from")?;
+        let module = Some(p.name()?);
+        let ty = Expr { pos, kind: ExprKind::Sort(Level::zero()) };
+        p.end()?;
+        return Ok(Parsed { module, ..Parsed::new(keyword, name, ty) });
+    }
     if let Some(levels) = p.braces(Parser::name)? {
         if matches!(keyword.as_str(), "evidence" | "approval") {
             return error(pos, format!("an {keyword} is about one thing, so it takes no levels"));
@@ -1218,6 +1228,7 @@ impl Parsed {
             key: None,
             files: vec![],
             about: vec![],
+            module: None,
             equality: None,
             params: 0,
             types: vec![],

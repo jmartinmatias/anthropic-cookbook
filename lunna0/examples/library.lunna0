@@ -1,0 +1,41 @@
+-- Facts of Lean's library in proofs of your own. This needs the library's files, which come
+-- with Lean 4 in the folder `lib/lean`:
+--
+--   lunna check examples/library.lunna0 --library .../lib/lean
+--
+-- An import is judged like any other line, with all that it needs. Nothing is believed.
+import List.foldl from Init
+import Nat.le_of_ble_eq_true from Init
+import Nat.add_comm from Init
+
+-- What an agent has spent after one more payment. One that goes over the limit is refused.
+def pay (limit spent amount : Nat) : Nat :=
+  Bool.rec (fun _ => Nat) spent (Nat.add spent amount) (Nat.ble (Nat.add spent amount) limit)
+
+-- However many payments it tries, and in whatever order, it never spends more than the limit.
+-- No test can show this, since there is no end of lists to try.
+theorem either (limit spent total : Nat) (h : Nat.le spent limit) (b : Bool) :
+    (Eq b Bool.true -> Nat.le total limit) -> Nat.le (Bool.rec (fun _ => Nat) spent total b) limit := by
+  split b
+  | false auto
+  | true
+    take within
+    use within (Eq.refl Bool.true)
+theorem one_payment (limit spent amount : Nat) (h : Nat.le spent limit) : Nat.le (pay limit spent amount) limit :=
+  either limit spent (Nat.add spent amount) h (Nat.ble (Nat.add spent amount) limit) Nat.le_of_ble_eq_true
+theorem all_payments (limit : Nat) (payments : List Nat) :
+    (spent : Nat) -> Nat.le spent limit -> Nat.le (List.foldl (pay limit) spent payments) limit := by
+  split payments
+  | nil auto
+  | cons amount rest ih
+    take spent h
+    use ih (pay limit spent amount) (one_payment limit spent amount h)
+theorem never_over (limit : Nat) (payments : List Nat) : Nat.le (List.foldl (pay limit) 0 payments) limit :=
+  all_payments limit payments 0 (Nat.zero_le limit)
+
+-- The library writes `a + b` in its own way, which computes to `Nat.add a b`. Say a fact once
+-- in the form that you use, and `rewrite` and `auto` find it.
+theorem swap (a b : Nat) : Eq (Nat.add a b) (Nat.add b a) := Nat.add_comm a b
+theorem swapped (a b c : Nat) : Eq (Nat.add (Nat.add a b) c) (Nat.add c (Nat.add b a)) := by
+  rewrite swap a b
+  use swap

@@ -74,8 +74,10 @@ BUGS = [
     ("alarm", "a question that is asked outside counts for the inside", KERNEL, "            self.ctx_id = self.outer_ids[&self.ctx_id];\n", ""),
     ("alarm", "a term is taken out of any number of binders alike", KERNEL, "        let key = (Rc::as_ptr(&t.0), by);", "        let key = (Rc::as_ptr(&t.0), 0 * by);"),
     ("start", "a term forgets which variables its first part has", KERNEL, "cell.vars |= if under == 0", "cell.vars = if under == 0"),
-    ("alarm", "universes of one size are the same term", ONCE, "(Node::Sort(l), Node::Sort(m)) => l == m,", "(Node::Sort(_), Node::Sort(_)) => true,"),
-    ("start", "a name with any levels is the same term", ONCE, "c == d && ls == ms,", "c == d && (ls == ms || !ls.iter().chain(&**ms).any(|l| l.has_meta())),"),
+    ("alarm", "universes of one size are the same term", ONCE, "(Node::Sort(l), Node::Sort(m)) => l == m,", "(Node::Sort(l), Node::Sort(m)) => l == m || !(l.has_meta() || m.has_meta()),",
+     ("mix(2, l.mark())", "mix(2, if l.has_meta() { l.mark() } else { 0 })")),
+    ("start", "a name with any levels is the same term", ONCE, "c == d && ls == ms,", "c == d && (ls == ms || !ls.iter().chain(&**ms).any(|l| l.has_meta())),",
+     ("|n, l| mix(n, l.mark())", "|n, l| mix(n, if l.has_meta() { l.mark() } else { 0 })")),
     ("alarm", "a declaration forgets for which levels it was opened", KERNEL, "all.iter().find(|(ls, _)| ls == levels)", "all.first()"),
     ("alarm", "a name may stand for a value of another type", KERNEL, 'self.at("value", |c| c.check(value, ty))', 'self.at("value", |c| c.infer(value)).map(drop)'),
     ("alarm", "the type of a name is not looked at", KERNEL, 'self.at("domain", |c| c.sort_of(ty))?;\n        self.at("value"', 'let _ = ty;\n        self.at("value"'),
@@ -136,7 +138,8 @@ def plant(bug, lean, folders):
 
 
 def plant_in(folder, bug, lean):
-    _, _, file, old, new = bug
+    # The levels of a term are looked at twice, so a bug there needs more than one change.
+    _, _, file, old, new, *more = bug
     for part in ["src", "library", "referee", "examples", "Cargo.toml", "Cargo.lock"]:
         # Every file gets today's time, so that cargo sees the last bug go.
         if (ROOT / part).is_dir():
@@ -148,8 +151,10 @@ def plant_in(folder, bug, lean):
     assert trial.count(TRIAL) == 1
     (folder / SHORTCUT).write_text(trial.replace(TRIAL, "false"))
     text = (folder / file).read_text()
-    assert old in text, bug[1]
-    (folder / file).write_text(text.replace(old, new))
+    for old, new in [(old, new), *more]:
+        assert old in text, bug[1]
+        text = text.replace(old, new)
+    (folder / file).write_text(text)
     by_steps = file.startswith("src/kernel/steps")
     what = ["--bin", "lunna"] if by_steps else ["--example", "fuzz"]
     subprocess.run(["cargo", "build", "--release", "--quiet", *what], cwd=folder, check=True, env={**os.environ, "RUSTFLAGS": "-Awarnings", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1", "CARGO_INCREMENTAL": "1"})
@@ -181,7 +186,7 @@ def main():
         sys.exit(__doc__)
     bugs = [b for b in BUGS if sys.argv[2:] == [] or sys.argv[2] in b[1]]
     lean, good = str(pathlib.Path(sys.argv[1]).resolve()), True
-    stale = [b[3] for b in BUGS if (ROOT / b[2]).read_text().count(b[3]) != 1]
+    stale = [old for b in BUGS for old, _ in [b[3:5], *b[5:]] if (ROOT / b[2]).read_text().count(old) != 1]
     if stale:
         sys.exit("the kernel has changed, so update these: " + "\n".join(stale))
     with tempfile.TemporaryDirectory() as base, concurrent.futures.ThreadPoolExecutor(4) as pool:

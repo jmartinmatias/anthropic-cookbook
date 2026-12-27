@@ -2,7 +2,10 @@
 //! the spot, so that they can also say what Lean never would.
 mod common;
 use common::with_stack;
+use lunna::json::{Json, obj};
+use lunna::ledger::Ledger;
 use lunna::library::{Fate, Loader};
+use lunna::shelf::Search;
 use std::path::PathBuf;
 
 const START: u64 = 0x10000;
@@ -86,8 +89,13 @@ impl File {
     }
 
     /// The bytes of the file, for these declarations.
-    fn done(mut self, declared: &[u64]) -> Vec<u8> {
-        let (imports, all) = (self.array(&[]), self.array(declared));
+    fn done(self, declared: &[u64]) -> Vec<u8> {
+        self.after(&[], declared)
+    }
+    /// The same for a module that imports others.
+    fn after(mut self, imports: &[&str], declared: &[u64]) -> Vec<u8> {
+        let imports: Vec<u64> = imports.iter().map(|m| { let m = self.name(m); self.object(0, 1, &[m], &[0; 8]) }).collect();
+        let (imports, all) = (self.array(&imports), self.array(declared));
         let root = self.object(0, 3, &[imports, imports, all], &[]);
         self.0[..6].copy_from_slice(b"olean\x02");
         self.0[80..88].copy_from_slice(&START.to_le_bytes());
@@ -350,4 +358,223 @@ fn a_file_of_another_kind_is_told_apart() {
     assert!(read("other", &[b'x'; 200], &[]).unwrap_err().contains("no .olean file"));
     let mut l = Loader::new(vec![folder("missing")]);
     assert!(l.load("Not.There", &mut |_, _, _| {}).unwrap_err().contains("no module `Not.There`"));
+}
+
+// ------------------------------------------------- imports in a ledger
+
+/// A ledger with a folder of modules next to it. Both are gone when this is.
+struct Place(PathBuf);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Place {
+    fn new(test: &str) -> Place {
+        let folder = folder(test);
+        let _ = std::fs::remove_file(folder.join("ledger"));
+        Place(folder)
+    }
+    fn module(&self, name: &str, bytes: Vec<u8>) {
+        std::fs::write(self.0.join(name).with_extension("olean"), bytes).unwrap();
+    }
+    fn open(&self) -> Result<Ledger, String> {
+        Ledger::open_with(self.0.join("ledger").to_str().unwrap(), true, &[self.0.clone()])
+    }
+
+    /// Judges a line and records it, as `lunna check` does.
+    fn say(&self, l: &mut Ledger, text: &str) -> Json {
+        let mut input = obj([("op", "declare".into()), ("source", text.into()), ("budget", 1_000_000u64.into())]);
+        if let Some((name, module)) = text.strip_prefix("import ").and_then(|t| t.split_once(" from ")) {
+            let modules = Search::new(vec![self.0.clone()]).modules_for(&l.engine, name, module).unwrap();
+            let one = |(m, h): &(String, String)| obj([("path", m.as_str().into()), ("sha256", h.as_str().into())]);
+            input = input.with("modules", Json::List(modules.iter().map(one).collect()));
+        }
+        l.append("test", input).unwrap()
+    }
+    /// The verdict, or the code of a refusal.
+    fn hear(&self, l: &mut Ledger, text: &str) -> String {
+        let r = self.say(l, text);
+        r.str("code").or(r.str("verdict")).unwrap().to_string()
+    }
+}
+
+/// `A` has a proved fact, an axiom, a wrong proof, and something unsafe. `B` imports it.
+fn two_modules(place: &Place) {
+    let mut f = File::new();
+    let ((good, proof), wrong) = (itself(&mut f), anything(&mut f));
+    let all = [
+        f.theorem("good", good, proof),
+        f.axiom("trust", wrong),
+        f.theorem("bad", wrong, proof),
+        f.declare(0, "wild", wrong, &[], &[1]),
+    ];
+    place.module("A", f.done(&all));
+    let mut f = File::new();
+    let ((good, _), wrong) = (itself(&mut f), anything(&mut f));
+    let [a, b, c, d] = ["good", "trust", "bad", "wild"].map(|n| f.constant(n));
+    let all = [f.theorem("same", good, a), f.theorem("rests", wrong, b), f.theorem("worse", wrong, c), f.theorem("wilder", wrong, d)];
+    place.module("B", f.after(&["A"], &all));
+}
+
+#[test]
+fn a_fact_of_a_library_can_be_used_in_a_ledger() {
+    with_stack(|| {
+        let p = Place::new("import");
+        two_modules(&p);
+        let mut l = p.open().unwrap();
+        let r = p.say(&mut l, "import same from B");
+        assert_eq!((r.str("verdict"), r.str("statement")), (Some("admitted"), Some("(x : Prop) -> x -> x")), "{r}");
+        // It came with `good`, which it needs.
+        assert_eq!(r.num("checked"), Some(2));
+        assert_eq!(p.hear(&mut l, "theorem mine (P : Prop) (p : P) : P := same P p"), "admitted");
+        assert_eq!(p.hear(&mut l, "theorem mine2 (P : Prop) (p : P) : P := good P p"), "admitted");
+        assert_eq!(p.hear(&mut l, "import good from A"), "admitted");
+        assert_eq!(p.hear(&mut l, "import good from B"), "name-taken");
+        assert_eq!(p.hear(&mut l, "axiom good : Prop"), "name-taken");
+        assert_eq!(p.hear(&mut l, "import nothing from B"), "unknown-name");
+        assert_eq!(p.hear(&mut l, "import same from C"), "name-taken");
+        assert_eq!(p.hear(&mut l, "import other from C"), "module-missing");
+        assert_eq!(l.engine.export().unwrap()[..2], ["import good A", "import same B"]);
+        drop(l);
+        assert_eq!(p.open().unwrap().engine.seq(), 9);
+    });
+}
+
+/// An axiom comes in by its own line only, and after the seal by none.
+#[test]
+fn no_axiom_comes_in_unasked() {
+    with_stack(|| {
+        let p = Place::new("axioms");
+        two_modules(&p);
+        let mut l = p.open().unwrap();
+        let r = p.say(&mut l, "import rests from B");
+        assert_eq!(r.str("code"), Some("axiom-needed"));
+        assert!(r.to_string().contains("import trust from A"), "{r}");
+        l.append("test", obj([("op", "seal".into())])).unwrap();
+        assert_eq!(p.hear(&mut l, "import trust from A"), "sealed");
+        assert_eq!(p.hear(&mut l, "import rests from B"), "axiom-needed");
+        assert_eq!(p.hear(&mut l, "import same from B"), "admitted");
+
+        std::fs::remove_file(p.0.join("ledger")).unwrap();
+        let mut l = p.open().unwrap();
+        assert_eq!(p.hear(&mut l, "import trust from A"), "admitted");
+        l.append("test", obj([("op", "seal".into())])).unwrap();
+        let r = p.say(&mut l, "import rests from B");
+        assert_eq!(r.str("verdict"), Some("admitted"), "{r}");
+        assert!(r.to_string().contains(r#""rests_on":{"axioms":["trust"]"#), "{r}");
+    });
+}
+
+/// Two crafted modules: `foo` is a theorem in one and an axiom in the other, and it needs
+/// `bar`, which needs `foo`.
+#[test]
+fn an_axiom_does_not_hide_behind_a_theorem_of_its_name() {
+    with_stack(|| {
+        let p = Place::new("hidden");
+        let mut f = File::new();
+        let (wrong, bar) = (anything(&mut f), f.constant("bar"));
+        let foo = f.theorem("foo", wrong, bar);
+        p.module("A", f.after(&["B"], &[foo]));
+        let mut f = File::new();
+        let (wrong, foo) = (anything(&mut f), f.constant("foo"));
+        let all = [f.axiom("foo", wrong), f.theorem("bar", wrong, foo)];
+        p.module("B", f.done(&all));
+        for (name, seal) in [("foo", false), ("foo", true), ("bar", false), ("bar", true)] {
+            let _ = std::fs::remove_file(p.0.join("ledger"));
+            let mut l = p.open().unwrap();
+            if seal {
+                l.append("test", obj([("op", "seal".into())])).unwrap();
+            }
+            let r = p.say(&mut l, &format!("import {name} from A"));
+            assert_eq!(r.str("verdict"), Some("rejected"), "{r}");
+            assert!(l.engine.known("foo").is_none() && l.engine.known("bar").is_none());
+        }
+    });
+}
+
+#[test]
+fn a_refused_import_leaves_nothing_behind() {
+    with_stack(|| {
+        let p = Place::new("refused");
+        two_modules(&p);
+        let mut l = p.open().unwrap();
+        assert_eq!(p.hear(&mut l, "import worse from B"), "type-mismatch");
+        assert_eq!(p.hear(&mut l, "import wilder from B"), "unsafe");
+        assert!(l.engine.known("bad").is_none() && l.engine.known("worse").is_none());
+        assert_eq!(p.hear(&mut l, "axiom bad : Prop"), "admitted");
+        // The library's own `good` is needed now, and this is another one.
+        assert_eq!(p.hear(&mut l, "axiom good : Prop"), "admitted");
+        assert_eq!(p.hear(&mut l, "import same from B"), "name-taken");
+        assert!(l.engine.known("same").is_none());
+        drop(l);
+        p.open().unwrap();
+    });
+}
+
+/// The history holds only with the files that it was made with.
+#[test]
+fn another_file_is_not_taken_for_the_same() {
+    with_stack(|| {
+        let p = Place::new("changed");
+        two_modules(&p);
+        let mut l = p.open().unwrap();
+        assert_eq!(p.hear(&mut l, "import same from B"), "admitted");
+        drop(l);
+        let file = p.0.join("A.olean");
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, [&bytes[..], &[0; 8]].concat()).unwrap();
+        assert!(p.open().err().unwrap().contains("not the one that was used"));
+        std::fs::remove_file(&file).unwrap();
+        assert!(p.open().err().unwrap().contains("needs the module `A`"));
+        std::fs::write(&file, bytes).unwrap();
+        p.open().unwrap();
+    });
+}
+
+/// Two modules may bring the same name. The search and the kernel's side have to take the same
+/// one, or what it needs would be missing.
+#[test]
+fn a_name_in_two_modules_is_found_with_what_it_needs() {
+    with_stack(|| {
+        let p = Place::new("twice");
+        // Each theorem says the same, and names the one that proves it.
+        let write = |module: &str, imports: &[&str], theorems: &[(&str, &str)]| {
+            let mut f = File::new();
+            let (good, proof) = itself(&mut f);
+            let all: Vec<u64> = theorems
+                .iter()
+                .map(|(name, by)| {
+                    let by = if by.is_empty() { proof } else { f.constant(by) };
+                    f.theorem(name, good, by)
+                })
+                .collect();
+            p.module(module, f.after(imports, &all));
+        };
+        write("Y", &[], &[("y", "")]);
+        write("Z", &[], &[("z", "")]);
+        write("A", &["Z"], &[("a", ""), ("shared", "z")]);
+        write("B", &["Y"], &[("b", ""), ("shared", "y")]);
+        for imports in [["A", "B"], ["B", "A"]] {
+            for (first, order) in [("a", ["c", "d"]), ("a", ["d", "c"]), ("b", ["c", "d"]), ("b", ["d", "c"])] {
+                write("C", &imports, &[("c", first)]);
+                write("D", &["C"], &[("d", "shared")]);
+                // `(fun _ => c) d`, which needs both.
+                let mut f = File::new();
+                let (good, _) = itself(&mut f);
+                let (c, d) = (f.constant(order[0]), f.constant(order[1]));
+                let kept = f.fun(good, c);
+                let both = f.app(kept, d);
+                let all = [f.theorem("both", good, both)];
+                p.module("F", f.after(&["D"], &all));
+                let _ = std::fs::remove_file(p.0.join("ledger"));
+                let mut l = p.open().unwrap();
+                assert_eq!(p.hear(&mut l, "import both from F"), "admitted", "{imports:?} {first} {order:?}");
+                drop(l);
+                p.open().unwrap();
+            }
+        }
+    });
 }
